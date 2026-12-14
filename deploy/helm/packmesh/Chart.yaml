@@ -1,0 +1,5 @@
+apiVersion: v2
+name: packmesh
+description: PackMesh fleet server and dashboard with external PostgreSQL
+type: application
+version: 0.1.0

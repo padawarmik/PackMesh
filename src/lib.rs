@@ -18,6 +18,8 @@ struct Device {
     include: Packages,
     #[serde(default)]
     exclude: Packages,
+    #[serde(default)]
+    files: BTreeMap<String, String>,
 }
 
 impl Profiles {
@@ -32,6 +34,11 @@ impl Profiles {
                     return Err(format!("unknown group {group:?} for {name}"));
                 }
             }
+            for (id, text) in &device.files {
+                if !valid_device(id) || text.len() > 65536 || text.contains('\0') {
+                    return Err(format!("invalid file for {name}"));
+                }
+            }
             check_packages(&device.include)?;
             check_packages(&device.exclude)?;
         }
@@ -39,6 +46,14 @@ impl Profiles {
             check_packages(packages)?;
         }
         Ok(profiles)
+    }
+
+    pub fn devices(&self) -> impl Iterator<Item = &str> {
+        self.devices.keys().map(String::as_str)
+    }
+
+    pub fn files(&self, name: &str) -> Option<&BTreeMap<String, String>> {
+        self.devices.get(name).map(|d| &d.files)
     }
 
     pub fn desired(&self, name: &str) -> Option<Packages> {
@@ -59,7 +74,18 @@ pub fn valid_device(name: &str) -> bool {
 }
 
 pub fn check_packages(names: &Packages) -> Result<(), String> {
-    for name in names {
+    for package in names {
+        if let Some(app) = package.strip_prefix("flatpak:") {
+            if app.split('.').count() < 3
+                || !app
+                    .split('.')
+                    .all(|part| valid_device(part) && !part.starts_with('-'))
+            {
+                return Err(format!("invalid Flatpak ID: {app:?}"));
+            }
+            continue;
+        }
+        let name = package.strip_prefix("aur:").unwrap_or(package);
         if name.is_empty()
             || name.starts_with(['-', '.'])
             || !name

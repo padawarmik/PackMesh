@@ -1,0 +1,17 @@
+image:
+  # Replace both fields with an image you built and pushed.
+  repository: registry.invalid/packmesh-server
+  tag: unpublished
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Existing Secret with DATABASE_URL and PACKMESH_ADMIN_TOKEN.
+existingSecret: packmesh-server
+resources: {}
+
+# Requires Traefik with an HTTPS-only websecure entry point.
+ingress:
+  enabled: false
+  className: traefik
+  host: ""
+  tlsSecretName: ""
