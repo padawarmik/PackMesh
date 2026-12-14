@@ -41,17 +41,52 @@ do not expose the port or store secrets in profiles. For a second computer,
 forward the port with SSH (`ssh -N -L 127.0.0.1:18080:127.0.0.1:8080 user@server`)
 and point its agent at `127.0.0.1:18080`.
 
+## PostgreSQL mode
+
+Inject `DATABASE_URL` into the server or admin process environment through your
+secret manager. Supply a complete PostgreSQL URL with a database name and
+percent-encoded credentials. Use `sslmode=verify-full` with a trusted CA for
+remote databases. Do not pass credentials as arguments or put them in profiles.
+There is no automatic `.env` loading. Neither the file demo nor the agent needs
+this variable.
+
+```sh
+cargo build --locked --bin packmesh-server
+target/debug/packmesh-server migrate
+target/debug/packmesh-server publish profiles.example.json
+target/debug/packmesh-server serve 8080
+```
+
+Run `migrate` with schema privileges before serving. `serve` needs only read
+access to `profile_revisions`. Keep the HTTP port private as in file mode.
+
+To add, edit or remove devices, update the complete profile document and run
+`publish` again. It validates the document, inserts one JSONB snapshot and prints
+its revision number. The highest committed revision wins; coordinate edits to
+avoid overwriting someone else's changes. Requests see new revisions without a
+restart. An empty table returns 404; database query failures return 503.
+There are no HTTP write endpoints.
+
+To restore revision 1 without deleting history:
+
+```sh
+target/debug/packmesh-server export 1 > restored.json &&
+  target/debug/packmesh-server publish restored.json
+```
+
 ## Checks
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --locked
+# Linux with Docker, OpenSSL, jq and curl; uses a temporary PostgreSQL container
+bash tests/postgres.sh
 ```
 
 ## Roadmap (not implemented)
 
-1. Add PostgreSQL, profile revisions and authenticated device enrollment over HTTPS.
+1. Add authenticated device enrollment over HTTPS.
 2. Package the server for Kubernetes and schedule agent pulls with systemd timers.
 3. Surface status and approvals in a React dashboard. Keep privileged operations
    separate from the network-facing agent and recheck approved plans locally.
