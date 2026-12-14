@@ -1,0 +1,12 @@
+{
+  "groups": {
+    "base": ["git", "firefox"],
+    "development": ["git", "rustup"],
+    "media": ["vlc"],
+    "gaming": ["steam", "lutris"]
+  },
+  "devices": {
+    "laptop": {"groups": ["base", "development"], "include": ["mpv"], "exclude": ["rustup"]},
+    "desktop": {"groups": ["base", "development", "media", "gaming"]}
+  }
+}
