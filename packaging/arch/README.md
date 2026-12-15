@@ -6,32 +6,7 @@ The package targets Arch Linux and CachyOS on `x86_64`. The release workflow pub
 
 ## INSTALL
 
-Import the release signing key (`packmesh-signing-key.asc` is attached to every release). Check its fingerprint against the one in the release notes before signing it locally:
-
-```sh
-curl -LO https://github.com/padawarmik/PackMesh/releases/latest/download/packmesh-signing-key.asc
-sudo pacman-key --add packmesh-signing-key.asc
-sudo pacman-key --finger <FINGERPRINT>
-sudo pacman-key --lsign-key <FINGERPRINT>
-```
-
-Then add this to `/etc/pacman.conf`:
-
-```ini
-[packmesh]
-SigLevel = Required
-Server = https://github.com/padawarmik/PackMesh/releases/latest/download
-```
-
-Refresh and install or upgrade:
-
-```sh
-sudo pacman -Sy
-sudo pacman -S packmesh-agent
-sudo pacman -Syu
-```
-
-Run `packmesh-setup` as the regular user. It pairs the agent, writes `~/.config/packmesh/agent.env`, and enables the user timer. The package installs `packmesh-agent.service` and `packmesh-agent.timer` under `/usr/lib/systemd/user`.
+Follow the [agent Quick Start](../../README.md#quick-start) to verify the signing key, install the package and pair the device.
 
 ## RELEASING
 

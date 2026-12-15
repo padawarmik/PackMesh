@@ -29,14 +29,19 @@ jobs:
         run: |
           set -euo pipefail
           packaging/arch/test.sh
+          pkgver=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)
+          ref=$GITHUB_REF
           if [[ $GITHUB_REF_TYPE == tag ]]; then
-            pkgver=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)
             [[ ${GITHUB_REF_NAME#v} == "$pkgver" ]] || { echo "tag $GITHUB_REF_NAME does not match pkgver $pkgver"; exit 1; }
-            # Same rule as the image: an older release must not become GitHub's "latest".
-            tags=$(git tag -l 'v*' | { grep -vx "$GITHUB_REF_NAME" || true; } | .github/scripts/image-tags.sh "$GITHUB_REF" "$GITHUB_SHA" "$pkgver")
-            latest=false; grep -qx latest <<<"$tags" && latest=true
-            echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          else
+            ref=refs/tags/v$pkgver # dry run: exercise the same tag lookup as a release
           fi
+          # The container user does not own the checkout; trust it for this read only.
+          # pipefail + set -e: a git failure here fails the step instead of yielding latest=false.
+          known=$(git -c safe.directory="$GITHUB_WORKSPACE" tag -l 'v*')
+          tags=$({ grep -vx "${ref#refs/tags/}" <<<"$known" || true; } | .github/scripts/image-tags.sh "$ref" "$GITHUB_SHA" "$pkgver")
+          latest=false; grep -qx latest <<<"$tags" && latest=true
+          echo "latest=$latest" | tee -a "$GITHUB_OUTPUT"
       - name: Build package
         shell: bash
         run: |

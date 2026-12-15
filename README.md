@@ -5,6 +5,90 @@ server stores profile revisions in PostgreSQL. Agents pull their own plans
 and report missing packages, not full inventories. No inbound client ports
 or remote shell commands are needed.
 
+## Quick Start
+
+Install the agent on **Arch Linux or CachyOS (x86_64)**.
+
+You need a running [PackMesh server](#run-a-private-fleet) and a user session
+with systemd. The [prebuilt agent](https://github.com/padawarmik/PackMesh/releases/latest)
+requires neither Rust nor a local checkout.
+
+### Install and pair with one command
+
+Run as your regular user in a terminal. The [installer](packaging/arch/install.sh)
+verifies the signing key, uses sudo to trust it and add the repository, then
+asks Pacman to **upgrade the system** and install the agent. Review the transaction
+before confirming. Have your dashboard URL, device ID and pairing code ready.
+
+```sh
+installer=$(mktemp) && curl -fsSLo "$installer" https://raw.githubusercontent.com/padawarmik/PackMesh/main/packaging/arch/install.sh && bash "$installer" && rm -- "$installer"
+```
+
+The wizard runs automatically unless `agent.env` already exists. If you skip
+pairing, run `packmesh-setup` later. For manual installation, follow steps 1–3 below.
+
+### 1. Trust the package signing key once
+
+Run this in a fresh directory. The commands check the public key fingerprint
+before adding it to Pacman. Stop if any command fails.
+
+```sh
+fingerprint=1153E6C17239FDBD4D37627FF00879426E21ADC1
+curl -fsSLo packmesh-signing-key.asc https://github.com/padawarmik/PackMesh/releases/latest/download/packmesh-signing-key.asc &&
+  test "$(gpg --show-keys --with-colons packmesh-signing-key.asc | awk -F: '$1=="fpr" {print $10}')" = "$fingerprint" &&
+  sudo pacman-key --add packmesh-signing-key.asc &&
+  sudo pacman-key --lsign-key "$fingerprint"
+```
+
+### 2. Install the package
+
+**Recommended:** append this block once to `/etc/pacman.conf` for updates
+with the rest of the system:
+
+```ini
+[packmesh]
+SigLevel = Required TrustedOnly
+Server = https://github.com/padawarmik/PackMesh/releases/latest/download
+```
+
+```sh
+sudo pacman -Syu packmesh-agent
+```
+
+**One-time install instead:** skip the repository block, download the `.pkg.tar.zst`
+and its matching `.sig` from [v0.1.1](https://github.com/padawarmik/PackMesh/releases/tag/v0.1.1)
+into the same directory, then run there:
+
+```sh
+sudo pacman -U ./packmesh-agent-0.1.1-1-x86_64.pkg.tar.zst
+```
+
+### 3. Pair and check the first report
+
+In the dashboard, assign groups to your device, publish the profile and generate
+a one-time code (valid for 10 minutes). Run the wizard **without sudo** and enter
+the HTTPS server URL, exact device ID and code when prompted.
+
+```sh
+packmesh-setup
+systemctl --user status packmesh-agent.timer
+journalctl --user -u packmesh-agent.service -n 20 --no-pager
+```
+
+The wizard checks immediately and enables hourly reports. It does not install
+missing packages or overwrite files. See the [agent guide](docs/agent.md) to
+review and apply changes yourself.
+
+**Update:** use `sudo pacman -Syu` with the repository enabled, or repeat the
+one-time install with a newer signed package. **Remove:** revoke the device in
+the dashboard, then run the following. Private files in `~/.config/packmesh/`
+remain on disk. Remove the `[packmesh]` block if you no longer want the repository.
+
+```sh
+systemctl --user disable --now packmesh-agent.timer
+sudo pacman -R packmesh-agent
+```
+
 ## Run a private fleet
 
 Build with current stable Rust and Node.js 24:
