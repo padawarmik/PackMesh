@@ -13,6 +13,20 @@ You need a running [PackMesh server](#run-a-private-fleet) and a user session
 with systemd. The [prebuilt agent](https://github.com/padawarmik/PackMesh/releases/latest)
 requires neither Rust nor a local checkout.
 
+### Install and pair with one command
+
+Run as your regular user in a terminal. The [installer](packaging/arch/install.sh)
+verifies the signing key, uses sudo to trust it and add the repository, then
+asks Pacman to **upgrade the system** and install the agent. Review the transaction
+before confirming. Have your dashboard URL, device ID and pairing code ready.
+
+```sh
+installer=$(mktemp) && curl -fsSLo "$installer" https://raw.githubusercontent.com/padawarmik/PackMesh/main/packaging/arch/install.sh && bash "$installer" && rm -- "$installer"
+```
+
+The wizard runs automatically unless `agent.env` already exists. If you skip
+pairing, run `packmesh-setup` later. For manual installation, follow steps 1–3 below.
+
 ### 1. Trust the package signing key once
 
 Run this in a fresh directory. The commands check the public key fingerprint
@@ -33,7 +47,7 @@ with the rest of the system:
 
 ```ini
 [packmesh]
-SigLevel = Required
+SigLevel = Required TrustedOnly
 Server = https://github.com/padawarmik/PackMesh/releases/latest/download
 ```
 
