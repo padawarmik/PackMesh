@@ -3,18 +3,29 @@ name: Arch package
 on:
   push:
     branches: [main]
-    paths: [packaging/arch/**, Cargo.toml, Cargo.lock]
+    paths: [packaging/arch/**, Cargo.toml, Cargo.lock, src/**, .github/workflows/arch-package.yml]
   pull_request:
-    paths: [packaging/arch/**, Cargo.toml, Cargo.lock]
+    paths: [packaging/arch/**, Cargo.toml, Cargo.lock, src/**, .github/workflows/arch-package.yml]
 
 jobs:
   build:
     runs-on: ubuntu-latest
     container: archlinux:latest
     steps:
-      - uses: actions/checkout@v4
-      - run: pacman -Sy --noconfirm --needed base-devel rust pacman-contrib
-      - run: cargo build --release --locked --bin packmesh-agent
-      - run: cp target/release/packmesh-agent packaging/arch/
-      - run: cd packaging/arch && updpkgsums && useradd -m builder && chown -R builder: . && su builder -c "makepkg --noconfirm --cleanbuild --clean"
+      # git must exist before checkout, otherwise it falls back to the REST tarball
+      - run: pacman -Syu --noconfirm --needed git base-devel rust pacman-contrib
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (SHA-256 repositories)
+      - name: Build package
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --bin packmesh-agent
+          cp target/release/packmesh-agent packaging/arch/
+          cd packaging/arch
+          updpkgsums
+          useradd -m builder
+          chown -R builder: .
+          su builder -c 'makepkg --noconfirm --cleanbuild --clean'
+          ls -l ./*.pkg.tar.zst
       - run: packaging/arch/test.sh
+        shell: bash
