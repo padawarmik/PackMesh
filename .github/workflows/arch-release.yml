@@ -1,0 +1,101 @@
+name: Arch release
+
+# Tags publish. Pull requests run the same pipeline as a dry run:
+# throwaway signing key, no secrets, no release.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+'] # stable only; prereleases are image-only
+  pull_request:
+    paths: [packaging/arch/**, Cargo.toml, Cargo.lock, .github/workflows/arch-release.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    outputs:
+      latest: ${{ steps.versions.outputs.latest }}
+    # No secrets in this job: it compiles third-party crates.
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed git base-devel rust pacman-contrib
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (SHA-256 repositories)
+        with:
+          fetch-depth: 0
+      - name: Check versions
+        id: versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          packaging/arch/test.sh
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            pkgver=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)
+            [[ ${GITHUB_REF_NAME#v} == "$pkgver" ]] || { echo "tag $GITHUB_REF_NAME does not match pkgver $pkgver"; exit 1; }
+            # Same rule as the image: an older release must not become GitHub's "latest".
+            tags=$(git tag -l 'v*' | { grep -vx "$GITHUB_REF_NAME" || true; } | .github/scripts/image-tags.sh "$GITHUB_REF" "$GITHUB_SHA" "$pkgver")
+            latest=false; grep -qx latest <<<"$tags" && latest=true
+            echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build package
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --bin packmesh-agent
+          cp target/release/packmesh-agent packaging/arch/
+          cd packaging/arch
+          useradd -m builder
+          chown -R builder: .
+          su builder -c 'updpkgsums && makepkg --noconfirm --cleanbuild --clean'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: packaging/arch/*.pkg.tar.zst
+          if-no-files-found: error
+
+  sign-and-publish:
+    needs: build
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    permissions:
+      contents: write
+    steps:
+      - run: pacman -Syu --noconfirm --needed gnupg github-cli
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: repo
+      - name: Import signing key
+        shell: bash
+        env:
+          GPG_PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.GPG_PRIVATE_KEY || '' }}
+          GPG_KEY_ID: ${{ github.ref_type == 'tag' && secrets.GPG_KEY_ID || '' }}
+        run: |
+          set -euo pipefail
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            [[ -n $GPG_PRIVATE_KEY && -n $GPG_KEY_ID ]] || { echo 'GPG_PRIVATE_KEY/GPG_KEY_ID not set'; exit 1; }
+            gpg --batch --import <<<"$GPG_PRIVATE_KEY"
+          else
+            gpg --batch --passphrase '' --quick-gen-key 'PackMesh dry run <dry-run@invalid>' ed25519 sign 1d
+            GPG_KEY_ID=$(gpg --list-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
+          fi
+          echo "GPG_KEY_ID=$GPG_KEY_ID" >> "$GITHUB_ENV"
+      - name: Sign package and repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd repo
+          for p in ./*.pkg.tar.zst; do gpg --batch --yes --detach-sign --local-user "$GPG_KEY_ID" "$p"; done
+          repo-add --sign --key "$GPG_KEY_ID" packmesh.db.tar.gz ./*.pkg.tar.zst
+          # Release assets cannot be symlinks; pacman fetches packmesh.db.
+          for f in packmesh.db packmesh.db.sig packmesh.files packmesh.files.sig; do cp --remove-destination "$(readlink -f "$f")" "$f"; done
+          gpg --armor --export "$GPG_KEY_ID" > packmesh-signing-key.asc
+          sha256sum ./* > SHA256SUMS
+          for p in ./*.pkg.tar.zst packmesh.db; do gpg --batch --verify "$p.sig" "$p"; done
+          sha256sum -c SHA256SUMS
+          ls -l
+      - name: Publish GitHub release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" repo/* --generate-notes --latest=${{ needs.build.outputs.latest }} --repo "$GITHUB_REPOSITORY"

@@ -1,16 +1,19 @@
 # Deploy the PackMesh server
 
 The image contains the server and Vite dashboard, not PostgreSQL or the device
-agent. No image is published yet. From a clean checkout at the repository root,
-build and publish to a registry your cluster can pull from. Replace the example
-repository and use a new immutable tag per build.
+agent. CI publishes `ghcr.io/padawarmik/packmesh-server`
+(`.github/workflows/publish.yml`):
 
-```sh
-repo=registry.example.org/platform/packmesh-server
-tag=$(git rev-parse HEAD)
-docker build -t "$repo:$tag" .
-docker push "$repo:$tag"
-```
+| Git ref | Image tags |
+|---|---|
+| push to `main` | `main`, full commit SHA |
+| stable tag `vX.Y.Z` (must equal `Cargo.toml`) | `X.Y.Z`, full SHA, plus `X.Y` and `latest` only when it is the highest release in that line / overall |
+| prerelease tag `vX.Y.Z-rc.N` | `X.Y.Z-rc.N`, full SHA; never `X.Y` or `latest` |
+
+Tagging an older patch never moves `X.Y`/`latest` back. The same rule picks the
+GitHub Release marked "latest" for the Arch package. The rules live in
+`.github/scripts/image-tags.sh`; `image-tags-test.sh` covers them, and pull
+requests build the image with the release tags they would get, without pushing.
 
 The runtime runs as UID/GID 10001. Its entrypoint is `packmesh-server`; the
 default arguments are `serve 8080`. Outside Helm, run the same image with
@@ -62,7 +65,19 @@ the internal ClusterIP and the proxy-to-pod hop use HTTP on port 8080.
 
 ## Helm
 
+Pin an exact release in production; `latest`, `X.Y` and `main` move:
+
+```yaml
+image:
+  repository: ghcr.io/padawarmik/packmesh-server
+  tag: "0.1.1"   # or the full commit SHA for a main build
+```
+
+Or on the command line:
+
 ```sh
+repo=ghcr.io/padawarmik/packmesh-server
+tag=0.1.1
 chart=deploy/helm/packmesh
 helm lint --strict "$chart"
 helm template packmesh "$chart" -n packmesh \

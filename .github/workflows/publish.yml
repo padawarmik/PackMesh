@@ -2,6 +2,9 @@ name: Publish image
 on:
   push:
     branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+    paths: [Dockerfile, .github/workflows/publish.yml, .github/scripts/**]
 permissions:
   contents: read
   packages: write
@@ -13,10 +16,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - env:
+          fetch-depth: 0 # tags decide whether X.Y and latest move
+      - name: Test tag rules
+        run: .github/scripts/image-tags-test.sh
+      - name: Compute tags
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=ghcr.io/padawarmik/packmesh-server
+          cargo=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
+          # Pull requests: dry run with the tags a release of this version would get.
+          ref=$GITHUB_REF; [[ $GITHUB_EVENT_NAME == pull_request ]] && ref=refs/tags/v$cargo
+          git tag -l 'v*' | { grep -vx "${ref#refs/tags/}" || true; } | .github/scripts/image-tags.sh "$ref" "$GITHUB_SHA" "$cargo" | sed "s#^#$image:#" > tags.txt
+          cat tags.txt
+      - name: Build
+        run: docker build $(sed 's/^/-t /' tags.txt) .
+      - name: Push
+        if: github.event_name == 'push'
+        env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          image=ghcr.io/padawarmik/packmesh-server
           echo "$TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker build -t "$image:${GITHUB_SHA}" -t "$image:main" .
-          docker push --all-tags "$image"
+          xargs -n1 docker push < tags.txt
