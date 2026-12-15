@@ -1,18 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { api, Conflict } from "../src/api.ts";
-test("publishes against the expected revision with header-only auth and exposes conflicts", async (t) => {
+test("publishes against the expected revision with same-origin session and exposes conflicts", async (t) => {
   const profiles = { groups: {}, devices: {} };
   const fetch = t.mock.method(
     globalThis,
     "fetch",
     async () => new Response(null, { status: 409 }),
   );
-  await assert.rejects(api("test").publish(7, profiles), Conflict);
+  await assert.rejects(api().publish(7, profiles), Conflict);
   const [url, opts] = fetch.mock.calls[0].arguments;
   assert.equal(url, "/v1/admin/profiles");
   assert.equal(opts.method, "PUT");
-  assert.equal(opts.headers.Authorization, "Bearer test");
+  assert.equal(opts.credentials, "same-origin");
+  assert.equal(opts.referrerPolicy, "same-origin");
+  assert.equal(opts.headers["X-PackMesh"], "1");
+  assert.ok(!new Headers(opts.headers).has("authorization"));
   assert.deepEqual(JSON.parse(opts.body), { revision: 7, profiles });
 });
 test("revoke handles an empty response", async (t) => {
@@ -21,8 +24,30 @@ test("revoke handles an empty response", async (t) => {
     "fetch",
     async () => new Response(null, { status: 204 }),
   );
-  await api("test").revoke("desk");
+  await api().revoke("desk");
   const [url, opts] = fetch.mock.calls[0].arguments;
   assert.equal(url, "/v1/admin/devices/desk");
   assert.equal(opts.method, "DELETE");
+});
+test("any unauthorized request expires the session without leaking server text", async (t) => {
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response("private", { status: 401 }),
+  );
+  const expire = t.mock.fn();
+  await assert.rejects(api(expire).pair("desk"), /sesj/i);
+  assert.equal(expire.mock.callCount(), 1);
+});
+test("logout posts to the session endpoint", async (t) => {
+  const fetch = t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response(null, { status: 204 }),
+  );
+  await api().logout();
+  const [url, opts] = fetch.mock.calls[0].arguments;
+  assert.equal(url, "/auth/logout");
+  assert.equal(opts.method, "POST");
+  assert.equal(opts.headers["X-PackMesh"], "1");
 });

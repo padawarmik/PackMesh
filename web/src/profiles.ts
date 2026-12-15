@@ -11,11 +11,18 @@ export type Profiles = {
 export type Device = {
   name: string;
   paired: boolean;
+  system?: {
+    os: string;
+    kernel: string;
+    kind: "desktop" | "laptop" | "unknown";
+    packages: number | null;
+  } | null;
   last_seen: number | null;
   missing: string[];
   revision: number | null;
 };
 export type Fleet = {
+  user: string;
   revision: number;
   profiles: Profiles;
   devices: Device[];
@@ -40,7 +47,7 @@ function packages(values: unknown) {
       : /^(aur:)?[a-zA-Z0-9_@+][a-zA-Z0-9_@+.-]*$/.test(value);
     if (!valid)
       throw Error(
-        `Invalid package “${value}”. Use git, aur:name or flatpak:org.app.Example.`,
+        `Nieprawidłowy pakiet „${value}”. Użyj git, aur:nazwa lub flatpak:org.app.Example.`,
       );
   }
   return true;
@@ -52,24 +59,24 @@ export function validate(data: unknown): Profiles {
     !record(data.devices) ||
     Object.keys(data).some((k) => !["groups", "devices"].includes(k))
   )
-    throw Error("Expected an object with groups and devices maps only.");
+    throw Error("Oczekiwano obiektu z polami groups i devices.");
   for (const [name, list] of Object.entries(data.groups))
     if (!name.trim() || !packages(list))
-      throw Error(
-        `Group “${name}” needs a name and a list of package strings.`,
-      );
+      throw Error(`Grupa „${name}” wymaga nazwy i listy pakietów.`);
   for (const [name, d] of Object.entries(data.devices)) {
     if (!/^[A-Za-z0-9_-]+$/.test(name) || !record(d) || !strings(d.groups))
-      throw Error(`Invalid device “${name}”. Check its ID and groups list.`);
+      throw Error(
+        `Nieprawidłowe urządzenie „${name}”. Sprawdź identyfikator i listę grup w devices.`,
+      );
     for (const key of Object.keys(d))
       if (!["groups", "include", "exclude", "files"].includes(key))
-        throw Error(`${name}: unknown field ${key}.`);
+        throw Error(`${name}: nieznane pole ${key}.`);
     for (const group of d.groups)
       if (!Object.hasOwn(data.groups, group))
-        throw Error(`${name}: unknown group “${group}”.`);
+        throw Error(`${name}: nieznana grupa “${group}”.`);
     for (const key of ["include", "exclude"])
       if (key in d && !packages(d[key]))
-        throw Error(`${name}: ${key} must be a list of package strings.`);
+        throw Error(`${name}: ${key} musi być listą nazw pakietów.`);
     if (
       "files" in d &&
       (!record(d.files) ||
@@ -82,8 +89,57 @@ export function validate(data: unknown): Profiles {
         ))
     )
       throw Error(
-        `${name}: files must map IDs (letters, digits, _ or -) to text up to 64 KiB without null characters.`,
+        `${name}: w polu files przypisz identyfikatorom (litery, cyfry, _ lub -) tekst do 64 KiB bez znaków NUL.`,
       );
   }
   return data as Profiles;
+}
+export function managed(profiles: Profiles, name: string) {
+  const profile = profiles.devices[name];
+  const packages = new Set(
+    profile.groups.flatMap((group) => profiles.groups[group]),
+  );
+  for (const pkg of profile.include ?? []) packages.add(pkg);
+  for (const pkg of profile.exclude ?? []) packages.delete(pkg);
+  return packages;
+}
+export function current(device: Device, revision: number) {
+  return device.paired && device.revision === revision;
+}
+export type PackageState = "present" | "missing" | "unknown" | "outside";
+export function compare(
+  profiles: Profiles,
+  devices: Device[],
+  revision: number,
+) {
+  const sources = new Map<string, Set<string>>();
+  const reports = devices.map((device) => {
+    const wanted = managed(profiles, device.name);
+    for (const pkg of wanted)
+      if (!sources.has(pkg)) sources.set(pkg, new Set());
+    for (const group of profiles.devices[device.name].groups) {
+      for (const pkg of profiles.groups[group])
+        if (wanted.has(pkg)) sources.get(pkg)!.add(group);
+    }
+    return {
+      wanted,
+      missing: new Set(device.missing),
+      fresh: current(device, revision),
+    };
+  });
+  return [...sources]
+    .map(([name, groups]) => ({
+      name,
+      groups: [...groups],
+      states: reports.map(({ wanted, missing, fresh }): PackageState => {
+        if (!wanted.has(name)) return "outside";
+        if (!fresh) return "unknown";
+        return missing.has(name) ? "missing" : "present";
+      }),
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.states.includes("missing")) -
+          Number(a.states.includes("missing")) || a.name.localeCompare(b.name),
+    );
 }

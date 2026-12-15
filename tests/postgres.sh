@@ -3,11 +3,13 @@
 set -euo pipefail
 work=$(mktemp -d)
 cleanup() {
+    if [[ -n $idp ]]; then kill "$idp" 2>/dev/null || true; wait "$idp" || true; fi
     if [[ -n ${pid:-} ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" || true; fi
     if [[ -n ${db:-} ]]; then docker stop -t 10 "$db" >/dev/null; docker rm -v "$db" >/dev/null; fi
     rm -rf -- "$work"
 }
 pid=''
+idp=''
 db=''
 trap cleanup EXIT
 POSTGRES_PASSWORD=$(openssl rand -hex 32)
@@ -36,7 +38,20 @@ docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -c '
 export DATABASE_URL="postgresql://packmesh@localhost/postgres?host=$work/socket&sslmode=disable"
 export PACKMESH_ADMIN_TOKEN
 PACKMESH_ADMIN_TOKEN=$(openssl rand -hex 32)
-"$server" serve 0 >"$work/address" &
+# Keep a legacy token in the environment to verify that it cannot authorize requests.
+port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+export PACKMESH_PUBLIC_URL="http://127.0.0.1:$port"
+export PACKMESH_OIDC_CLIENT_ID=packmesh-test PACKMESH_OIDC_ADMIN_SUBJECTS=test-admin
+export PACKMESH_OIDC_CLIENT_SECRET PACKMESH_OIDC_ISSUER
+PACKMESH_OIDC_CLIENT_SECRET=$(openssl rand -hex 32)
+env -u DATABASE_URL -u PACKMESH_ADMIN_TOKEN node tests/issuer.mjs >"$work/issuer" &
+idp=$!
+for _ in {1..100}; do
+    if [[ -s $work/issuer ]]; then break; fi
+    sleep 0.1
+done
+read -r PACKMESH_OIDC_ISSUER <"$work/issuer"
+"$server" serve "$port" >"$work/address" &
 pid=$!
 for _ in {1..100}; do
     if [[ -s $work/address ]]; then break; fi

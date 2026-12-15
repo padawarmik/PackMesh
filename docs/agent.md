@@ -15,10 +15,19 @@ Do not put it in command arguments or unit files. Pairing stores a 0600 token un
 `~/.config/packmesh/`, named by a hash of the origin and device. Re-pair with a fresh
 code after revocation. Keep this directory private; do not sync it between machines.
 
-`sync` previews by default. It prints a JSON list of missing packages and sends only
-the plan revision and missing names back to the server. No local inventory or file
-contents are uploaded. An inventory failure stops the report. The legacy loopback
-preview still works without pairing or reporting:
+`sync` previews by default. It prints a JSON list of missing packages and reports
+the plan revision and missing names. By default, both preview and apply also send a
+`system` summary: OS name (`NAME` from os-release), kernel release, chassis type
+(`desktop`, `laptop` or `unknown` from DMI), and the installed Pacman package count
+(including AUR packages, excluding Flatpaks). No installed package list or file
+contents are uploaded. Unavailable facts are `unknown` or `null` for the count.
+An inventory failure stops the report only if that inventory is needed for the plan.
+
+To omit `system` and skip metadata collection, run
+`PACKMESH_REPORT_SYSTEM=0 packmesh-agent sync https://mesh.example.org laptop`
+or add `PACKMESH_REPORT_SYSTEM=0` to the timer’s `agent.env` below.
+
+The legacy loopback preview still works without pairing or reporting:
 `packmesh-agent 127.0.0.1:PORT laptop tests/installed.txt` (omit the file for live inventory).
 
 `--apply` requires a non-root interactive terminal. Only typing `yes` approves the
@@ -54,7 +63,7 @@ replacement (0600). To undo, move that backup back over the target.
 ## Optional user timer (preview and report only)
 
 Install the binary at `~/.local/bin/packmesh-agent` and pair first. Create
-`~/.config/packmesh/agent.env` containing only:
+`~/.config/packmesh/agent.env` containing:
 
 ```ini
 PACKMESH_URL=https://mesh.example.org

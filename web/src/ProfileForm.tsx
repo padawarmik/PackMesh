@@ -7,8 +7,8 @@ type Props = {
 };
 const hint = (
   <p>
-    Separate packages with spaces or new lines. Use <code>git</code>,{" "}
-    <code>aur:name</code> or <code>flatpak:app.id</code>.
+    Oddziel pakiety spacjami lub nowymi wierszami. Przykłady: <code>git</code>,{" "}
+    <code>aur:nazwa</code> lub <code>flatpak:org.app.Example</code>.
   </p>
 );
 export function ProfileForm({ panel, profiles, publish }: Props) {
@@ -24,11 +24,17 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
           .filter(Boolean),
       ),
     ];
-    if (panel.kind === "json") return JSON.parse(text("json"));
+    if (panel.kind === "json") {
+      try {
+        return JSON.parse(text("json"));
+      } catch {
+        throw Error("Nieprawidłowa składnia JSON.");
+      }
+    }
     const id = name ?? text("id").trim();
     const field = panel.kind === "device" ? "devices" : "groups";
     if (!name && Object.hasOwn(profiles[field], id))
-      throw Error(`“${id}” already exists.`);
+      throw Error(`„${id}” już istnieje.`);
     if (panel.kind === "group")
       return {
         ...profiles,
@@ -48,13 +54,15 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
     if (panel.kind === "device") {
       if (
         !confirm(
-          `Remove ${name} and its profile files? This also revokes device access.`,
+          `Usunąć ${name} wraz z plikami profilu? Urządzenie straci dostęp.`,
         )
       )
         return;
       delete next.devices[name];
     } else {
-      if (!confirm(`Remove ${name} from every device and delete the group?`))
+      if (
+        !confirm(`Odłączyć grupę ${name} od wszystkich urządzeń i ją usunąć?`)
+      )
         return;
       delete next.groups[name];
       for (const d of Object.values(next.devices))
@@ -71,7 +79,7 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
         if (
           panel.kind !== "json" ||
           confirm(
-            "Publish these profiles, replacing all current groups, devices and files?",
+            "Opublikować profile i zastąpić wszystkie grupy, urządzenia oraz pliki? Pominięte urządzenia stracą dostęp.",
           )
         )
           publish(() => save(data));
@@ -79,15 +87,16 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
     >
       {panel.kind === "json" ? (
         <>
-          <h2 id="title">JSON editor</h2>
+          <h2 id="title">Edytor JSON</h2>
           <p>
-            Edit the entire profile set. Device <code>files</code> map logical
-            IDs to text, e.g. <code>{'{"files":{"shell":"alias ll=ls"}}'}</code>
-            . Do not include secrets.
+            Edytujesz wszystkie profile. Pole <code>files</code> urządzenia
+            przypisuje identyfikatorom tekst, np.{" "}
+            <code>{'{"files":{"shell":"alias ll=ls"}}'}</code>. Nie wpisuj
+            poufnych danych.
           </p>
           <textarea
             name="json"
-            aria-label="Profiles JSON"
+            aria-label="Profile JSON"
             className="json"
             spellCheck={false}
             defaultValue={JSON.stringify(profiles, null, 2)}
@@ -98,9 +107,13 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
         <>
           {!name && (
             <>
-              <h2 id="title">Add {panel.kind}</h2>
+              <h2 id="title">
+                Dodaj {panel.kind === "device" ? "urządzenie" : "grupę"}
+              </h2>
               <label>
-                {panel.kind === "device" ? "Device ID" : "Group name"}
+                {panel.kind === "device"
+                  ? "Identyfikator urządzenia"
+                  : "Nazwa grupy"}
                 <input
                   name="id"
                   required
@@ -109,7 +122,7 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
                   }
                   title={
                     panel.kind === "device"
-                      ? "Letters, digits, hyphens and underscores"
+                      ? "Litery łacińskie, cyfry, myślniki i podkreślenia"
                       : undefined
                   }
                 />
@@ -118,10 +131,10 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
           )}
           {panel.kind === "group" ? (
             <>
-              {name && <h2 id="title">Edit {name}</h2>}
+              {name && <h2 id="title">Edytuj: {name}</h2>}
               {hint}
               <label>
-                Packages
+                Pakiety
                 <textarea
                   name="packages"
                   rows={6}
@@ -131,7 +144,7 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
             </>
           ) : (
             <>
-              <strong>Groups</strong>
+              <strong>Grupy</strong>
               <div className="row choices">
                 {Object.keys(profiles.groups).map((g) => (
                   <label key={g}>
@@ -144,19 +157,18 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
                     {g}
                   </label>
                 ))}
-                {Object.keys(profiles.groups).length === 0 &&
-                  "No groups configured"}
+                {Object.keys(profiles.groups).length === 0 && "Brak grup"}
               </div>
               {hint}
               <label>
-                Include
+                Dodatkowe pakiety
                 <textarea
                   name="include"
                   defaultValue={device?.include?.join("\n")}
                 />
               </label>
               <label>
-                Exclude (takes priority)
+                Wykluczenia (mają pierwszeństwo)
                 <textarea
                   name="exclude"
                   defaultValue={device?.exclude?.join("\n")}
@@ -164,8 +176,8 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
               </label>
               {device?.files && (
                 <p>
-                  Files: {Object.keys(device.files).join(", ") || "None"}. Use
-                  the JSON editor to change files.
+                  Pliki: {Object.keys(device.files).join(", ") || "brak"}. Pliki
+                  zmienisz w edytorze JSON.
                 </p>
               )}
             </>
@@ -175,10 +187,10 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
       <div className="row actions">
         {name && (
           <button type="button" className="danger" onClick={remove}>
-            Remove {panel.kind}
+            Usuń {panel.kind === "device" ? "urządzenie" : "grupę"}
           </button>
         )}
-        <button className="primary">Publish</button>
+        <button className="primary">Opublikuj</button>
       </div>
     </form>
   );

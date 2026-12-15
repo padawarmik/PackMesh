@@ -5,7 +5,8 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
-# Existing Secret with DATABASE_URL and PACKMESH_ADMIN_TOKEN.
+# Existing Secret with DATABASE_URL, PACKMESH_PUBLIC_URL, PACKMESH_OIDC_ISSUER,
+# PACKMESH_OIDC_CLIENT_ID, PACKMESH_OIDC_CLIENT_SECRET and PACKMESH_OIDC_ADMIN_SUBJECTS.
 existingSecret: packmesh-server
 resources: {}
 

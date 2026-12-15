@@ -14,9 +14,14 @@ spec:
         image:
           repository: registry.example.org/platform/packmesh-server
           tag: "replace-with-immutable-tag"
+        # Provision database and OIDC keys separately (docs/deployment.md).
         existingSecret: packmesh-server
+        # Match PACKMESH_PUBLIC_URL and the registered callback origin.
         ingress:
-          enabled: false
+          enabled: true
+          className: traefik
+          host: fleet.example.org
+          tlsSecretName: fleet-tls
   destination:
     server: https://kubernetes.default.svc
     namespace: packmesh

@@ -6,17 +6,27 @@ import sys
 import tempfile
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.request import build_opener, ProxyHandler, Request
+from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
+from urllib.parse import urlsplit
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
 
 origin = "http://" + sys.argv[1]
-http = build_opener(ProxyHandler({}))
-admin = os.environ["PACKMESH_ADMIN_TOKEN"]
+http = build_opener(ProxyHandler({}), NoRedirect())
+admin = object()
+session = ""
 server = "target/debug/packmesh-server"
 
 
 def api(path, token=None, body=None, status=200, method=None):
     headers = {"Content-Type": "application/json"}
-    if token:
+    if token is admin:
+        headers.update({"Cookie": session, "X-PackMesh": "1", "Origin": origin})
+    elif token:
         headers["Authorization"] = "Bearer " + token
     data = json.dumps(body).encode() if body is not None else None
     req = Request(origin + path, data=data, headers=headers, method=method)
@@ -35,13 +45,68 @@ profiles = "/v1/admin/profiles"
 pair = "/v1/admin/devices/laptop/pair"
 device = "/v1/devices/laptop"
 api("/healthz")
-for value in (None, "too-short"):
+api(state, os.environ["PACKMESH_ADMIN_TOKEN"], status=401)
+api(profiles, body={}, method="PUT", status=401)
+api(pair, method="POST", status=401)
+api(pair.removesuffix("/pair"), method="DELETE", status=401)
+api("/v1/admin/revisions/1", status=401)
+for key in ("PACKMESH_OIDC_CLIENT_ID", "PACKMESH_PUBLIC_URL", "PACKMESH_OIDC_ISSUER",
+            "PACKMESH_OIDC_CLIENT_SECRET", "PACKMESH_OIDC_ADMIN_SUBJECTS"):
     env = os.environ.copy()
-    env.pop("PACKMESH_ADMIN_TOKEN")
-    if value:
-        env["PACKMESH_ADMIN_TOKEN"] = value
+    env.pop(key)
     failure = subprocess.run([server, "serve", "0"], env=env, capture_output=True, timeout=5)
-    assert failure.returncode and b"PACKMESH_ADMIN_TOKEN" in failure.stderr
+    assert failure.returncode and key.encode() in failure.stderr
+
+
+for override in ({"PACKMESH_PUBLIC_URL": "http://fleet.example.org"},
+                 {"PACKMESH_PUBLIC_URL": origin + "/path"},
+                 {"PACKMESH_OIDC_ISSUER": "http://provider.example.org"},
+                 {"PACKMESH_OIDC_ADMIN_SUBJECTS": "*"},
+                 {"PACKMESH_BIND": "0.0.0.0"}):
+    failure = subprocess.run([server, "serve", "0"], env=dict(os.environ) | override,
+                             capture_output=True, timeout=5)
+    assert failure.returncode and b"PACKMESH_" in failure.stderr
+    assert os.environ["PACKMESH_OIDC_CLIENT_SECRET"].encode() not in failure.stderr
+
+
+def auth(url, cookie=None, expected=303, method="GET", extra=None):
+    headers = extra or {}
+    if cookie:
+        headers["Cookie"] = cookie
+    try:
+        result = http.open(Request(url, headers=headers, method=method), timeout=10)
+    except HTTPError as e:
+        result = e
+    with result:
+        assert result.status == expected, (urlsplit(url).path, result.status, expected)
+        return result.headers
+
+
+def begin(mode=""):
+    start = auth(origin + "/auth/login")
+    assert start["Location"].startswith(os.environ["PACKMESH_OIDC_ISSUER"] + "/authorize?")
+    callback = auth(start["Location"] + "&fixture=" + mode, expected=302)["Location"]
+    return callback, start["Set-Cookie"].split(";")[0]
+
+
+for fixture in ("issuer", "audience", "expired", "signature", "nonce", "azp", "future", "outsider"):
+    url, flow = begin(fixture)
+    auth(url, flow, 403 if fixture == "outsider" else 401)
+url, flow = begin()
+auth(url, expected=401)
+auth(url + "x", flow, 401)
+url, flow = begin()
+result = auth(url, flow)
+assert result["Location"] == "/"
+cookies = result.get_all("Set-Cookie")
+assert len(cookies) == 2, [item.split("=")[0] for item in cookies]
+cookie = next(item for item in cookies if item.startswith("packmesh_session="))
+assert "HttpOnly" in cookie and "SameSite=Lax" in cookie
+session = cookie.split(";")[0]
+auth(url, flow, 401)
+auth(origin + pair, session, 403, "POST", {"Origin": origin})
+auth(origin + pair, session, 403, "POST", {"Origin": "https://other.invalid", "X-PackMesh": "1"})
+assert api(state, admin)["user"] == "test-admin"
 api(state, status=401)
 api(state, "invalid", status=401)
 assert api(state, admin)["revision"] == 0
@@ -62,9 +127,15 @@ assert api(device + "/packages", token) == ["firefox", "git", "mpv"]
 plan = api(device + "/plan", token)
 assert plan["revision"] == 1 and not plan["files"]
 api(device + "/report", token, {"revision": 1, "missing": ["unexpected"]}, 400)
-api(device + "/report", token, {"revision": 1, "missing": ["git"]}, 204)
+system = {"os": "Linux", "kernel": "6.18", "kind": "laptop", "packages": 500}
+for invalid in ({"kernel": "a" * 101}, {"kind": "unsupported"}, {"os": "one\ntwo"}):
+    api(device + "/report", token, {"revision": 1, "missing": [], "system": system | invalid}, 400)
+api(device + "/report", token, {"revision": 1, "missing": ["git"], "system": system}, 204)
 laptop = next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")
 assert laptop["missing"] == ["git"] and laptop["last_seen"] and laptop["paired"]
+assert laptop["system"] == system
+api(device + "/report", token, {"revision": 1, "missing": ["git"]}, 204)
+assert next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")["system"] is None
 updated = api(state, admin)["profiles"]
 updated["devices"]["laptop"].update(include=["vim"], files={"editor": "set number"})
 change = {"revision": 1, "profiles": updated}
@@ -119,3 +190,7 @@ with tempfile.TemporaryDirectory() as tmp:
     api(pair.removesuffix("/pair"), admin, status=204, method="DELETE")
     assert subprocess.run(sync, env=env, capture_output=True).returncode != 0
 print("Fleet API and agent: auth, pairing, reporting, revocation, validation and restore passed")
+auth(origin + "/auth/logout", session, 403, "POST")
+api("/auth/logout", admin, status=204, method="POST")
+api(state, admin, status=401)
+print("OIDC: required configuration, signed claims, PKCE, session, CSRF and logout passed")

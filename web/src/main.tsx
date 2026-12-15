@@ -5,75 +5,115 @@ import { validate, type Profiles, type Device, type Fleet } from "./profiles";
 import { ProfileForm } from "./ProfileForm";
 import "./style.css";
 
+import {
+  LayoutDashboard,
+  Columns2,
+  Layers,
+  History,
+  House,
+  ChevronRight,
+  RefreshCw,
+  LogOut,
+  FileJson,
+  Plus,
+  SlidersHorizontal,
+} from "lucide-react";
+import {
+  Card,
+  Comparison,
+  Reports,
+  DeviceIcon,
+  seen,
+  status,
+  tone,
+} from "./Devices";
 const brand = (
-  <strong className="brand">
-    <svg width="30" height="32" viewBox="0 0 30 32" aria-hidden="true">
-      <path fill="#132e34" d="M15 0 29 8 15 16 1 8Z M1 11 13.5 18V32L1 25Z" />
-      <path fill="#08866e" d="M29 11 16.5 18V32L29 25Z" />
+  <div className="brand">
+    <svg
+      viewBox="0 0 32 34"
+      fill="none"
+      stroke="#78e7c2"
+      strokeWidth="2.5"
+      strokeLinejoin="round"
+    >
+      <path d="M16 2 29 9.5 16 17 3 9.5Z M3 9.5V24l13 7.5L29 24V9.5M16 17v14.5M9.5 6l13 7.5v7.4L16 25l-6.5-4v-7.5L22.5 6" />
     </svg>
-    PackMesh
-  </strong>
+    <span>PackMesh</span>
+  </div>
 );
-const pages = ["Devices", "Groups", "History", "JSON editor"] as const;
+const pages = [
+  [
+    "Przegląd",
+    LayoutDashboard,
+    "Moje urządzenia",
+    "Ostatnie raporty agentów i zgodność z profilami.",
+  ],
+  [
+    "Porównanie",
+    Columns2,
+    "Porównanie pakietów",
+    "Stan nieznany oznacza brak aktualnego raportu. Poza profilem nie sprawdzamy instalacji.",
+  ],
+  [
+    "Grupy",
+    Layers,
+    "Grupy pakietów",
+    "Edytuj wspólne listy pakietów. Grupy przypiszesz w profilu urządzenia.",
+  ],
+  [
+    "Historia",
+    History,
+    "Historia synchronizacji",
+    "Ostatnie raporty agentów i opublikowane rewizje profili.",
+  ],
+] as const;
 type Panel =
   | { kind: "device" | "group"; name?: string }
   | { kind: "revision" | "conflict"; profiles: Profiles; id: number }
   | { kind: "code"; name: string; code: string }
   | { kind: "json" };
 function message(e: unknown) {
-  return e instanceof Error ? e.message : "Request failed.";
+  return e instanceof Error ? e.message : "Żądanie nie powiodło się.";
 }
+
 function App() {
-  const [session, setSession] = useState<{
-    client: ReturnType<typeof api>;
-    initial: Fleet;
-  }>();
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
-  if (session)
-    return <Dashboard {...session} logout={() => setSession(undefined)} />;
+  const [view, setView] = useState<Fleet | "pending" | "login" | "error">(
+    "pending",
+  );
+  const [error, setError] = useState("");
+  const logout = () => setView("login");
+  const [client] = useState(() => api(logout));
+  useEffect(() => {
+    client
+      .state()
+      .then(setView)
+      .catch((e) => {
+        setView((prev) => (prev === "login" ? prev : "error"));
+        setError(message(e));
+      });
+  }, [client]);
+  if (typeof view === "object")
+    return <Dashboard initial={view} client={client} logout={logout} />;
   return (
     <main className="login">
-      <form
-        autoComplete="off"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const input = e.currentTarget.querySelector("input")!;
-          const client = api(input.value.trim());
-          input.value = "";
-          setError("");
-          setBusy(true);
-          try {
-            setSession({ client, initial: await client.state() });
-          } catch (e) {
-            setError(message(e));
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
+      <section className="box">
         {brand}
-        <h1>Fleet administration</h1>
-        <p>
-          Connect to <code>{location.host}</code>. Your token stays in memory
-          until you sign out or reload.
-        </p>
-        <label>
-          Admin token
-          <input
-            autoFocus
-            disabled={busy}
-            type="password"
-            autoComplete="off"
-            required
-            pattern=".*\S.*"
-          />
-        </label>
-        {error && <p role="alert">{error}</p>}
-        <button disabled={busy} className="primary">
-          {busy ? "Connecting…" : "Connect"}
-        </button>
-      </form>
+        <h1>Panel administracyjny</h1>
+        {view === "pending" ? (
+          <p role="status">Sprawdzanie sesji…</p>
+        ) : view === "error" ? (
+          <>
+            <p role="alert">{error}</p>
+            <button className="outline" onClick={() => location.reload()}>
+              Spróbuj ponownie
+            </button>
+          </>
+        ) : (
+          <a className="primary" href="/auth/login">
+            Zaloguj przez OIDC
+          </a>
+        )}
+      </section>
     </main>
   );
 }
@@ -104,7 +144,7 @@ function Modal({
       <button
         className="close"
         disabled={busy}
-        aria-label="Close"
+        aria-label="Zamknij"
         onClick={close}
       >
         ×
@@ -112,23 +152,6 @@ function Modal({
       {children}
     </dialog>
   );
-}
-function status(d: Device, rev: number) {
-  if (!d.paired) return "Unpaired";
-  if (d.revision === null) return "No report";
-  if (d.revision !== rev) return "Outdated";
-  return d.missing.length ? "Missing" : "In sync";
-}
-function seen(d: Device) {
-  return d.last_seen === null
-    ? "Never"
-    : new Date(d.last_seen * 1000).toLocaleString("en", {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      });
 }
 function Dashboard({
   client,
@@ -140,11 +163,12 @@ function Dashboard({
   logout: () => void;
 }) {
   const [fleet, setFleet] = useState(initial),
-    [page, setPage] = useState<(typeof pages)[number]>("Devices");
+    [page, setPage] = useState(0);
   const [panel, setPanel] = useState<Panel>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
+  const [tools, setTools] = useState(false);
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState("All");
   const { revision, devices, profiles, history } = fleet;
@@ -191,9 +215,7 @@ function Dashboard({
     try {
       await refresh();
     } catch {
-      setError(
-        "The change succeeded but this view is stale. Refresh to reload.",
-      );
+      setError("Zmiana zapisana, ale dane są nieaktualne. Odśwież widok.");
     }
   }
   function publish(getDraft: () => Profiles) {
@@ -201,7 +223,7 @@ function Dashboard({
       const draft = validate(getDraft());
       try {
         const result = await client.publish(revision, draft);
-        await finish(`Published revision #${result.revision}.`);
+        await finish(`Opublikowano rewizję #${result.revision}.`);
       } catch (e) {
         if (!(e instanceof Conflict)) throw e;
         open({ kind: "conflict", profiles: draft, id: revision });
@@ -211,212 +233,294 @@ function Dashboard({
   }
   const feedback = (
     <>
-      {busy && <p role="status">Working…</p>}
+      {busy && <p role="status">Przetwarzanie…</p>}
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
     </>
   );
+
+  function go(index: number) {
+    open();
+    setPage(index);
+    window.scrollTo(0, 0);
+  }
+  function edit(d: Device) {
+    if (!busy) open({ kind: "device", name: d.name });
+  }
+  const nav = pages.map(([name, Icon], index) => (
+    <button
+      disabled={busy}
+      key={name}
+      title={name}
+      aria-label={name}
+      aria-current={page === index ? "page" : undefined}
+      className={page === index ? "active" : ""}
+      onClick={() => go(index)}
+    >
+      <Icon />
+      <span>{name}</span>
+      {index === 2 && <b>{Object.keys(profiles.groups).length}</b>}
+    </button>
+  ));
   return (
-    <>
-      <header>
-        <div className="wrap row">
-          {brand}
-          <span className="rev">Revision #{revision}</span>
-          <button disabled={busy} onClick={() => run(refresh)}>
-            Refresh
-          </button>
-          <button className="plain" disabled={busy} onClick={logout}>
-            Sign out
-          </button>
-        </div>
-        <nav className="wrap">
-          {pages.map((item) => (
+    <div className="shell">
+      <aside>
+        {brand}
+        <div className="label">Homelab</div>
+        <nav>{nav}</nav>
+        <div className="label">Urządzenia</div>
+        <div className="nodes grow">
+          {devices.map((d) => (
             <button
-              key={item}
+              className="node"
+              key={d.name}
+              title={d.name}
+              aria-label={d.name}
               disabled={busy}
-              aria-current={page === item ? "page" : undefined}
-              onClick={() => {
-                open();
-                if (item === "JSON editor") open({ kind: "json" });
-                else setPage(item);
-              }}
+              onClick={() => edit(d)}
             >
-              {item}
+              <DeviceIcon device={d} />
+              <span>{d.name}</span>
+              <b className={"dot " + tone(d, revision)} />
             </button>
           ))}
-        </nav>
-      </header>
-      <main className="wrap" aria-busy={busy}>
-        <div className="row heading">
-          <h1>{page}</h1>
-          {page !== "History" && (
+        </div>
+        <div className="profile" title={fleet.user}>
+          <div className="avatar">
+            {Array.from(fleet.user)[0]?.toUpperCase()}
+          </div>
+          <div className="grow">
+            {fleet.user}
+            <br />
+            <small>Administrator</small>
+          </div>
+        </div>
+      </aside>
+      <div className="main">
+        <header className="bar">
+          {brand}
+          <div className="flex crumb">
+            <span className="flex muted">
+              <House /> Homelab <ChevronRight />
+            </span>
+            {pages[page][0]}
+          </div>
+          <div className="flex actionsBar">
+            <small>Rewizja #{revision}</small>
             <button
-              className="primary"
+              title="Edytor JSON"
+              aria-label="Edytor JSON"
+              disabled={busy}
+              onClick={() => open({ kind: "json" })}
+            >
+              <FileJson />
+            </button>
+            <button
+              title="Odśwież"
+              aria-label="Odśwież"
+              disabled={busy}
+              onClick={() => run(refresh)}
+            >
+              <RefreshCw />
+            </button>
+            <button
+              title={`Wyloguj: ${fleet.user}`}
+              aria-label="Wyloguj"
               disabled={busy}
               onClick={() =>
-                open({ kind: page === "Devices" ? "device" : "group" })
+                run(async () => {
+                  await client.logout();
+                  logout();
+                })
               }
             >
-              <span aria-hidden="true">＋ </span>Add{" "}
-              {page === "Devices" ? "device" : "group"}
+              <LogOut />
             </button>
-          )}
-        </div>
-        {!panel && feedback}
-        {page === "Devices" && (
-          <>
-            <div className="row tools">
-              <input
-                type="search"
-                aria-label="Search devices"
-                placeholder="Search devices, groups or packages"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
+          </div>
+        </header>
+        <nav className="mobile">{nav}</nav>
+        <main aria-busy={busy}>
+          <div className="title">
+            <div>
+              <h1>{pages[page][2]}</h1>
+              <p>{pages[page][3]}</p>
+            </div>
+            {page === 0 && (
+              <div className="row">
+                <button
+                  disabled={busy}
+                  className="outline"
+                  title="Dodaj urządzenie"
+                  aria-label="Dodaj urządzenie"
+                  onClick={() => open({ kind: "device" })}
+                >
+                  <Plus />
+                  {!devices.length && "Dodaj urządzenie"}
+                </button>
+                {!!devices.length && (
+                  <>
+                    <button
+                      className="outline"
+                      aria-label="Filtruj urządzenia"
+                      title="Filtruj urządzenia"
+                      aria-expanded={tools}
+                      onClick={() => {
+                        reset();
+                        setTools(!tools);
+                      }}
+                    >
+                      <SlidersHorizontal />
+                    </button>
+                    <button
+                      className="primary"
+                      disabled={busy}
+                      onClick={() => go(1)}
+                    >
+                      <Columns2 />
+                      Porównaj pakiety
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+            {page === 2 && (
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() => open({ kind: "group" })}
+              >
+                <Plus />
+                Dodaj grupę
+              </button>
+            )}
+          </div>
+          {!panel && feedback}
+          {page === 0 && tools && !!devices.length && (
+            <div className="row controls">
+              <div className="search">
+                <input
+                  type="search"
+                  aria-label="Szukaj urządzenia"
+                  placeholder="Urządzenie, grupa, brak"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </div>
               <select
-                aria-label="Sync status"
+                aria-label="Stan urządzenia"
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
               >
-                {[
-                  "All",
-                  "In sync",
-                  "Missing",
-                  "Outdated",
-                  "No report",
-                  "Unpaired",
-                ].map((s) => (
-                  <option key={s} value={s}>
-                    {s === "All" ? "All statuses" : s} (
-                    {s === "All"
-                      ? devices.length
-                      : devices.filter((d) => status(d, revision) === s).length}
-                    )
-                  </option>
-                ))}
+                <option value="All">Wszystkie stany</option>
+                {[...new Set(devices.map((d) => status(d, revision)))].map(
+                  (s) => (
+                    <option key={s}>{s}</option>
+                  ),
+                )}
               </select>
             </div>
-            <section>
-              <div className="grid labels">
-                <span>Device / Groups</span>
-                <span>Status</span>
-                <span>Report</span>
-                <span>Missing</span>
-                <span>Last seen</span>
-              </div>
+          )}
+          {page < 2 && !devices.length && (
+            <section className="box empty">
+              Dodaj urządzenie w przeglądzie, aby skonfigurować profil i
+              wygenerować kod parowania.
+            </section>
+          )}
+          {page === 0 && !!devices.length && (
+            <div className="cards">
               {visible.map((d) => (
-                <div className="grid entry" key={d.name}>
-                  <div>
-                    <strong>{d.name}</strong>
-                    <small>
-                      {profiles.devices[d.name].groups.join(", ") ||
-                        "No groups"}
-                    </small>
+                <Card
+                  key={d.name}
+                  device={d}
+                  fleet={fleet}
+                  busy={busy}
+                  onClick={() => edit(d)}
+                />
+              ))}
+              {!visible.length && (
+                <button onClick={reset}>Brak wyników. Wyczyść filtry</button>
+              )}
+            </div>
+          )}
+          {page < 2 && !!devices.length && (
+            <Comparison
+              fleet={fleet}
+              full={page === 1}
+              edit={edit}
+              expand={() => go(1)}
+            />
+          )}
+          {page === 0 && !!devices.length && (
+            <Reports fleet={fleet} more={() => go(3)} />
+          )}
+          {page === 2 && (
+            <section className="box">
+              {Object.entries(profiles.groups).map(([name, packages]) => (
+                <div className="spread group" key={name}>
+                  <div className="grow">
+                    <b>{name}</b>
+                    <code>{packages.join(" · ") || "Brak pakietów"}</code>
                   </div>
-                  <div>
-                    <span className="status" data-state={status(d, revision)}>
-                      {status(d, revision)}
-                    </span>
-                  </div>
-                  <code>{d.revision === null ? "—" : `#${d.revision}`}</code>
-                  <span>
-                    {d.revision === null ? "—" : `${d.missing.length} missing`}
+                  <span className="muted">
+                    Urządzenia:{" "}
+                    {
+                      devices.filter((d) =>
+                        profiles.devices[d.name].groups.includes(name),
+                      ).length
+                    }
                   </span>
-                  <time>{seen(d)}</time>
                   <button
+                    className="outline"
                     disabled={busy}
-                    onClick={() => open({ kind: "device", name: d.name })}
+                    onClick={() => open({ kind: "group", name })}
                   >
-                    Manage
+                    Edytuj
                   </button>
                 </div>
               ))}
-              {!visible.length && (
-                <p className="empty">
-                  {devices.length ? (
-                    <>
-                      No matching devices.{" "}
-                      <button onClick={reset}>Clear filters</button>
-                    </>
-                  ) : (
-                    "Add a device to configure its profile and issue a pairing code."
-                  )}
-                </p>
+              {!Object.keys(profiles.groups).length && (
+                <p className="empty">Brak grup.</p>
               )}
             </section>
-            <p>
-              Reports reflect the last agent check-in. Package installation
-              requires approval on the device.
-            </p>
-          </>
-        )}
-        {page === "Groups" && (
-          <section>
-            {Object.entries(profiles.groups).map(([name, packages]) => (
-              <div className="row entry" key={name}>
-                <div className="grow">
-                  <strong>{name}</strong>
-                  <small>{packages.join(" · ") || "No packages"}</small>
+          )}
+          {page === 3 && (
+            <>
+              <Reports fleet={fleet} />
+              <section className="box">
+                <div className="boxhead">
+                  <h2>Rewizje profili</h2>
                 </div>
-                <span>
-                  {
-                    devices.filter((d) =>
-                      profiles.devices[d.name].groups.includes(name),
-                    ).length
-                  }{" "}
-                  devices
-                </span>
-                <button
-                  disabled={busy}
-                  onClick={() => open({ kind: "group", name })}
-                >
-                  Edit
-                </button>
-              </div>
-            ))}
-            {!Object.keys(profiles.groups).length && (
-              <p className="empty">
-                Add a group to share packages across devices.
-              </p>
-            )}
-          </section>
-        )}
-        {page === "History" && (
-          <>
-            <p>
-              Review earlier profiles or republish a snapshot as a new revision.
-            </p>
-            <section>
-              {revision === 0 ? (
-                <p className="empty">No revisions published yet.</p>
-              ) : (
-                [...new Set([revision, ...history])]
-                  .sort((a, b) => b - a)
-                  .map((id) => (
-                    <div key={id} className="row entry">
-                      <strong className="grow">Revision #{id}</strong>
-                      {id === revision && <span>Current</span>}
-                      <button
-                        disabled={busy}
-                        onClick={() =>
-                          run(async () =>
-                            open({
-                              kind: "revision",
-                              id,
-                              profiles: await client.revision(id),
-                            }),
-                          )
-                        }
-                      >
-                        View #{id}
-                      </button>
-                    </div>
-                  ))
-              )}
-            </section>
-          </>
-        )}
-      </main>
+                {revision === 0 ? (
+                  <p className="empty">Brak opublikowanych rewizji.</p>
+                ) : (
+                  [...new Set([revision, ...history])]
+                    .sort((a, b) => b - a)
+                    .map((id) => (
+                      <div key={id} className="row group">
+                        <strong className="grow">Rewizja #{id}</strong>
+                        {id === revision && <span>Aktualna</span>}
+                        <button
+                          disabled={busy}
+                          onClick={() =>
+                            run(async () =>
+                              open({
+                                kind: "revision",
+                                id,
+                                profiles: await client.revision(id),
+                              }),
+                            )
+                          }
+                        >
+                          Zobacz #{id}
+                        </button>
+                      </div>
+                    ))
+                )}
+              </section>
+            </>
+          )}
+        </main>
+      </div>{" "}
       {panel && (
         <Modal key={panel.kind} busy={busy} close={() => open()}>
           <fieldset disabled={busy}>
@@ -424,17 +528,23 @@ function Dashboard({
               <>
                 <h2 id="title">{selected.name}</h2>
                 <p>
-                  {status(selected, revision)} · Last seen: {seen(selected)}
+                  {status(selected, revision)} · Ostatni kontakt:{" "}
+                  {seen(selected)}
                 </p>
-                <p>Status covers packages only. File changes are reviewed locally.</p>
+                <p>
+                  Status dotyczy tylko pakietów. Zmiany plików sprawdzisz
+                  lokalnie.
+                </p>
                 <strong>
-                  Missing packages{" "}
+                  Zgłoszone braki{" "}
                   {selected.revision !== null && `· #${selected.revision}`}
                 </strong>
                 <p>
                   <code>
                     {selected.missing.join(", ") ||
-                      (selected.revision === null ? "No report" : "None")}
+                      (selected.revision === null
+                        ? "Brak raportu"
+                        : "Brak zgłoszonych braków")}
                   </code>
                 </p>
                 <div className="row">
@@ -449,23 +559,23 @@ function Dashboard({
                       )
                     }
                   >
-                    Issue code
+                    Wygeneruj kod
                   </button>
                   <button
                     className="danger"
                     onClick={() => {
                       if (
                         confirm(
-                          `Revoke access for ${selected.name}? The profile will remain.`,
+                          `Cofnąć dostęp dla ${selected.name}? Profil pozostanie.`,
                         )
                       )
                         run(async () => {
                           await client.revoke(selected.name);
-                          await finish(`Access revoked for ${selected.name}.`);
+                          await finish(`Cofnięto dostęp dla ${selected.name}.`);
                         });
                     }}
                   >
-                    Revoke access
+                    Cofnij dostęp
                   </button>
                 </div>
                 <hr />
@@ -482,32 +592,29 @@ function Dashboard({
             )}
             {panel.kind === "code" && (
               <>
-                <h2 id="title">Pair {panel.name}</h2>
+                <h2 id="title">Parowanie: {panel.name}</h2>
                 <p>
-                  Enter this one-time code on the device within 10 minutes.
-                  Redeeming it invalidates the previous device token.
+                  Wpisz jednorazowy kod na urządzeniu w ciągu 10 minut. Użycie
+                  kodu unieważni poprzedni token urządzenia.
                 </p>
                 <pre className="code">{panel.code}</pre>
-                <p>
-                  Close this window to hide the code. Refresh after pairing to
-                  see the new status.
-                </p>
+                <p>Zamknij okno, aby ukryć kod. Po sparowaniu odśwież widok.</p>
               </>
             )}
             {panel.kind === "conflict" && (
               <>
-                <h2 id="title">Revision conflict</h2>
+                <h2 id="title">Konflikt rewizji</h2>
                 <p>
-                  Your draft was based on #{panel.id} and was not published.
-                  Copy any edits you need below, then close and compare with the
-                  current profiles before trying again.
+                  Nie opublikowano zmian opartych na rewizji #{panel.id}.
+                  Skopiuj projekt i porównaj go z aktualnymi profilami przed
+                  ponowną próbą.
                 </p>
                 <pre>{JSON.stringify(panel.profiles, null, 2)}</pre>
               </>
             )}
             {panel.kind === "revision" && (
               <>
-                <h2 id="title">Revision #{panel.id}</h2>
+                <h2 id="title">Rewizja #{panel.id}</h2>
                 <pre>{JSON.stringify(panel.profiles, null, 2)}</pre>
                 {panel.id !== revision && (
                   <button
@@ -515,13 +622,13 @@ function Dashboard({
                     onClick={() => {
                       if (
                         confirm(
-                          `Replace all current profiles and files with revision #${panel.id}? Devices omitted from the snapshot lose access.`,
+                          `Zastąpić wszystkie profile i pliki rewizją #${panel.id}? Pominięte urządzenia stracą dostęp.`,
                         )
                       )
                         publish(() => panel.profiles);
                     }}
                   >
-                    Restore as new revision
+                    Przywróć jako nową rewizję
                   </button>
                 )}
               </>
@@ -530,7 +637,7 @@ function Dashboard({
           {feedback}
         </Modal>
       )}
-    </>
+    </div>
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);
