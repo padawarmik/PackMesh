@@ -17,6 +17,21 @@ default arguments are `serve 8080`. Outside Helm, run the same image with
 `migrate` first and wait for success. Inject secrets at runtime only. Never
 publish port 8080 to an external interface.
 
+## Configure OpenID Connect
+
+Choose one public HTTPS origin, e.g. `https://fleet.example.org`. Register a
+confidential web client with your identity provider. Set the redirect URI to
+**exactly** `PACKMESH_PUBLIC_URL` followed by `/auth/callback`, e.g.
+`https://fleet.example.org/auth/callback`. Do not add a trailing slash or use
+wildcards. Enable the authorization code flow with S256 PKCE, `openid` scope,
+`client_secret_basic` token endpoint authentication and RS256 ID token signing.
+Allow the server to reach discovery, token and signing-key endpoints over
+trusted HTTPS. The browser must be able to reach the authorization endpoint.
+
+On upgrade, configure the client and populate the Secret before switching
+images. Static admin tokens no longer grant access. Remove the obsolete token
+from the Secret and retire it. Agents keep their own device credentials.
+
 ## Prepare the namespace
 
 Provision PostgreSQL and a `packmesh` namespace separately. Use your secret
@@ -27,8 +42,18 @@ manager to provision an **existing Kubernetes Secret** named `packmesh-server`
   Use `sslmode=verify-full` and a certificate trusted by the image for remote
   connections. The database role needs schema migration and application access;
   scope it to a dedicated database.
-- `PACKMESH_ADMIN_TOKEN`: a unique, high-entropy random token. Keep it out of
-  Git, Helm values, dashboard builds and shell arguments.
+- `PACKMESH_PUBLIC_URL`: absolute HTTPS origin matching the ingress, with no
+  path, trailing slash, query or fragment.
+- `PACKMESH_OIDC_ISSUER`: exact HTTPS issuer URL used for discovery, not the
+  discovery document URL.
+- `PACKMESH_OIDC_CLIENT_ID`: registered confidential client ID.
+- `PACKMESH_OIDC_CLIENT_SECRET`: its client secret.
+- `PACKMESH_OIDC_ADMIN_SUBJECTS`: comma-separated allowlist of exact `sub`
+  claims. Obtain the subjects for this client from the provider; they may be
+  client-specific. Do not substitute emails, group names or wildcards.
+
+All six keys are mandatory for the server. There are no fallback values.
+Keep credentials out of Git, Helm values, frontend builds and shell arguments.
 
 The chart creates no Secrets. If registry authentication is needed, provision
 an image pull Secret and set `imagePullSecrets: [{name: registry-credentials}]`.
@@ -50,17 +75,19 @@ helm upgrade --install packmesh "$chart" -n packmesh --wait \
 The default image is deliberately non-resolvable. Each new pod runs `migrate`
 as an init container with only `DATABASE_URL`. Failure blocks startup; inspect
 `kubectl -n packmesh logs deployment/packmesh -c migrate` before retrying.
-The single replica uses `Recreate`, so upgrades cause downtime. Back up the
+Keep one replica: sessions are in memory. `Recreate` upgrades cause downtime
+and sign everyone out. Back up the
 database first: rolling back the image does not undo migrations. Restart the
-Deployment after rotating Secret values; environment variables are read at start.
+Deployment after changing any Secret value (including the allowlist); environment variables are read at start.
 
 For a local check, run `kubectl -n packmesh port-forward --address 127.0.0.1 service/packmesh 8080:8080` as one command. In another terminal, run
-`curl -fsS http://127.0.0.1:8080/healthz` (the readiness probe) and open
-`http://127.0.0.1:8080/` for the dashboard.
+`curl -fsS http://127.0.0.1:8080/healthz` (the readiness probe). This checks
+schema access, not OIDC. Use the public HTTPS origin for browser login.
 
-## Optional HTTPS ingress
+## HTTPS ingress
 
-Ingress is off by default. The supplied Ingress targets Traefik with a TLS-only
+The chart defaults to no Ingress. Provide your own HTTPS proxy or enable the
+chart Ingress before signing in. The supplied Ingress targets Traefik with a TLS-only
 `websecure` entry point. Provision a matching TLS Secret in the same namespace,
 configure DNS, and expose **only TCP 443** at the edge. Do not rely on an HTTP
 redirect to protect credentials. Add these values to Helm or Argo CD:
@@ -78,11 +105,20 @@ its TLS annotations; leave ingress disabled unless HTTPS-only routing is enforce
 Verify that `curl -fsS https://fleet.example.org/healthz` succeeds with normal
 certificate verification and that port 80 is unreachable before sending tokens.
 
+Route `/` including `/auth/*` unchanged. Disable logging of query strings
+(the callback contains a code), cookies, authorization headers and request or
+response bodies. Open `https://fleet.example.org/auth/login` and verify that an
+allowlisted user returns to the dashboard and an unlisted account cannot enter.
+The Secure, HttpOnly session cookie grants admin access for at most one hour
+or until the ID token expires, whichever comes first. `POST /auth/logout`
+ends only the PackMesh session; the provider may still sign the user back in.
+
 ## Argo CD alternative
 
 Use [the example Application](../deploy/argocd/application.yaml) instead of
 managing the same release with Helm. Replace the Git URL, commit SHA, image
 repository and tag, and adjust the project and namespaces to match your cluster.
-Use an Argo CD version supporting `helm.valuesObject`. Provision the namespace,
+The example enables Traefik ingress: replace the host and TLS Secret name or
+turn it off if using your own HTTPS proxy. Use an Argo CD version supporting `helm.valuesObject`. Provision the namespace,
 Secrets and registry access before the first sync. Review the rendered diff and
 sync manually; the example does not enable automatic sync or pruning.

@@ -35,11 +35,19 @@ spec:
           args: ["serve", "8080"]
           env:
             {{- include "packmesh.database" . | nindent 12 }}
-            - name: PACKMESH_ADMIN_TOKEN
+            {{- range $key := list
+              "PACKMESH_PUBLIC_URL"
+              "PACKMESH_OIDC_ISSUER"
+              "PACKMESH_OIDC_CLIENT_ID"
+              "PACKMESH_OIDC_CLIENT_SECRET"
+              "PACKMESH_OIDC_ADMIN_SUBJECTS"
+            }}
+            - name: {{ $key }}
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.existingSecret | quote }}
-                  key: PACKMESH_ADMIN_TOKEN
+                  name: {{ $.Values.existingSecret | quote }}
+                  key: {{ $key }}
+            {{- end }}
             - name: PACKMESH_BIND
               value: "0.0.0.0"
             - name: PACKMESH_WEB_DIR

@@ -19,7 +19,16 @@ impl Home {
     }
 
     fn agent(&self, args: &[&str]) -> Output {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_packmesh-agent"))
+        self.agent_with_system(args, None)
+    }
+
+    fn agent_with_system(&self, args: &[&str], setting: Option<&str>) -> Output {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_packmesh-agent"));
+        cmd.env_remove("PACKMESH_REPORT_SYSTEM");
+        if let Some(value) = setting {
+            cmd.env("PACKMESH_REPORT_SYSTEM", value);
+        }
+        let mut child = cmd
             .env_remove("DATABASE_URL")
             .env("HOME", &self.0)
             .env("PATH", &self.0)
@@ -89,7 +98,7 @@ async fn pair_privately_and_scope_credentials() {
 }
 
 #[tokio::test]
-async fn dry_run_reports_only_missing_and_never_installs() {
+async fn dry_run_reports_missing_and_summary_without_installing() {
     use axum::{
         http::{HeaderMap, StatusCode},
         routing::get,
@@ -122,7 +131,7 @@ async fn dry_run_reports_only_missing_and_never_installs() {
     tokio::task::spawn_blocking(move || {
         let home = Home::new();
         for (name, args, output) in [
-            ("pacman", "-Qq", "git ok"),
+            ("pacman", "-Qq", "git ok private-package"),
             (
                 "flatpak",
                 "list --user --app --columns=application",
@@ -132,7 +141,7 @@ async fn dry_run_reports_only_missing_and_never_installs() {
             let script = home.0.join(name);
             fs::write(
                 &script,
-                format!("#!/bin/sh\n[ \"$*\" = '{args}' ] || exit 1\nprintf '%s\\n' {output}\n"),
+                format!("#!/bin/sh\n[ \"$*\" = '{args}' ] || exit 1\necho {name} >> \"$HOME/calls\"\nprintf '%s\\n' {output}\n"),
             )
             .unwrap();
             fs::set_permissions(script, fs::Permissions::from_mode(0o700)).unwrap();
@@ -140,8 +149,18 @@ async fn dry_run_reports_only_missing_and_never_installs() {
         assert!(home.agent(&["pair", &url, "pc"]).status.success());
         let out = home.agent(&["sync", &url, "pc"]);
         assert!(out.status.success(), "{out:?}");
+        assert_eq!(fs::read_to_string(home.0.join("calls")).unwrap(), "pacman\nflatpak\n");
+        let mut report = recv.try_recv().unwrap();
+        let system = report.as_object_mut().unwrap().remove("system").expect("system summary");
+        assert_eq!(system.as_object().unwrap().len(), 4);
+        assert_eq!(system["packages"], 3);
+        assert!(matches!(system["kind"].as_str(), Some("desktop" | "laptop" | "unknown")));
+        for field in ["os", "kernel"] {
+            let value = system[field].as_str().unwrap();
+            assert!((1..=100).contains(&value.len()) && !value.contains(char::is_control));
+        }
         assert_eq!(
-            recv.try_recv().unwrap(),
+            report,
             json!({"revision":17,"missing":["aur:need","flatpak:org.app.Missing","vim"]})
         );
         assert!(!format!("{out:?}").contains("private-content"));
@@ -150,6 +169,51 @@ async fn dry_run_reports_only_missing_and_never_installs() {
                 .agent(&["sync", &url, "pc", "--apply"])
                 .status
                 .success()
+        );
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn optional_inventory_is_best_effort_and_skipped_on_opt_out() {
+    use axum::{http::StatusCode, routing::get};
+    let (send, recv) = std::sync::mpsc::channel();
+    let app = router()
+        .route(
+            "/v1/devices/pc/plan",
+            get(|| async { Json(json!({"revision": 1, "packages": [], "files": {}})) }),
+        )
+        .route(
+            "/v1/devices/pc/report",
+            post(move |Json(body): Json<Value>| async move {
+                send.send(body).unwrap();
+                StatusCode::NO_CONTENT
+            }),
+        );
+    let url = server(app).await;
+    tokio::task::spawn_blocking(move || {
+        let home = Home::new();
+        assert!(home.agent(&["pair", &url, "pc"]).status.success());
+        let args = ["sync", &url, "pc"];
+        assert!(home.agent(&args).status.success());
+        let report = recv.try_recv().unwrap();
+        assert_eq!(report["system"].get("packages"), Some(&Value::Null));
+        let script = home.0.join("pacman");
+        fs::write(
+            &script,
+            "#!/bin/sh\necho called >> \"$HOME/calls\"\necho private\n",
+        )
+        .unwrap();
+        fs::set_permissions(script, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(home.agent_with_system(&args, Some("0")).status.success());
+        assert_eq!(recv.try_recv().unwrap(), json!({"revision":1,"missing":[]}));
+        assert!(!home.0.join("calls").exists());
+        assert!(home.agent(&args).status.success());
+        assert_eq!(recv.try_recv().unwrap()["system"]["packages"], 1);
+        assert_eq!(
+            fs::read_to_string(home.0.join("calls")).unwrap(),
+            "called\n"
         );
     })
     .await

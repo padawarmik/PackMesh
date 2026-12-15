@@ -24,7 +24,7 @@ test("checks package names across groups and device overrides", () => {
   for (const pkg of ["-option", "aur:", "flatpak:a.b", "foo:bar"]) {
     assert.throws(
       () => validate({ groups: { base: [pkg] }, devices: {} }),
-      /package/,
+      /pakiet/,
     );
     assert.throws(
       () =>
@@ -32,7 +32,7 @@ test("checks package names across groups and device overrides", () => {
           groups: {},
           devices: { desktop: { groups: [], exclude: [pkg] } },
         }),
-      /package/,
+      /pakiet/,
     );
   }
 });

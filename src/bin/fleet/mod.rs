@@ -1,3 +1,4 @@
+mod oidc;
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -9,11 +10,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool};
+use std::sync::Arc;
 use std::{
     env,
     net::{IpAddr, Ipv4Addr},
 };
-use subtle::ConstantTimeEq;
 use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 
 type Api<T> = Result<T, Status>;
@@ -24,7 +25,7 @@ const DENIED: Status = Status::UNAUTHORIZED;
 #[derive(Clone)]
 struct Fleet {
     pool: PgPool,
-    admin_hash: [u8; 32],
+    auth: Arc<oidc::Auth>,
 }
 
 fn digest(text: &str) -> [u8; 32] {
@@ -43,16 +44,6 @@ fn secret() -> Api<String> {
     getrandom::fill(&mut bytes).map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
-impl Fleet {
-    fn admin(&self, headers: &HeaderMap) -> Api<()> {
-        if bool::from(self.admin_hash.ct_eq(&bearer(headers)?)) {
-            Ok(())
-        } else {
-            Err(DENIED)
-        }
-    }
-}
-
 async fn current(conn: &mut PgConnection) -> Api<(i64, Value)> {
     let row: Option<(i64, String)> = sqlx::query_as(
         "SELECT revision,profiles::text FROM profile_revisions ORDER BY revision DESC LIMIT 1",
@@ -113,13 +104,11 @@ struct Edit {
     revision: i64,
     profiles: Value,
 }
-async fn save(State(f): State<Fleet>, h: HeaderMap, Json(change): Json<Edit>) -> Api<Json<Value>> {
-    f.admin(&h)?;
+async fn save(State(f): State<Fleet>, Json(change): Json<Edit>) -> Api<Json<Value>> {
     let revision = publish(&f.pool, Some(change.revision), change.profiles).await?;
     Ok(Json(json!({"revision":revision})))
 }
-async fn revision(State(f): State<Fleet>, h: HeaderMap, Path(id): Path<i64>) -> Api<Json<Value>> {
-    f.admin(&h)?;
+async fn revision(State(f): State<Fleet>, Path(id): Path<i64>) -> Api<Json<Value>> {
     let text: String =
         sqlx::query_scalar("SELECT profiles::text FROM profile_revisions WHERE revision=$1")
             .bind(id)
@@ -129,8 +118,10 @@ async fn revision(State(f): State<Fleet>, h: HeaderMap, Path(id): Path<i64>) -> 
             .ok_or(Status::NOT_FOUND)?;
     Ok(Json(serde_json::from_str(&text).map_err(|_| DB)?))
 }
-async fn state(State(f): State<Fleet>, h: HeaderMap) -> Api<Json<Value>> {
-    f.admin(&h)?;
+async fn state(
+    State(f): State<Fleet>,
+    axum::Extension(user): axum::Extension<String>,
+) -> Api<Json<Value>> {
     let mut tx = f.pool.begin().await.map_err(|_| DB)?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
@@ -144,7 +135,7 @@ async fn state(State(f): State<Fleet>, h: HeaderMap) -> Api<Json<Value>> {
     .await
     .map_err(|_| DB)?;
     let devices:Vec<String>=sqlx::query_scalar("SELECT json_build_object('name', d.name, 'paired', a.token_hash IS NOT NULL,
-        'last_seen', floor(extract(epoch from a.last_seen)), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text
+        'system', a.system_info, 'last_seen', floor(extract(epoch from a.last_seen)), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text
         FROM jsonb_object_keys($1::jsonb->'devices') AS d(name) LEFT JOIN device_access a USING(name) ORDER BY d.name")
         .bind(profiles.to_string()).fetch_all(&mut *tx).await.map_err(|_|DB)?;
     tx.commit().await.map_err(|_| DB)?;
@@ -154,12 +145,11 @@ async fn state(State(f): State<Fleet>, h: HeaderMap) -> Api<Json<Value>> {
         .collect::<Result<_, _>>()
         .map_err(|_| DB)?;
     Ok(Json(
-        json!({"revision":revision,"profiles":profiles,"devices":devices,"history":history}),
+        json!({"revision":revision,"profiles":profiles,"devices":devices,"history":history,"user":user}),
     ))
 }
 
-async fn issue(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) -> Api<Json<Value>> {
-    f.admin(&h)?;
+async fn issue(State(f): State<Fleet>, Path(name): Path<String>) -> Api<Json<Value>> {
     let mut tx = f.pool.begin().await.map_err(|_| DB)?;
     sqlx::query("SELECT pg_advisory_xact_lock_shared('profile_revisions'::regclass::bigint)")
         .execute(&mut *tx)
@@ -175,8 +165,7 @@ async fn issue(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) -
     tx.commit().await.map_err(|_| DB)?;
     Ok(Json(json!({"code":code})))
 }
-async fn revoke(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) -> Api<Status> {
-    f.admin(&h)?;
+async fn revoke(State(f): State<Fleet>, Path(name): Path<String>) -> Api<Status> {
     sqlx::query("DELETE FROM device_access WHERE name=$1")
         .bind(name)
         .execute(&f.pool)
@@ -191,7 +180,7 @@ struct Pair {
 }
 async fn pair(State(f): State<Fleet>, Json(p): Json<Pair>) -> Api<Json<Value>> {
     let token = secret()?;
-    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,last_seen=NULL,revision=NULL,missing='{}'
+    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,last_seen=NULL,revision=NULL,system_info=NULL,missing='{}'
         WHERE name=$1 AND code_hash=$2 AND expires_at>now()")
         .bind(p.device).bind(digest(&p.code).as_slice()).bind(digest(&token).as_slice()).execute(&f.pool).await.map_err(|_|DB)?;
     if result.rows_affected() != 1 {
@@ -223,8 +212,25 @@ async fn packages_for_device(
 ) -> Api<Json<Packages>> {
     Ok(Json(authorized(&f, &h, &name).await?.2))
 }
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct SystemInfo {
+    os: String,
+    kernel: String,
+    kind: String,
+    packages: Option<u32>,
+}
+impl SystemInfo {
+    fn valid(&self) -> bool {
+        matches!(self.kind.as_str(), "desktop" | "laptop" | "unknown")
+            && [&self.os, &self.kernel]
+                .iter()
+                .all(|s| s.len() <= 100 && !s.chars().any(char::is_control))
+    }
+}
 #[derive(Deserialize)]
 struct Report {
+    system: Option<SystemInfo>,
     revision: i64,
     missing: Packages,
 }
@@ -238,17 +244,18 @@ async fn report(
     if revision != r.revision {
         return Err(Status::CONFLICT);
     }
-    if !r.missing.is_subset(&packages) {
+    if !r.missing.is_subset(&packages) || r.system.as_ref().is_some_and(|s| !s.valid()) {
         return Err(INVALID);
     }
     let result = sqlx::query(
-        "UPDATE device_access SET revision=$3, missing=$4, last_seen=now()
+        "UPDATE device_access SET revision=$3, missing=$4, system_info=$5::jsonb, last_seen=now()
         WHERE name=$1 AND token_hash=$2 AND $3=(SELECT max(revision) FROM profile_revisions)",
     )
     .bind(name)
     .bind(bearer(&h)?.as_slice())
     .bind(revision)
     .bind(Vec::from_iter(r.missing))
+    .bind(r.system.map(|info| json!(info).to_string()))
     .execute(&f.pool)
     .await
     .map_err(|_| DB)?;
@@ -258,7 +265,7 @@ async fn report(
     Ok(Status::NO_CONTENT)
 }
 async fn health(State(f): State<Fleet>) -> Api<Status> {
-    sqlx::query("SELECT 1 FROM device_access, profile_revisions LIMIT 0")
+    sqlx::query("SELECT device_access.system_info FROM device_access, profile_revisions LIMIT 0")
         .execute(&f.pool)
         .await
         .map_err(|_| DB)?;
@@ -266,37 +273,52 @@ async fn health(State(f): State<Fleet>) -> Api<Status> {
 }
 
 pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
-    let admin = env::var("PACKMESH_ADMIN_TOKEN").unwrap_or_default();
-    if admin.len() < 32 || !admin.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err(
-            "PACKMESH_ADMIN_TOKEN requires at least 32 printable non-space ASCII characters".into(),
-        );
-    }
     let bind: IpAddr = env::var("PACKMESH_BIND")
         .unwrap_or_else(|_| Ipv4Addr::LOCALHOST.to_string())
         .parse()?;
-    let mut app = Router::new()
-        .route("/healthz", get(health))
+    let fleet = Fleet {
+        pool,
+        auth: Arc::new(oidc::Auth::load(bind)?),
+    };
+    let admin = Router::new()
         .route("/v1/admin/state", get(state))
         .route("/v1/admin/revisions/{id}", get(revision))
         .route("/v1/admin/profiles", put(save))
         .route("/v1/admin/devices/{name}/pair", post(issue))
         .route("/v1/admin/devices/{name}", delete(revoke))
+        .route("/auth/logout", post(oidc::logout))
+        .route_layer(axum::middleware::from_fn_with_state(
+            fleet.clone(),
+            oidc::require_admin,
+        ));
+    let mut app = Router::new()
+        .merge(admin)
+        .route("/healthz", get(health))
+        .route("/auth/login", get(oidc::login))
+        .route("/auth/callback", get(oidc::callback))
         .route("/v1/pair", post(pair))
         .route("/v1/devices/{name}/packages", get(packages_for_device))
         .route("/v1/devices/{name}/plan", get(plan))
         .route("/v1/devices/{name}/report", post(report))
-        .with_state(Fleet {
-            pool,
-            admin_hash: digest(&admin),
-        });
+        .with_state(fleet);
     if let Ok(root) = env::var("PACKMESH_WEB_DIR") {
         if !std::path::Path::new(&root).join("index.html").is_file() {
             return Err("invalid PACKMESH_WEB_DIR".into());
         }
         app = app.fallback_service(ServeDir::new(root));
     }
-    let app=app.layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL,header::HeaderValue::from_static("no-store")))
-        .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY,header::HeaderValue::from_static("default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")));
+    for (name, value) in [
+        (header::REFERRER_POLICY, "no-referrer"),
+        (header::CACHE_CONTROL, "no-store"),
+        (
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+        ),
+    ] {
+        app = app.layer(SetResponseHeaderLayer::overriding(
+            name,
+            header::HeaderValue::from_static(value),
+        ));
+    }
     super::listen(app, bind, port).await
 }

@@ -21,9 +21,19 @@ Do not commit credentials. There is no automatic `.env` loading.
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Full PostgreSQL URL including database and percent-encoded credentials. Use `sslmode=verify-full` and a trusted CA for remote connections. |
-| `PACKMESH_ADMIN_TOKEN` | Required by `serve`. Generate a random secret in a password manager (at least 32 printable non-space ASCII characters). |
+| `PACKMESH_PUBLIC_URL` | Dashboard HTTPS origin, e.g. `https://fleet.example.org`, without a trailing slash. |
+| `PACKMESH_OIDC_ISSUER` | HTTPS issuer URL for OpenID Connect discovery. |
+| `PACKMESH_OIDC_CLIENT_ID` | Confidential web client ID. |
+| `PACKMESH_OIDC_CLIENT_SECRET` | Client secret for `client_secret_basic`. |
+| `PACKMESH_OIDC_ADMIN_SUBJECTS` | Comma-separated list of exact `sub` values from this issuer for this client. No wildcards. |
 | `PACKMESH_WEB_DIR` | Optional directory containing only the built frontend. Omit for API only. |
 | `PACKMESH_BIND` | Optional IP address, defaults to `127.0.0.1`. |
+
+All database commands require `DATABASE_URL`. `serve` also requires the public
+URL and all four OIDC settings, even without the frontend. Register the exact
+redirect URI `https://fleet.example.org/auth/callback` (substitute your origin).
+Enable authorization code flow with S256 PKCE, `openid` scope and RS256-signed
+ID tokens. See [provider setup](docs/deployment.md#configure-openid-connect).
 
 Use a dedicated database. Run migrations with schema privileges. The runtime
 role needs read/insert on `profile_revisions`, sequence usage and read/write/delete on `device_access`. Do not run as a DB superuser.
@@ -35,11 +45,17 @@ target/debug/packmesh-server publish profiles.example.json
 PACKMESH_WEB_DIR=web/dist target/debug/packmesh-server serve 8080
 ```
 
-Open `http://127.0.0.1:8080` and enter the admin token. For other machines,
-terminate HTTPS at a trusted reverse proxy; **never expose the HTTP listener
-on an untrusted network**. Do not log request bodies, authorization headers or
-responses. Rotate the admin token by replacing the env value and restarting.
-`GET /healthz` is public and checks database schema access.
+Terminate HTTPS at a trusted proxy and open `PACKMESH_PUBLIC_URL` to sign in.
+Never expose the HTTP listener on an untrusted network. For local development
+only, HTTP requires **both** URLs to use `http://127.0.0.1:PORT` with explicit
+ports and the server bound to loopback. Register the matching callback, e.g.
+`http://127.0.0.1:8080/auth/callback`. OIDC is still required. `GET /healthz`
+is public and checks database schema access.
+
+The Polish dashboard supports dark mode and compares **managed packages only**,
+not full machine inventories. Agents can also report OS, kernel, machine kind
+and the installed Pacman package count. Set `PACKMESH_REPORT_SYSTEM=0` on the
+agent to omit that summary. Device pairing is independent of admin sign-in.
 
 1. Assign groups to a device and publish. Changes take effect on its next pull.
 2. Issue a pairing code. Transfer it privately to the agent. A code lasts 10
@@ -101,9 +117,12 @@ target/debug/packmesh-agent 127.0.0.1:8080 laptop tests/installed.txt
 cargo fmt --all --check
 cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --locked
-# After building both debug binaries, on Linux with Docker, OpenSSL, Python 3 and curl:
+# On Linux with Docker, OpenSSL, Python 3 (standard library), Node.js 24 and curl:
+cargo build --locked --bins
 bash tests/postgres.sh
 npm --prefix web ci
+npm --prefix web test
 npm --prefix web run build
-helm lint deploy/helm/packmesh
+helm lint --strict deploy/helm/packmesh
+helm template packmesh deploy/helm/packmesh
 ```

@@ -1,5 +1,7 @@
 #[path = "agent/files.rs"]
 mod files;
+#[path = "agent/system.rs"]
+mod system;
 use packmesh::{Packages, check_packages, valid_device};
 use reqwest::{Client, StatusCode, Url};
 use serde::Deserialize;
@@ -125,9 +127,9 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
             return Err("invalid file in plan".into());
         }
     }
-    let mut pending = missing(&plan.packages, None)?;
+    let mut scan = scan_packages(&plan.packages, None)?;
     if apply {
-        for package in &pending {
+        for package in &scan.missing {
             let mut cmd = install(package);
             if approve(&format!("Install {package} using {cmd:?}?"))? && !cmd.status()?.success() {
                 return Err(format!("install failed: {package}").into());
@@ -136,13 +138,19 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
     }
     dir.sync_files(&plan.files, apply)?;
     if apply {
-        pending = missing(&plan.packages, None)?;
+        scan = scan_packages(&plan.packages, None)?;
     }
-    println!("{}", serde_json::to_string(&pending)?);
+    println!("{}", serde_json::to_string(&scan.missing)?);
+    let mut report = json!({"revision":plan.revision,"missing":scan.missing});
+    if env::var("PACKMESH_REPORT_SYSTEM").as_deref() != Ok("0") {
+        // Flatpak-only and empty plans don't require Pacman for comparison.
+        let count = scan.pacman_count.or_else(|| pacman().ok().map(|p| p.len()));
+        report["system"] = system::summary(count);
+    }
     let status = client
         .post(format!("{endpoint}/report"))
         .bearer_auth(&token)
-        .json(&json!({"revision":plan.revision,"missing":pending}))
+        .json(&report)
         .send()
         .await?
         .status();
@@ -173,13 +181,24 @@ fn inventory(program: &str, args: &[&str]) -> Result<Packages> {
         .collect())
 }
 
-fn missing(desired: &Packages, file: Option<&String>) -> Result<Packages> {
+fn pacman() -> Result<Packages> {
+    inventory("pacman", &["-Qq"])
+}
+
+struct Scan {
+    missing: Packages,
+    pacman_count: Option<usize>,
+}
+
+fn scan_packages(desired: &Packages, file: Option<&String>) -> Result<Scan> {
+    let mut pacman_count = None;
     let mut installed = Packages::new();
     if let Some(path) = file {
         installed.extend(fs::read_to_string(path)?.lines().map(str::to_owned));
     } else {
         if desired.iter().any(|p| !p.starts_with("flatpak:")) {
-            installed = inventory("pacman", &["-Qq"])?;
+            installed = pacman()?;
+            pacman_count = Some(installed.len());
         }
         if desired.iter().any(|p| p.starts_with("flatpak:")) {
             installed.extend(
@@ -192,14 +211,18 @@ fn missing(desired: &Packages, file: Option<&String>) -> Result<Packages> {
             );
         }
     }
-    Ok(desired
+    let missing = desired
         .difference(&installed)
         .filter(|p| {
             !p.strip_prefix("aur:")
                 .is_some_and(|n| installed.contains(n))
         })
         .cloned()
-        .collect())
+        .collect();
+    Ok(Scan {
+        missing,
+        pacman_count,
+    })
 }
 
 const USAGE: &str = "usage: packmesh-agent IP:PORT DEVICE [INVENTORY] | pair URL DEVICE | sync URL DEVICE [--apply]";
@@ -235,7 +258,7 @@ async fn main() -> Result<()> {
     check_packages(&desired)?;
     println!(
         "{}",
-        serde_json::to_string(&missing(&desired, args.get(2))?)?
+        serde_json::to_string(&scan_packages(&desired, args.get(2))?.missing)?
     );
     Ok(())
 }
