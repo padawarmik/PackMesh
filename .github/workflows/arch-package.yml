@@ -22,10 +22,9 @@ jobs:
           cargo build --release --locked --bin packmesh-agent
           cp target/release/packmesh-agent packaging/arch/
           cd packaging/arch
-          updpkgsums
           useradd -m builder
           chown -R builder: .
-          su builder -c 'makepkg --noconfirm --cleanbuild --clean'
+          su builder -c 'updpkgsums && makepkg --noconfirm --cleanbuild --clean'
           ls -l ./*.pkg.tar.zst
       - run: packaging/arch/test.sh
         shell: bash
