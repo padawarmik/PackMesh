@@ -1,3 +1,4 @@
+mod fleet;
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -10,11 +11,6 @@ use std::{env, error::Error, fs, sync::Arc};
 use tokio::net::TcpListener;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-
-enum Source {
-    File(Profiles),
-    Database(PgPool),
-}
 
 async fn database() -> Result<PgPool> {
     let url = env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is required")?;
@@ -29,33 +25,24 @@ async fn database() -> Result<PgPool> {
     Ok(pool)
 }
 
-async fn desired(
-    State(source): State<Arc<Source>>,
-    Path(device): Path<String>,
-) -> std::result::Result<Json<Packages>, StatusCode> {
-    let packages = match source.as_ref() {
-        Source::File(profiles) => profiles.desired(&device),
-        Source::Database(pool) => {
-            let json: String = sqlx::query_scalar(
-                "SELECT profiles::text FROM profile_revisions ORDER BY revision DESC LIMIT 1",
-            )
-            .fetch_optional(pool)
-            .await
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-            .ok_or(StatusCode::NOT_FOUND)?;
-            Profiles::parse(&json)
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-                .desired(&device)
-        }
-    };
-    packages.map(Json).ok_or(StatusCode::NOT_FOUND)
-}
-
-async fn serve(source: Source, port: u16) -> Result<()> {
+async fn file_preview(profiles: Profiles, port: u16) -> Result<()> {
+    async fn desired(
+        State(profiles): State<Arc<Profiles>>,
+        Path(name): Path<String>,
+    ) -> std::result::Result<Json<Packages>, StatusCode> {
+        profiles
+            .desired(&name)
+            .map(Json)
+            .ok_or(StatusCode::NOT_FOUND)
+    }
     let app = Router::new()
         .route("/v1/devices/{device}/packages", get(desired))
-        .with_state(Arc::new(source));
-    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        .with_state(Arc::new(profiles));
+    listen(app, std::net::Ipv4Addr::LOCALHOST.into(), port).await
+}
+
+async fn listen(app: Router, bind: std::net::IpAddr, port: u16) -> Result<()> {
+    let listener = TcpListener::bind((bind, port)).await?;
     println!("{}", listener.local_addr()?);
     axum::serve(listener, app).await?;
     Ok(())
@@ -75,14 +62,9 @@ async fn main() -> Result<()> {
         }
         [cmd, file] if cmd == "publish" => {
             let json = fs::read_to_string(file)?;
-            Profiles::parse(&json)?;
-            let revision: i64 = sqlx::query_scalar(
-                "INSERT INTO profile_revisions (profiles) VALUES ($1::jsonb) RETURNING revision",
-            )
-            .bind(json)
-            .fetch_one(&database().await?)
-            .await
-            .map_err(|_| "publish failed; check migrations and permissions")?;
+            let revision = fleet::publish(&database().await?, None, serde_json::from_str(&json)?)
+                .await
+                .map_err(|s| format!("publish failed: {s}"))?;
             println!("{revision}");
         }
         [cmd, revision] if cmd == "export" => {
@@ -96,15 +78,9 @@ async fn main() -> Result<()> {
             .ok_or("revision not found")?;
             println!("{json}");
         }
-        [cmd, port] if cmd == "serve" => {
-            serve(Source::Database(database().await?), port.parse()?).await?
-        }
+        [cmd, port] if cmd == "serve" => fleet::serve(database().await?, port.parse()?).await?,
         [file, port] => {
-            serve(
-                Source::File(Profiles::parse(&fs::read_to_string(file)?)?),
-                port.parse()?,
-            )
-            .await?
+            file_preview(Profiles::parse(&fs::read_to_string(file)?)?, port.parse()?).await?
         }
         _ => return Err(USAGE.into()),
     }

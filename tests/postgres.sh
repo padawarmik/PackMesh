@@ -24,9 +24,18 @@ for _ in {1..60}; do
     sleep 1
 done
 server=target/debug/packmesh-server
-agent=target/debug/packmesh-agent
+unset PACKMESH_BIND PACKMESH_WEB_DIR
 "$server" migrate
 "$server" migrate
+# Keep the runtime and publishing role unable to modify historical snapshots.
+docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -c '
+    CREATE ROLE packmesh LOGIN;
+    GRANT SELECT, INSERT ON profile_revisions TO packmesh;
+    GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO packmesh;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON device_access TO packmesh;' >/dev/null
+export DATABASE_URL="postgresql://packmesh@localhost/postgres?host=$work/socket&sslmode=disable"
+export PACKMESH_ADMIN_TOKEN
+PACKMESH_ADMIN_TOKEN=$(openssl rand -hex 32)
 "$server" serve 0 >"$work/address" &
 pid=$!
 for _ in {1..100}; do
@@ -34,19 +43,7 @@ for _ in {1..100}; do
     sleep 0.1
 done
 read -r address <"$work/address"
-preview() { env -u DATABASE_URL "$agent" "$address" "$1" tests/installed.txt; }
-[[ $(curl -s -o /dev/null -w '%{http_code}' "http://$address/v1/devices/laptop/packages") == 404 ]]
-[[ $("$server" publish profiles.example.json) == 1 ]]
-[[ $(preview laptop) == '["firefox","mpv"]' ]]
-jq '.devices.work = .devices.laptop | del(.devices.laptop) | .devices.work.include = ["vim"]' profiles.example.json >"$work/new.json"
-[[ $("$server" publish "$work/new.json") == 2 ]]
-[[ $(preview work) == '["firefox","vim"]' ]]
-[[ $(curl -s -o /dev/null -w '%{http_code}' "http://$address/v1/devices/laptop/packages") == 404 ]]
-jq 'del(.groups.base)' profiles.example.json >"$work/bad.json"
-if "$server" publish "$work/bad.json" 2>/dev/null; then exit 1; fi
-[[ $(preview work) == '["firefox","vim"]' ]]
-"$server" export 1 >"$work/old.json"
-diff <(jq -S . profiles.example.json) <(jq -S . "$work/old.json")
-[[ $("$server" publish "$work/old.json") == 3 ]]
-[[ $(preview laptop) == '["firefox","mpv"]' ]]
-printf 'PostgreSQL migration, device changes, validation and rollback passed.\n'
+python3 tests/fleet.py "$address"
+# Simulate a missing migration after startup. Do not mistake storage failure for an empty fleet.
+docker exec "$db" psql -U postgres -c 'DROP TABLE device_access' >/dev/null
+[[ $(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' "http://$address/healthz") == 503 ]]

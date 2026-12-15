@@ -1,0 +1,72 @@
+# PackMesh agent (Linux)
+
+Run as your regular user. The agent needs no database credentials or admin token.
+Use an HTTPS origin without a path, credentials or query. HTTP is for loopback only.
+The agent uses native trust roots, bypasses proxies and never follows redirects.
+
+```sh
+packmesh-agent pair https://mesh.example.org laptop
+packmesh-agent sync https://mesh.example.org laptop
+packmesh-agent sync https://mesh.example.org laptop --apply
+```
+
+Enter the device’s one-time code at the hidden prompt (or supply one line on stdin).
+Do not put it in command arguments or unit files. Pairing stores a 0600 token under
+`~/.config/packmesh/`, named by a hash of the origin and device. Re-pair with a fresh
+code after revocation. Keep this directory private; do not sync it between machines.
+
+`sync` previews by default. It prints a JSON list of missing packages and sends only
+the plan revision and missing names back to the server. No local inventory or file
+contents are uploaded. An inventory failure stops the report. The legacy loopback
+preview still works without pairing or reporting:
+`packmesh-agent 127.0.0.1:PORT laptop tests/installed.txt` (omit the file for live inventory).
+
+`--apply` requires a non-root interactive terminal. Only typing `yes` approves the
+individual prompt. Review each package manager’s transaction, dependencies and any
+AUR build scripts. Install commands run directly, not through a shell:
+
+| Plan name | Inventory | Install |
+| --- | --- | --- |
+| `git` | `pacman -Qq` | `sudo pacman -S --needed -- git` |
+| `aur:paru` | `pacman -Qq` by bare name | `paru -S --aur --needed -- paru` |
+| `flatpak:org.videolan.VLC` | user Flatpak apps | `flatpak install --user --app flathub org.videolan.VLC` |
+
+Install the relevant tools and configure user Flathub first. No removals or forced
+upgrades. A successful apply rechecks inventory before reporting; failures stop the
+run and do not roll back earlier approvals.
+
+## Optional files
+
+No file is enabled by default. Create `~/.config/packmesh/files.json` locally, e.g.:
+
+```json
+{"editor":"nvim/init.vim"}
+```
+
+This maps `editor` to an **existing** `~/.config/nvim/init.vim` for all paired
+origins. Only allow trusted, non-secret settings; config files may execute code.
+Remote keys are IDs, never paths. Absolute paths, traversal, the `packmesh` subtree,
+symlinks and hard-linked files are rejected. Use user-owned paths without group or
+other write access, and UTF-8 files up to 64 KiB. Review the escaped proposed text
+before approving. The agent saves a private sibling `NAME.bak-RANDOM` before atomic
+replacement (0600). To undo, move that backup back over the target.
+
+## Optional user timer (preview and report only)
+
+Install the binary at `~/.local/bin/packmesh-agent` and pair first. Create
+`~/.config/packmesh/agent.env` containing only:
+
+```ini
+PACKMESH_URL=https://mesh.example.org
+PACKMESH_DEVICE=laptop
+```
+
+```sh
+mkdir -p ~/.config/systemd/user
+cp deploy/systemd/packmesh-agent.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now packmesh-agent.timer
+journalctl --user -u packmesh-agent.service
+```
+
+The timer checks hourly with jitter. Stop with `systemctl --user disable --now packmesh-agent.timer`.

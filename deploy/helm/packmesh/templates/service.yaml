@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  labels: {{- include "packmesh.selector" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- include "packmesh.selector" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

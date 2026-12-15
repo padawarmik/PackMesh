@@ -1,0 +1,55 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels: {{- include "packmesh.selector" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {{- include "packmesh.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "packmesh.selector" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: migrate
+          {{- include "packmesh.container" . | nindent 10 }}
+          args: ["migrate"]
+          env:
+            {{- include "packmesh.database" . | nindent 12 }}
+      containers:
+        - name: server
+          {{- include "packmesh.container" . | nindent 10 }}
+          args: ["serve", "8080"]
+          env:
+            {{- include "packmesh.database" . | nindent 12 }}
+            - name: PACKMESH_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret | quote }}
+                  key: PACKMESH_ADMIN_TOKEN
+            - name: PACKMESH_BIND
+              value: "0.0.0.0"
+            - name: PACKMESH_WEB_DIR
+              value: /app/web
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            timeoutSeconds: 3
+            periodSeconds: 5

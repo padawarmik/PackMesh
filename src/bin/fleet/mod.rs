@@ -1,0 +1,302 @@
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode as Status, header},
+    routing::{delete, get, post, put},
+};
+use packmesh::{Packages, Profiles};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::{PgConnection, PgPool};
+use std::{
+    env,
+    net::{IpAddr, Ipv4Addr},
+};
+use subtle::ConstantTimeEq;
+use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
+
+type Api<T> = Result<T, Status>;
+const DB: Status = Status::SERVICE_UNAVAILABLE;
+const INVALID: Status = Status::BAD_REQUEST;
+const DENIED: Status = Status::UNAUTHORIZED;
+
+#[derive(Clone)]
+struct Fleet {
+    pool: PgPool,
+    admin_hash: [u8; 32],
+}
+
+fn digest(text: &str) -> [u8; 32] {
+    Sha256::digest(text.as_bytes()).into()
+}
+fn bearer(headers: &HeaderMap) -> Api<[u8; 32]> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .ok_or(DENIED)?;
+    Ok(digest(token))
+}
+fn secret() -> Api<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+impl Fleet {
+    fn admin(&self, headers: &HeaderMap) -> Api<()> {
+        if bool::from(self.admin_hash.ct_eq(&bearer(headers)?)) {
+            Ok(())
+        } else {
+            Err(DENIED)
+        }
+    }
+}
+
+async fn current(conn: &mut PgConnection) -> Api<(i64, Value)> {
+    let row: Option<(i64, String)> = sqlx::query_as(
+        "SELECT revision,profiles::text FROM profile_revisions ORDER BY revision DESC LIMIT 1",
+    )
+    .fetch_optional(conn)
+    .await
+    .map_err(|_| DB)?;
+    match row {
+        None => Ok((0, json!({"groups":{},"devices":{}}))),
+        Some((revision, text)) => Ok((revision, serde_json::from_str(&text).map_err(|_| DB)?)),
+    }
+}
+
+pub async fn publish(pool: &PgPool, expected: Option<i64>, value: Value) -> Api<i64> {
+    let text = value.to_string();
+    if text.len() > 1024 * 1024 {
+        return Err(Status::PAYLOAD_TOO_LARGE);
+    }
+    // Serde also accepts positional arrays for structs; the dashboard requires objects.
+    let devices = value
+        .get("devices")
+        .and_then(Value::as_object)
+        .ok_or(INVALID)?;
+    if !devices.values().all(Value::is_object) {
+        return Err(INVALID);
+    }
+    let profiles = Profiles::parse(&text).map_err(|_| INVALID)?;
+    let names: Vec<_> = profiles.devices().collect();
+    let mut tx = pool.begin().await.map_err(|_| DB)?;
+    // Serialize the revision check and revoke removed devices before exposing the new snapshot.
+    sqlx::query("SELECT pg_advisory_xact_lock('profile_revisions'::regclass::bigint)")
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DB)?;
+    if let Some(revision) = expected
+        && current(&mut tx).await?.0 != revision
+    {
+        return Err(Status::CONFLICT);
+    }
+    let revision = sqlx::query_scalar(
+        "INSERT INTO profile_revisions (profiles) VALUES ($1::jsonb) RETURNING revision",
+    )
+    .bind(text)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| DB)?;
+    sqlx::query("DELETE FROM device_access WHERE NOT (name = ANY($1))")
+        .bind(names)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DB)?;
+    tx.commit().await.map_err(|_| DB)?;
+    Ok(revision)
+}
+
+#[derive(Deserialize)]
+struct Edit {
+    revision: i64,
+    profiles: Value,
+}
+async fn save(State(f): State<Fleet>, h: HeaderMap, Json(change): Json<Edit>) -> Api<Json<Value>> {
+    f.admin(&h)?;
+    let revision = publish(&f.pool, Some(change.revision), change.profiles).await?;
+    Ok(Json(json!({"revision":revision})))
+}
+async fn revision(State(f): State<Fleet>, h: HeaderMap, Path(id): Path<i64>) -> Api<Json<Value>> {
+    f.admin(&h)?;
+    let text: String =
+        sqlx::query_scalar("SELECT profiles::text FROM profile_revisions WHERE revision=$1")
+            .bind(id)
+            .fetch_optional(&f.pool)
+            .await
+            .map_err(|_| DB)?
+            .ok_or(Status::NOT_FOUND)?;
+    Ok(Json(serde_json::from_str(&text).map_err(|_| DB)?))
+}
+async fn state(State(f): State<Fleet>, h: HeaderMap) -> Api<Json<Value>> {
+    f.admin(&h)?;
+    let mut tx = f.pool.begin().await.map_err(|_| DB)?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DB)?;
+    let (revision, profiles) = current(&mut tx).await?;
+    let history: Vec<i64> = sqlx::query_scalar(
+        "SELECT revision FROM profile_revisions ORDER BY revision DESC LIMIT 100",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|_| DB)?;
+    let devices:Vec<String>=sqlx::query_scalar("SELECT json_build_object('name', d.name, 'paired', a.token_hash IS NOT NULL,
+        'last_seen', floor(extract(epoch from a.last_seen)), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text
+        FROM jsonb_object_keys($1::jsonb->'devices') AS d(name) LEFT JOIN device_access a USING(name) ORDER BY d.name")
+        .bind(profiles.to_string()).fetch_all(&mut *tx).await.map_err(|_|DB)?;
+    tx.commit().await.map_err(|_| DB)?;
+    let devices: Vec<Value> = devices
+        .iter()
+        .map(|s| serde_json::from_str(s))
+        .collect::<Result<_, _>>()
+        .map_err(|_| DB)?;
+    Ok(Json(
+        json!({"revision":revision,"profiles":profiles,"devices":devices,"history":history}),
+    ))
+}
+
+async fn issue(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) -> Api<Json<Value>> {
+    f.admin(&h)?;
+    let mut tx = f.pool.begin().await.map_err(|_| DB)?;
+    sqlx::query("SELECT pg_advisory_xact_lock_shared('profile_revisions'::regclass::bigint)")
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DB)?;
+    if current(&mut tx).await?.1["devices"].get(&name).is_none() {
+        return Err(Status::NOT_FOUND);
+    }
+    let code = secret()?;
+    sqlx::query("INSERT INTO device_access (name,code_hash,expires_at) VALUES ($1,$2,now()+interval '10 minutes')
+        ON CONFLICT(name) DO UPDATE SET code_hash=EXCLUDED.code_hash, expires_at=EXCLUDED.expires_at")
+        .bind(name).bind(digest(&code).as_slice()).execute(&mut *tx).await.map_err(|_|DB)?;
+    tx.commit().await.map_err(|_| DB)?;
+    Ok(Json(json!({"code":code})))
+}
+async fn revoke(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) -> Api<Status> {
+    f.admin(&h)?;
+    sqlx::query("DELETE FROM device_access WHERE name=$1")
+        .bind(name)
+        .execute(&f.pool)
+        .await
+        .map_err(|_| DB)?;
+    Ok(Status::NO_CONTENT)
+}
+#[derive(Deserialize)]
+struct Pair {
+    device: String,
+    code: String,
+}
+async fn pair(State(f): State<Fleet>, Json(p): Json<Pair>) -> Api<Json<Value>> {
+    let token = secret()?;
+    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,last_seen=NULL,revision=NULL,missing='{}'
+        WHERE name=$1 AND code_hash=$2 AND expires_at>now()")
+        .bind(p.device).bind(digest(&p.code).as_slice()).bind(digest(&token).as_slice()).execute(&f.pool).await.map_err(|_|DB)?;
+    if result.rows_affected() != 1 {
+        return Err(DENIED);
+    }
+    Ok(Json(json!({"token":token})))
+}
+
+async fn authorized(f: &Fleet, h: &HeaderMap, name: &str) -> Api<(i64, Profiles, Packages)> {
+    let hash = bearer(h)?;
+    // Check access and take the snapshot in one statement, including during removal and re-enrollment.
+    let (revision,text):(i64,String)=sqlx::query_as("SELECT revision,profiles::text FROM profile_revisions
+        WHERE EXISTS(SELECT 1 FROM device_access WHERE name=$1 AND token_hash=$2) ORDER BY revision DESC LIMIT 1")
+        .bind(name).bind(hash.as_slice()).fetch_optional(&f.pool).await.map_err(|_|DB)?.ok_or(DENIED)?;
+    let profiles = Profiles::parse(&text).map_err(|_| DB)?;
+    let packages = profiles.desired(name).ok_or(Status::NOT_FOUND)?;
+    Ok((revision, profiles, packages))
+}
+async fn plan(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) -> Api<Json<Value>> {
+    let (revision, profiles, packages) = authorized(&f, &h, &name).await?;
+    Ok(Json(
+        json!({"revision":revision,"packages":packages,"files":profiles.files(&name)}),
+    ))
+}
+async fn packages_for_device(
+    State(f): State<Fleet>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+) -> Api<Json<Packages>> {
+    Ok(Json(authorized(&f, &h, &name).await?.2))
+}
+#[derive(Deserialize)]
+struct Report {
+    revision: i64,
+    missing: Packages,
+}
+async fn report(
+    State(f): State<Fleet>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+    Json(r): Json<Report>,
+) -> Api<Status> {
+    let (revision, _, packages) = authorized(&f, &h, &name).await?;
+    if revision != r.revision {
+        return Err(Status::CONFLICT);
+    }
+    if !r.missing.is_subset(&packages) {
+        return Err(INVALID);
+    }
+    let result = sqlx::query(
+        "UPDATE device_access SET revision=$3, missing=$4, last_seen=now()
+        WHERE name=$1 AND token_hash=$2 AND $3=(SELECT max(revision) FROM profile_revisions)",
+    )
+    .bind(name)
+    .bind(bearer(&h)?.as_slice())
+    .bind(revision)
+    .bind(Vec::from_iter(r.missing))
+    .execute(&f.pool)
+    .await
+    .map_err(|_| DB)?;
+    if result.rows_affected() == 0 {
+        return Err(Status::CONFLICT);
+    }
+    Ok(Status::NO_CONTENT)
+}
+async fn health(State(f): State<Fleet>) -> Api<Status> {
+    sqlx::query("SELECT 1 FROM device_access, profile_revisions LIMIT 0")
+        .execute(&f.pool)
+        .await
+        .map_err(|_| DB)?;
+    Ok(Status::OK)
+}
+
+pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
+    let admin = env::var("PACKMESH_ADMIN_TOKEN").unwrap_or_default();
+    if admin.len() < 32 || !admin.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(
+            "PACKMESH_ADMIN_TOKEN requires at least 32 printable non-space ASCII characters".into(),
+        );
+    }
+    let bind: IpAddr = env::var("PACKMESH_BIND")
+        .unwrap_or_else(|_| Ipv4Addr::LOCALHOST.to_string())
+        .parse()?;
+    let mut app = Router::new()
+        .route("/healthz", get(health))
+        .route("/v1/admin/state", get(state))
+        .route("/v1/admin/revisions/{id}", get(revision))
+        .route("/v1/admin/profiles", put(save))
+        .route("/v1/admin/devices/{name}/pair", post(issue))
+        .route("/v1/admin/devices/{name}", delete(revoke))
+        .route("/v1/pair", post(pair))
+        .route("/v1/devices/{name}/packages", get(packages_for_device))
+        .route("/v1/devices/{name}/plan", get(plan))
+        .route("/v1/devices/{name}/report", post(report))
+        .with_state(Fleet {
+            pool,
+            admin_hash: digest(&admin),
+        });
+    if let Ok(root) = env::var("PACKMESH_WEB_DIR") {
+        if !std::path::Path::new(&root).join("index.html").is_file() {
+            return Err("invalid PACKMESH_WEB_DIR".into());
+        }
+        app = app.fallback_service(ServeDir::new(root));
+    }
+    let app=app.layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL,header::HeaderValue::from_static("no-store")))
+        .layer(SetResponseHeaderLayer::overriding(header::CONTENT_SECURITY_POLICY,header::HeaderValue::from_static("default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")));
+    super::listen(app, bind, port).await
+}
