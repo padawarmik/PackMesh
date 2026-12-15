@@ -1,0 +1,49 @@
+name: Arch release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: pacman -Sy --noconfirm --needed base-devel rust gnupg github-cli pacman-contrib
+      - name: Check release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=${GITHUB_REF_NAME#v}
+          cargo_version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
+          pkgver=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)
+          pkgrel=$(sed -n 's/^pkgrel=//p' packaging/arch/PKGBUILD)
+          [[ $tag == "$cargo_version" && $tag == "$pkgver" && $pkgrel -ge 1 ]] || { echo 'tag, Cargo.toml version and PKGBUILD pkgver must match'; exit 1; }
+      - name: Build package and repository database
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --bin packmesh-agent
+          cp target/release/packmesh-agent packaging/arch/
+          cd packaging/arch
+          updpkgsums
+          useradd -m builder && chown -R builder: . && su builder -c "makepkg --noconfirm --cleanbuild --clean"
+          mkdir repo
+          cp ./*.pkg.tar.zst repo/
+          printf '%s\n' "$(sha256sum repo/*.pkg.tar.zst | sed 's#repo/##')" > repo/SHA256SUMS
+          gpg --batch --import <(printf '%s' "$GPG_PRIVATE_KEY")
+          gpg --batch --yes --detach-sign --local-user "$GPG_KEY_ID" repo/*.pkg.tar.zst
+          repo-add --sign --key "$GPG_KEY_ID" repo/packmesh.db.tar.gz repo/*.pkg.tar.zst
+          sha256sum repo/*.pkg.tar.zst repo/*.pkg.tar.zst.sig repo/packmesh.db.tar.gz repo/packmesh.db.tar.gz.sig > repo/SHA256SUMS
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" packaging/arch/repo/* --generate-notes --repo "$GITHUB_REPOSITORY"

@@ -1,0 +1,20 @@
+name: Arch package
+
+on:
+  push:
+    branches: [main]
+    paths: [packaging/arch/**, Cargo.toml, Cargo.lock]
+  pull_request:
+    paths: [packaging/arch/**, Cargo.toml, Cargo.lock]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pacman -Sy --noconfirm --needed base-devel rust pacman-contrib
+      - run: cargo build --release --locked --bin packmesh-agent
+      - run: cp target/release/packmesh-agent packaging/arch/
+      - run: cd packaging/arch && updpkgsums && useradd -m builder && chown -R builder: . && su builder -c "makepkg --noconfirm --cleanbuild --clean"
+      - run: packaging/arch/test.sh

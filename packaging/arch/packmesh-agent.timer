@@ -1,0 +1,10 @@
+[Unit]
+Description=Check PackMesh after login and every hour
+
+[Timer]
+OnStartupSec=5min
+OnUnitActiveSec=1h
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target
