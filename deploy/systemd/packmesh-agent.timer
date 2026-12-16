@@ -1,9 +1,9 @@
 [Unit]
-Description=Check PackMesh after login and every hour
+Description=Check PackMesh after login and every 15 minutes
 
 [Timer]
 OnStartupSec=5min
-OnUnitActiveSec=1h
+OnUnitActiveSec=15min
 RandomizedDelaySec=2min
 
 [Install]

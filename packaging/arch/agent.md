@@ -90,4 +90,5 @@ systemctl --user enable --now packmesh-agent.timer
 journalctl --user -u packmesh-agent.service
 ```
 
-The timer checks hourly with jitter. Stop with `systemctl --user disable --now packmesh-agent.timer`.
+The timer checks every 15 minutes with a randomized delay of up to 2 minutes.
+Stop with `systemctl --user disable --now packmesh-agent.timer`.

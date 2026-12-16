@@ -75,7 +75,8 @@ systemctl --user status packmesh-agent.timer
 journalctl --user -u packmesh-agent.service -n 20 --no-pager
 ```
 
-The wizard checks immediately and enables hourly reports. It does not install
+The wizard checks immediately and schedules reports every 15 minutes, with a
+random delay of up to 2 minutes. It does not install
 missing packages or overwrite files. See the [agent guide](docs/agent.md) to
 review and apply changes yourself.
 

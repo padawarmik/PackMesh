@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+cmp packmesh-agent.timer ../../deploy/systemd/packmesh-agent.timer
+grep -Fxq 'OnUnitActiveSec=15min' packmesh-agent.timer
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 packmesh-agent() { [[ $1 == pair ]]; }
