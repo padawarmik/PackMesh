@@ -1,7 +1,10 @@
+import { PackageSearch } from "./Catalog";
+import type { Catalog } from "./api";
 import { useState } from "react";
-import { applyCommand, autoScope, availableTemplates, modeLabels, type Mode, type Profiles } from "./profiles";
+import { bulkEdit, applyCommand, autoScope, availableTemplates, modeLabels, type Mode, type Profiles } from "./profiles";
 
 type Props = {
+  search: (q: string) => Promise<Catalog>;
   panel: { kind: "group" | "device"; name?: string } | { kind: "json" };
   profiles: Profiles;
   publish: (draft: () => Profiles) => void;
@@ -12,7 +15,7 @@ const hint = (
     <code>aur:nazwa</code> lub <code>flatpak:org.app.Example</code>.
   </p>
 );
-export function ProfileForm({ panel, profiles, publish }: Props) {
+export function ProfileForm({ panel, profiles, publish, search }: Props) {
   const name = "name" in panel ? panel.name : undefined;
   const device =
     panel.kind === "device" && name ? profiles.devices[name] : undefined;
@@ -156,6 +159,7 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
               </label>
             </>
           )}
+          <PackageSearch search={search} field={panel.kind === "group" ? "packages" : "include"} />
           {panel.kind === "group" ? (
             <>
               {name && <h2 id="title">Edytuj: {name}</h2>}
@@ -236,6 +240,38 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
         )}
         <button className="primary">Opublikuj</button>
       </div>
+    </form>
+  );
+}
+
+export function BulkForm({ profiles, publish }: Pick<Props, "profiles" | "publish">) {
+  return (
+    <form onSubmit={(event) => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      publish(() => bulkEdit(profiles, data.getAll("devices").map(String),
+        data.get("mode") as Mode | "", String(data.get("group")), data.has("remove")));
+    }}>
+      <h2 id="title">Zmień wiele urządzeń</h2>
+      <div className="row choices">
+        {Object.keys(profiles.devices).map((id) => (
+          <label key={id}><input type="checkbox" name="devices" value={id} /> {id}</label>
+        ))}
+      </div>
+      <label>Tryb pracy
+        <select name="mode">
+          <option value="">Bez zmian</option>
+          {Object.entries(modeLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </label>
+      <label>Grupa do dodania lub odłączenia
+        <select name="group">
+          <option value="">Bez zmian</option>
+          {Object.keys(profiles.groups).map((id) => <option key={id} value={id}>{id}</option>)}
+        </select>
+      </label>
+      <label><input type="checkbox" name="remove" /> Odłącz zamiast dodawać</label>
+      <button className="primary">Opublikuj</button>
     </form>
   );
 }

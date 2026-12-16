@@ -99,3 +99,20 @@ test("new fleets start with editable groups; deleting a group is permanent", () 
   assert.deepEqual(policy.dashboardProfiles(0, blank).groups, policy.availableTemplates({}));
   assert.deepEqual(policy.dashboardProfiles(1, blank).groups, {});
 });
+
+test("bulk edits preserve files and unrelated profiles and never duplicate groups", () => {
+  const original = structuredClone(profiles);
+  original.devices.other = { groups: [], exclude: ["vim"] };
+  original.devices.spare = { groups: [] };
+  const names = ["desktop", "other"];
+  const next = policy.bulkEdit(original, names, "manual", "base", false);
+  assert.deepEqual(next.devices.desktop, { ...profiles.devices.desktop, mode: "manual" });
+  assert.deepEqual(next.devices.other, { groups: ["base"], exclude: ["vim"], mode: "manual" });
+  assert.deepEqual(next.devices.spare, original.devices.spare);
+  assert.deepEqual(original.devices.other.groups, []);
+  const removed = policy.bulkEdit(next, names, "", "base", true);
+  assert.equal(removed.devices.other.mode, "manual");
+  assert.deepEqual(removed.devices.desktop.groups, []);
+  assert.throws(() => policy.bulkEdit(next, [], "auto", "", false));
+  assert.throws(() => policy.bulkEdit(next, names, "", "unknown", false));
+});

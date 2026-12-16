@@ -38,6 +38,7 @@ export function api(onUnauthorized?: () => void) {
   return {
     logout: () => request<void>("/auth/logout", "POST"),
     state: () => request<Fleet>("/v1/admin/state"),
+    catalog: (q: string) => request<Catalog>(`/v1/admin/catalog?q=${encodeURIComponent(q)}`),
     revision: (id: number) => request<Profiles>(`/v1/admin/revisions/${id}`),
     publish: (revision: number, profiles: Profiles) =>
       request<{ revision: number }>("/v1/admin/profiles", "PUT", {
@@ -59,3 +60,6 @@ export function api(onUnauthorized?: () => void) {
       request<void>(`/v1/admin/devices/${encodeURIComponent(name)}`, "DELETE"),
   };
 }
+
+export type CatalogItem = { id: string; source: string; version: string | null; verified?: boolean | null };
+export type Catalog = { arch: CatalogItem[] | null; flathub: CatalogItem[] | null };

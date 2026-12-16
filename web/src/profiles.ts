@@ -222,3 +222,18 @@ export function applyCommand(origin: string, name: string) {
   if (!/^[A-Za-z0-9_-]+$/.test(name)) return null;
   return `packmesh-agent sync ${origin} ${name} --apply`;
 }
+
+export function bulkEdit(profiles: Profiles, names: string[], mode: Mode | "", group: string, remove: boolean) {
+  if (!names.length || (!mode && !group)) throw Error("Wybierz urządzenia i zmianę.");
+  if (group && !Object.hasOwn(profiles.groups, group)) throw Error("Nieznana grupa.");
+  const draft = structuredClone(profiles);
+  for (const name of names) {
+    if (!Object.hasOwn(draft.devices, name)) throw Error("Nieznane urządzenie.");
+    const device = draft.devices[name];
+    if (mode) device.mode = mode;
+    if (group) device.groups = remove
+      ? device.groups.filter((g) => g !== group)
+      : [...new Set([...device.groups, group])];
+  }
+  return draft;
+}
