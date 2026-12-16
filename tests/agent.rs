@@ -556,3 +556,123 @@ async fn scheduled_modes_only_auto_request_native_packages() {
         .unwrap();
     }
 }
+
+#[tokio::test]
+async fn automatic_flatpaks_require_verified_exact_stable_refs_and_an_eligible_plan() {
+    use axum::{http::StatusCode, routing::get};
+    for scenario in [
+        "desktop",
+        "server",
+        "wrong_remote",
+        "bootstrap",
+        "unrestricted",
+        "manual",
+        "read_only",
+        "absent",
+    ] {
+        let (send, recv) = std::sync::mpsc::channel();
+        let app = router()
+            .route(
+                "/v1/devices/pc/plan",
+                get(move || async move {
+                    let mode = match scenario {
+                        "manual" | "read_only" => scenario,
+                        _ => "auto",
+                    };
+                    let mut packages = vec!["flatpak:org.app.Safe", "flatpak:org.app.Other"];
+                    if scenario == "server" {
+                        packages.push("flatpak");
+                    }
+                    Json(
+                        json!({"revision": 1, "mode":mode, "flatpak_auto":scenario!="server",
+                        "packages":packages, "files":{}}),
+                    )
+                }),
+            )
+            .route(
+                "/v1/devices/pc/report",
+                post(move |Json(body): Json<Value>| async move {
+                    send.send(body).unwrap();
+                    StatusCode::NO_CONTENT
+                }),
+            );
+        let url = server(app).await;
+        tokio::task::spawn_blocking(move || {
+            exercise_flatpak_scenario(scenario, url, recv);
+        })
+        .await
+        .unwrap();
+    }
+}
+
+fn exercise_flatpak_scenario(scenario: &str, url: String, recv: std::sync::mpsc::Receiver<Value>) {
+    let home = Home::new();
+    let stub = |name, body: &str| {
+        let path = home.0.join(name);
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    stub("pacman", "case $1 in -Q|-Qq) exit 0;; *) exit 1;; esac");
+    let mut bootstrap = None;
+    if scenario != "absent" {
+        let body = r#"case $1 in
+list) if test -f "$HOME/install"; then echo org.app.Safe; fi;;
+remote-add) echo called > "$HOME/add";;
+remotes) printf 'packmesh-verified\thttps://dl.flathub.org/repo/\tverified\n';;
+remote-ls) printf 'app/org.app.Safe/x86_64/stable\napp/org.app.Other/x86_64/beta\napp/org.app.OtherPlus/x86_64/stable\n';;
+install) echo "$*" >> "$HOME/install";;
+*) exit 42;; esac"#;
+        let script = match scenario {
+            "wrong_remote" => body.replace("dl.flathub.org", "example.org"),
+            "unrestricted" => body.replace(r"\tverified", r"\t-"),
+            _ => body.to_owned(),
+        };
+        if scenario == "bootstrap" {
+            use std::{io::Read, os::unix::net::UnixListener};
+            stub("pending", &script);
+            let listener = UnixListener::bind(home.0.join("sock")).unwrap();
+            let dir = home.0.clone();
+            bootstrap = Some(std::thread::spawn(move || {
+                let (mut client, _) = listener.accept().unwrap();
+                let mut req = String::new();
+                client.read_to_string(&mut req).unwrap();
+                assert_eq!(req, r#"["flatpak"]"#);
+                fs::rename(dir.join("pending"), dir.join("flatpak")).unwrap();
+                client.write_all(b"OK\n").unwrap();
+            }));
+        } else {
+            stub("flatpak", &script);
+        }
+    }
+    assert!(home.agent(&["pair", &url, "pc"]).status.success());
+    let out = home.agent(&["sync", &url, "pc"]);
+    let report = recv
+        .try_recv()
+        .expect("sync must report even when Flatpak is unavailable");
+    let log = home.0.join("install");
+    if matches!(scenario, "desktop" | "bootstrap") {
+        if let Some(worker) = bootstrap {
+            worker.join().unwrap();
+        }
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            fs::read_to_string(log).unwrap(),
+            "install --user --app --noninteractive --assumeyes packmesh-verified app/org.app.Safe/x86_64/stable\n"
+        );
+        assert_eq!(report["missing"], json!(["flatpak:org.app.Other"]));
+        assert_eq!(report["flatpak_status"], "not_verified");
+    } else {
+        assert!(!log.exists());
+        if scenario == "server" {
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(report["flatpak_status"], "blocked");
+        }
+        if matches!(scenario, "server" | "manual" | "read_only") {
+            assert!(!home.0.join("add").exists());
+        }
+        if matches!(scenario, "wrong_remote" | "unrestricted" | "absent") {
+            assert!(!out.status.success());
+            assert_eq!(report["flatpak_status"], "failed");
+        }
+    }
+}

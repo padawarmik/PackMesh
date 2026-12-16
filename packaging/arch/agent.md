@@ -26,9 +26,27 @@ Old agents ignore modes and can still accept a local `--apply`.
 - `manual` previews scheduled syncs. Run `sync ... --apply` to approve changes.
 - `auto` lets the server initiate installations on ordinary syncs, including the
   first sync after pairing. Trust the server and its admins accordingly. Only exact
-  missing Arch core/extra names and their dependencies are eligible. No automatic
-  AUR, Flatpak, file writes, database refresh or system upgrade. Explicit `--apply`
+  missing Arch core/extra names, their dependencies and eligible Flatpaks (below)
+  are installed. No automatic AUR, file writes, database refresh or system upgrade. Explicit `--apply`
   remains interactive for all changes. Changing modes does not cancel a running transaction.
+
+### Automatic Flatpaks (0.3.2+)
+
+Review existing Auto profiles before upgrading. With a matching server and agent,
+missing `flatpak:` entries can now trigger unattended installation on the next sync.
+Membership in `server` overrides other groups. Excluding the native `flatpak`
+package also disables this automation. Older servers never opt agents in.
+
+When needed, the agent requests the native Flatpak tool through the existing
+installer. App installation runs as the paired user, never via that installer.
+The agent adds a separate user remote `packmesh-verified` limited to Flathub's
+`verified` subset. Only exact stable app references for the host architecture
+qualify. Verification concerns publisher identity, not an audit of app permissions.
+Runtime dependencies can require substantial disk space. Apps are not launched,
+updated or removed. Unavailable or unverified apps stay in the missing list;
+the dashboard shows a reason. Interactive approval still uses the normal `flathub` remote.
+
+### Native installer
 
 The Arch package starts `packmesh-install.socket` during installation or upgrade
 and on boot. The user timer retains `NoNewPrivileges=yes`. Auto needs no sudo,

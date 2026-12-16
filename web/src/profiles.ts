@@ -18,6 +18,7 @@ export type Profiles = {
 export type Device = {
   name: string;
   paired: boolean;
+  flatpak_status?: "blocked" | "not_verified" | "failed" | null;
   agent_version?: string | null;
   reported_mode?: Mode | null;
   system?: {
@@ -155,8 +156,13 @@ export function compare(
           Number(a.states.includes("missing")) || a.name.localeCompare(b.name),
     );
 }
+export const flatpakStatus = {
+  blocked: "Flatpak: automatyczna instalacja wyłączona dla grupy server, wykluczenia flatpak lub starszego serwera.",
+  not_verified: "Flatpak: brakujące aplikacje nie są dostępne w stabilnym katalogu Flathub Verified dla tej architektury. Wymagają ręcznego zatwierdzenia.",
+  failed: "Flatpak: instalacja nie powiodła się. Sprawdź dziennik usługi packmesh-agent na urządzeniu.",
+};
 export const autoScope =
-  "W trybie automatycznym agent może bez potwierdzenia instalować brakujące pakiety tylko z repozytoriów core i extra Arch Linux. Wymaga systemowego instalatora PackMesh i użytkownika z grupy wheel. AUR, Flatpak i pliki wymagają ręcznego zatwierdzenia.";
+  "Agent może instalować brakujące pakiety z core i extra Arch Linux (instalator PackMesh i grupa wheel) oraz stabilne aplikacje Flathub Verified dla bieżącego użytkownika. Jeśli trzeba, zainstaluje też Flatpak. Grupa server lub wykluczenie flatpak blokuje tę automatyzację. AUR i pliki wymagają ręcznego zatwierdzenia.";
 export const legacyWarning =
   "Starsze agenty mogą nie obsługiwać trybów. Zaktualizuj je i sprawdź zgłoszony tryb.";
 

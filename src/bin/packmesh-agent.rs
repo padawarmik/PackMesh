@@ -1,5 +1,7 @@
 #[path = "agent/files.rs"]
 mod files;
+#[path = "agent/flatpak.rs"]
+mod flatpak;
 #[path = "agent/installer.rs"]
 mod installer;
 #[path = "agent/inventory.rs"]
@@ -136,8 +138,20 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
     }
     let mut scan = scan_packages(&plan.packages, None)?;
     let automatic = !apply && plan.mode == Mode::Auto;
+    let mut flatpak_status = None;
     let result = if automatic {
-        installer::request(&scan.missing)
+        // The server policy also applies when a group lists the native tool directly.
+        let mut native_targets = scan.missing.clone();
+        if !plan.flatpak_auto {
+            native_targets.remove("flatpak");
+        }
+        let native = installer::request(&native_targets);
+        let apps = flatpak::sync(&scan.missing, plan.flatpak_auto, scan.flatpak_absent);
+        flatpak_status = match &apps {
+            Ok(status) => *status,
+            Err(_) => Some("failed"),
+        };
+        native.and(apps.map(|_| ()))
     } else {
         Ok(())
     };
@@ -155,6 +169,9 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
     }
     println!("{}", serde_json::to_string(&scan.missing)?);
     let mut report = json!({"agent_version":env!("CARGO_PKG_VERSION"),"revision":plan.revision,"missing":scan.missing});
+    if let Some(status) = flatpak_status {
+        report["flatpak_status"] = json!(status);
+    }
     if result.is_ok() {
         report["mode"] = json!(plan.mode);
     }
@@ -186,6 +203,8 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
 #[derive(Deserialize)]
 struct Plan {
     #[serde(default)]
+    flatpak_auto: bool,
+    #[serde(default)]
     mode: Mode,
     revision: i64,
     packages: Packages,
@@ -211,11 +230,13 @@ fn pacman() -> Result<Packages> {
 }
 
 struct Scan {
+    flatpak_absent: bool,
     missing: Packages,
     pacman_count: Option<usize>,
 }
 
 fn scan_packages(desired: &Packages, file: Option<&String>) -> Result<Scan> {
+    let mut flatpak_absent = false;
     let mut pacman_count = None;
     let mut installed = Packages::new();
     if let Some(path) = file {
@@ -227,13 +248,15 @@ fn scan_packages(desired: &Packages, file: Option<&String>) -> Result<Scan> {
             pacman_count = Some(installed.len());
         }
         if desired.iter().any(|p| p.starts_with("flatpak:")) {
+            let apps = inventory::query(
+                "flatpak",
+                &["list", "--user", "--app", "--columns=application"],
+            )?;
+            flatpak_absent = apps.is_none();
             installed.extend(
-                inventory(
-                    "flatpak",
-                    &["list", "--user", "--app", "--columns=application"],
-                )?
-                .into_iter()
-                .map(|app| format!("flatpak:{app}")),
+                apps.unwrap_or_default()
+                    .lines()
+                    .map(|app| format!("flatpak:{app}")),
             );
         }
     }
@@ -246,6 +269,7 @@ fn scan_packages(desired: &Packages, file: Option<&String>) -> Result<Scan> {
         .cloned()
         .collect();
     Ok(Scan {
+        flatpak_absent,
         missing,
         pacman_count,
     })

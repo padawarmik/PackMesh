@@ -53,3 +53,19 @@ fn providers_and_opt_in_files_are_validated() {
     }
     assert!(Profiles::parse(&input.replace("editor", "../editor")).is_err());
 }
+#[test]
+fn server_membership_and_exclusion_override_flatpak_auto() {
+    let profiles = Profiles::parse(
+        r#"{"groups":{"server":[],"desktop":[]},"devices":{
+        "pc":{"groups":["desktop"],"mode":"auto"},
+        "mixed":{"groups":["desktop","server"],"mode":"auto"},
+        "excluded":{"groups":[],"mode":"auto","exclude":["flatpak"]},
+        "manual":{"groups":[],"mode":"manual"}
+    }}"#,
+    )
+    .unwrap();
+    assert!(profiles.flatpak_auto("pc"));
+    for id in ["mixed", "excluded", "manual", "unknown"] {
+        assert!(!profiles.flatpak_auto(id));
+    }
+}
