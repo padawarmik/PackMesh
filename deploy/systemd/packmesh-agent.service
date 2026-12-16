@@ -1,5 +1,5 @@
 [Unit]
-Description=Check PackMesh plan and report missing packages
+Description=Sync the published PackMesh device mode and report inventory
 
 [Service]
 Type=oneshot

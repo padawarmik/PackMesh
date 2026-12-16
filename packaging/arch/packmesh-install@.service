@@ -1,0 +1,11 @@
+[Unit]
+Description=Install missing official Arch packages for PackMesh
+
+[Service]
+ExecStart=/usr/bin/packmesh-agent install-request
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes

@@ -1,10 +1,12 @@
 #[path = "agent/files.rs"]
 mod files;
+#[path = "agent/installer.rs"]
+mod installer;
 #[path = "agent/inventory.rs"]
 mod inventory;
 #[path = "agent/system.rs"]
 mod system;
-use packmesh::{Packages, check_packages, valid_device};
+use packmesh::{Mode, Packages, check_packages, valid_device};
 use reqwest::{Client, StatusCode, Url};
 use serde::Deserialize;
 use serde_json::json;
@@ -129,7 +131,16 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
             return Err("invalid file in plan".into());
         }
     }
+    if apply && plan.mode == Mode::ReadOnly {
+        return Err("device is read-only".into());
+    }
     let mut scan = scan_packages(&plan.packages, None)?;
+    let automatic = !apply && plan.mode == Mode::Auto;
+    let result = if automatic {
+        installer::request(&scan.missing)
+    } else {
+        Ok(())
+    };
     if apply {
         for package in &scan.missing {
             let mut cmd = install(package);
@@ -139,11 +150,14 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
         }
     }
     dir.sync_files(&plan.files, apply)?;
-    if apply {
+    if apply || automatic {
         scan = scan_packages(&plan.packages, None)?;
     }
     println!("{}", serde_json::to_string(&scan.missing)?);
     let mut report = json!({"revision":plan.revision,"missing":scan.missing});
+    if result.is_ok() {
+        report["mode"] = json!(plan.mode);
+    }
     if env::var("PACKMESH_REPORT_SYSTEM").as_deref() != Ok("0") {
         // Flatpak-only and empty plans don't require Pacman for comparison.
         let count = scan.pacman_count.or_else(|| pacman().ok().map(|p| p.len()));
@@ -166,11 +180,13 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
     if status != StatusCode::NO_CONTENT {
         return Err(format!("report failed: {status}").into());
     }
-    Ok(())
+    result
 }
 
 #[derive(Deserialize)]
 struct Plan {
+    #[serde(default)]
+    mode: Mode,
     revision: i64,
     packages: Packages,
     files: std::collections::BTreeMap<String, String>,
@@ -239,6 +255,9 @@ const USAGE: &str = "usage: packmesh-agent IP:PORT DEVICE [INVENTORY] | pair URL
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if args == ["install-request"] {
+        return installer::serve();
+    }
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())

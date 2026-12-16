@@ -13,6 +13,11 @@ You need a running [PackMesh server](#run-a-private-fleet) and a user session
 with systemd. The [prebuilt agent](https://github.com/padawarmik/PackMesh/releases/latest)
 requires neither Rust nor a local checkout.
 
+**Local permissions since 0.3.0:** installing the agent gives all local `wheel`
+members access to a socket for installing missing Arch core/extra packages,
+even without pairing. Only deploy where `wheel` is trusted for this. The timer
+itself runs without privilege escalation; Auto does not use sudo.
+
 ### Install and pair with one command
 
 Run as your regular user in a terminal. The [installer](packaging/arch/install.sh)
@@ -76,9 +81,9 @@ journalctl --user -u packmesh-agent.service -n 20 --no-pager
 ```
 
 The wizard checks immediately and schedules reports every 15 minutes, with a
-random delay of up to 2 minutes. It does not install
-missing packages or overwrite files. See the [agent guide](docs/agent.md) to
-review and apply changes yourself.
+random delay of up to 2 minutes. Devices default to read-only. Publish `manual` or `auto`
+in the dashboard to allow interactive changes or automatic Arch core/extra installs.
+See [device modes](docs/agent.md#device-modes-030) for privileges and rollout.
 
 **Update:** use `sudo pacman -Syu` with the repository enabled, or repeat the
 one-time install with a newer signed package. **Remove:** revoke the device in
@@ -104,7 +109,7 @@ filter dependencies, or compare versions against a second device. Pacman
 foreign packages may be local builds, not necessarily AUR. Flatpaks are
 user applications, not system installations. Selections add package **names**
 to a group or device profile, not version pins. Review and publish the profile;
-the target still needs [local approval](docs/agent.md) before installation.
+the target follows its published [device mode](docs/agent.md).
 
 ## Run a private fleet
 
@@ -163,7 +168,7 @@ agent to omit that summary. Device pairing is independent of admin sign-in.
    minutes. A newer code supersedes it. Redeeming a code once replaces the
    device token. Only hashes are stored in the database.
 3. Follow the [agent guide](docs/agent.md) to pair, preview and schedule sync.
-   Review changes locally. A timer must never approve installations or file writes.
+   Only enable Auto for trusted servers. Files always require local approval.
 4. Revoke a device to invalidate its token and pending code. Removing a device
    from the profile also revokes access, even if an old revision is restored.
 

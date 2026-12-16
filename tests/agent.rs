@@ -11,8 +11,7 @@ use std::{
 struct Home(PathBuf);
 impl Home {
     fn new() -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("packmesh-test-{:032x}", getrandom::u64().unwrap()));
+        let dir = std::env::temp_dir().join(format!("pm-{:016x}", getrandom::u64().unwrap()));
         fs::create_dir(&dir).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
         Self(dir)
@@ -38,6 +37,7 @@ impl Home {
         }
         let mut child = cmd
             .env_remove("DATABASE_URL")
+            .env("PACKMESH_INSTALL_SOCKET", self.0.join("sock"))
             .env("HOME", &self.0)
             .env("PATH", &self.0)
             .args(args)
@@ -172,7 +172,7 @@ async fn dry_run_reports_missing_and_summary_without_installing() {
         }
         assert_eq!(
             report,
-            json!({"revision":17,"missing":["aur:need","flatpak:org.app.Missing","vim"]})
+            json!({"revision":17,"mode":"read_only","missing":["aur:need","flatpak:org.app.Missing","vim"]})
         );
         assert!(!format!("{out:?}").contains("private-content"));
         assert!(
@@ -259,7 +259,7 @@ async fn every_sync_includes_full_inventory() {
 -Qdq) echo git;;
 *) exit 2;;
 esac"#);
-        let mut expected = json!({"revision":1,"missing":[],"inventory":[
+        let mut expected = json!({"revision":1,"mode":"read_only","missing":[],"inventory":[
             {"name":"git","version":"2:1-1","source":"pacman","dependency":true},
             {"name":"private","version":"3","source":"foreign","dependency":false}
         ]});
@@ -301,28 +301,29 @@ async fn unavailable_inventory_never_sends_an_incomplete_report() {
 #[tokio::test]
 async fn apply_only_approved_items_and_back_up_mapped_files() {
     use axum::{http::StatusCode, routing::get};
-    let app = router()
-        .route(
-            "/v1/devices/pc/plan",
-            get(|| async {
-                Json(json!({
-                    "revision": 9,
-                    "packages": ["git","aur:one","flatpak:org.app.Two"],
-                    "files": {"editor":"new","ignored":"secret"}
-                }))
-            }),
-        )
-        .route(
-            "/v1/devices/pc/report",
-            post(|| async { StatusCode::NO_CONTENT }),
-        );
-    let url = server(app).await;
-    tokio::task::spawn_blocking(move || exercise_apply(url))
-        .await
-        .unwrap();
+    for mode in ["read_only", "manual"] {
+        let app = router()
+            .route(
+                "/v1/devices/pc/plan",
+                get(move || async move {
+                    Json(json!({
+                        "revision": 9, "mode":mode,
+                        "packages": ["git","aur:one","flatpak:org.app.Two"],
+                        "files": {"editor":"new","ignored":"secret"}
+                    }))
+                }),
+            )
+            .route(
+                "/v1/devices/pc/report",
+                post(|| async { StatusCode::NO_CONTENT }),
+            );
+        let url = server(app).await;
+        tokio::task::spawn_blocking(move || exercise_apply(url, mode))
+            .await
+            .unwrap();
+    }
 }
-
-fn exercise_apply(url: String) {
+fn exercise_apply(url: String, mode: &str) {
     use std::os::unix::fs::MetadataExt;
     let home = Home::new();
     assert!(home.agent(&["pair", &url, "pc"]).status.success());
@@ -375,6 +376,12 @@ echo "${0##*/} $*" >> "$HOME/log"
     let result = apply();
     if fs::metadata("/proc/self").unwrap().uid() == 0 {
         assert!(!result.status.success());
+        return;
+    }
+    if mode == "read_only" {
+        assert!(!result.status.success());
+        assert!(!home.0.join("log").exists());
+        assert_eq!(fs::read_to_string(target).unwrap(), "old");
         return;
     }
     assert!(result.status.success(), "{result:?}");
@@ -465,4 +472,87 @@ async fn reject_unsafe_origins_redirects_and_writable_config() {
     })
     .await
     .unwrap();
+}
+#[tokio::test]
+async fn scheduled_modes_only_auto_request_native_packages() {
+    use axum::{http::StatusCode, routing::get};
+    use std::{io::Read, os::unix::net::UnixListener};
+    for mode in ["read_only", "manual", "auto", "invalid"] {
+        let (send, recv) = std::sync::mpsc::channel();
+        let app = router()
+            .route(
+                "/v1/devices/pc/plan",
+                get(move || async move {
+                    Json(json!({"revision": 2, "mode":mode,
+                    "packages":["git","aur:one","flatpak:org.app.Two"], "files":{"editor":"new"}}))
+                }),
+            )
+            .route(
+                "/v1/devices/pc/report",
+                post(move |Json(body): Json<Value>| async move {
+                    send.send(body).unwrap();
+                    StatusCode::NO_CONTENT
+                }),
+            );
+        let url = server(app).await;
+        tokio::task::spawn_blocking(move || {
+            let home = Home::new();
+            for (name, script) in [
+                (
+                    "pacman",
+                    r#"case $1 in
+                -Qq) if test -f "$HOME/log"; then echo git; fi;;
+                -Q) if test -f "$HOME/log"; then echo 'git 1'; fi;;
+                -Qmq|-Qdq) exit 1;; *) exit 2;; esac"#,
+                ),
+                ("flatpak", "test \"$1\" = list"),
+                ("sudo", "echo called > \"$HOME/sudo-called\"; exit 1"),
+            ] {
+                let path = home.0.join(name);
+                fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            let log = home.0.join("log");
+            let socket = UnixListener::bind(home.0.join("sock")).unwrap();
+            let marker = log.clone();
+            let listener = (mode == "auto").then(|| {
+                std::thread::spawn(move || {
+                    let (mut client, _) = socket.accept().unwrap();
+                    let mut request = String::new();
+                    client.read_to_string(&mut request).unwrap();
+                    assert_eq!(request, r#"["git"]"#);
+                    fs::write(marker, "installed").unwrap();
+                    client.write_all(b"OK\n").unwrap();
+                })
+            });
+            assert!(home.agent(&["pair", &url, "pc"]).status.success());
+            let out = home.agent(&["sync", &url, "pc"]);
+            if mode == "invalid" {
+                assert!(!out.status.success() && !log.exists() && recv.try_recv().is_err());
+                return;
+            }
+            assert!(out.status.success(), "{out:?}");
+            let report = recv.try_recv().unwrap();
+            assert_eq!(report["mode"], mode);
+            if mode == "auto" {
+                listener.unwrap().join().unwrap();
+                assert_eq!(report["missing"], json!(["aur:one", "flatpak:org.app.Two"]));
+                fs::remove_file(&log).unwrap();
+                assert!(!home.agent(&["sync", &url, "pc"]).status.success());
+                let failed = recv.try_recv().unwrap();
+                assert!(failed.get("mode").is_none());
+                assert!(
+                    failed["missing"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("git"))
+                );
+            } else {
+                assert!(!log.exists());
+            }
+            assert!(!home.0.join("sudo-called").exists());
+        })
+        .await
+        .unwrap();
+    }
 }

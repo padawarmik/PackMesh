@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { api, Conflict } from "./api";
-import { validate, type Profiles, type Device, type Fleet } from "./profiles";
+import { autoWarning, legacyWarning, modeLabels, validate, type Profiles, type Device, type Fleet } from "./profiles";
 import { ProfileForm } from "./ProfileForm";
 import { Inventory } from "./Inventory";
 import "./style.css";
@@ -224,6 +224,8 @@ function Dashboard({
   function publish(getDraft: () => Profiles) {
     void run(async () => {
       const draft = validate(getDraft());
+      const warning = autoWarning(draft);
+      if (warning && !confirm(warning)) return;
       try {
         const result = await client.publish(revision, draft);
         await finish(`Opublikowano rewizję #${result.revision}.`);
@@ -560,6 +562,11 @@ function Dashboard({
                   <p>
                     {status(selected, revision)} · Ostatni kontakt:{" "}
                     {seen(selected)}
+                  </p>
+                  <p>
+                    Ostatni tryb zgłoszony przez agenta: <strong>{selected.reported_mode
+                      ? modeLabels[selected.reported_mode] : "Brak potwierdzenia"}</strong>
+                    {selected.paired && !selected.reported_mode && ` · ${legacyWarning}`}
                   </p>
                   <p>
                     Status dotyczy tylko pakietów. Zmiany plików sprawdzisz

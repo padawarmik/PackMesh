@@ -15,6 +15,38 @@ Do not put it in command arguments or unit files. Pairing stores a 0600 token un
 `~/.config/packmesh/`, named by a hash of the origin and device. Re-pair with a fresh
 code after revocation. Keep this directory private; do not sync it between machines.
 
+## Device modes (0.3.0+)
+
+Upgrade the server and agent package before publishing a mode in the dashboard.
+The next sync uses the published mode without re-pairing or editing agent settings.
+The last reported mode is an acknowledgement, not proof that all packages are present.
+Old agents ignore modes and can still accept a local `--apply`.
+
+- `read_only` (default, including old plans) blocks even interactive `--apply`.
+- `manual` previews scheduled syncs. Run `sync ... --apply` to approve changes.
+- `auto` lets the server initiate installations on ordinary syncs, including the
+  first sync after pairing. Trust the server and its admins accordingly. Only exact
+  missing Arch core/extra names and their dependencies are eligible. No automatic
+  AUR, Flatpak, file writes, database refresh or system upgrade. Explicit `--apply`
+  remains interactive for all changes. Changing modes does not cancel a running transaction.
+
+The Arch package starts `packmesh-install.socket` during installation or upgrade
+and on boot. The user timer retains `NoNewPrivileges=yes`. Auto needs no sudo,
+new pairing or local mode switch for existing `wheel` users. Manual `--apply`
+still prompts locally. No sudoers or group membership changes are made.
+
+**Local trust boundary:** every member of `wheel` can directly request installs
+through this socket, even without pairing. Only install this package on systems
+where that group is trusted for this capability. Non-members can still report
+inventory but cannot request automatic installs. A separate root service checks
+names and installed state against local Pacman data, ignores unavailable targets
+and uses `/usr/share/packmesh/pacman.conf` for signed core/extra packages and
+dependencies. Package hooks can execute as root. No URLs, switches or commands
+are accepted. Requests are limited to 64 KiB. If the installer fails, the agent
+reports remaining gaps without confirming Auto and exits with an error.
+Keep repository databases current through normal full system upgrades. A standalone
+source binary without the packaged system service cannot perform Auto installs.
+
 `sync` previews by default. It prints a JSON list of missing packages and reports
 the plan revision and missing names. By default, both preview and apply also send a
 `system` summary: OS name (`NAME` from os-release), kernel release, chassis type
@@ -68,7 +100,7 @@ other write access, and UTF-8 files up to 64 KiB. Review the escaped proposed te
 before approving. The agent saves a private sibling `NAME.bak-RANDOM` before atomic
 replacement (0600). To undo, move that backup back over the target.
 
-## Optional user timer (preview and report only)
+## Optional user timer
 
 Install the binary at `~/.local/bin/packmesh-agent` and pair first. Create
 `~/.config/packmesh/agent.env` containing:

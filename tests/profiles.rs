@@ -1,4 +1,19 @@
-use packmesh::Profiles;
+use packmesh::{Mode, Profiles};
+
+#[test]
+fn mode_defaults_to_read_only_and_is_device_specific() {
+    let input = r#"{"groups":{},"devices":{
+        "old":{"groups":[]},"pc":{"groups":[],"mode":"manual"},
+        "lab":{"groups":[],"mode":"auto"},"view":{"groups":[],"mode":"read_only"}
+    }}"#;
+    let profiles = Profiles::parse(input).unwrap();
+    assert_eq!(profiles.mode("old"), Some(Mode::ReadOnly));
+    assert_eq!(profiles.mode("view"), Some(Mode::ReadOnly));
+    assert_eq!(profiles.mode("pc"), Some(Mode::Manual));
+    assert_eq!(profiles.mode("lab"), Some(Mode::Auto));
+    assert_eq!(profiles.mode("unknown"), None);
+    assert!(Profiles::parse(&input.replace("manual", "automatic")).is_err());
+}
 
 #[test]
 fn laptop_exceptions_do_not_change_desktop() {

@@ -126,6 +126,14 @@ api("/v1/devices/desktop/plan", token, status=401)
 assert api(device + "/packages", token) == ["firefox", "git", "mpv"]
 plan = api(device + "/plan", token)
 assert plan["revision"] == 1 and not plan["files"]
+assert plan["mode"] == "read_only"
+
+
+def reported_mode():
+    return next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")["reported_mode"]
+
+
+assert reported_mode() is None
 api(device + "/report", token, {"revision": 1, "missing": ["unexpected"]}, 400)
 system = {"os": "Linux", "kernel": "6.18", "kind": "laptop", "packages": 500}
 for invalid in ({"kernel": "a" * 101}, {"kind": "unsupported"}, {"os": "one\ntwo"}):
@@ -141,10 +149,14 @@ assert api(inventory, admin)["inventory"] is None
 entry = {"name": "vim", "version": "1:9.1-1", "source": "pacman", "dependency": False}
 items = [entry, entry | {"name": "custom-lib", "source": "foreign", "dependency": True},
          entry | {"name": "org.example.App", "source": "flatpak", "version": ""}]
-snapshot = {"revision": 1, "missing": ["git"], "inventory": items}
+snapshot = {"revision": 1, "missing": ["git"], "inventory": items, "mode": "read_only"}
 api(device + "/report", token, snapshot, 204)
 assert api(inventory, admin)["inventory"] == items
 assert api(inventory, admin)["last_seen"]
+assert reported_mode() == "read_only"
+api(device + "/report", token, snapshot | {"mode": "auto", "inventory": []}, 400)
+api(device + "/report", token, snapshot | {"mode": "invalid"}, 422)
+assert reported_mode() == "read_only"
 assert "inventory" not in next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")
 assert "inventory" not in api(device + "/plan", token)
 for invalid in ([entry, entry | {"source": "foreign"}], [entry | {"source": "unknown"}],
@@ -163,17 +175,24 @@ assert len(api(inventory, admin)["inventory"]) == len(large)
 api(device + "/report", token, {"revision": 1, "missing": ["git"]}, 204)
 assert next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")["system"] is None
 assert api(inventory, admin)["inventory"] is None
+assert reported_mode() is None
 api(device + "/report", token, snapshot, 204)
+assert reported_mode() == "read_only"
 credentials["code"] = api(pair, admin, {})["code"]
 token = api("/v1/pair", body=credentials)["token"]
 assert api(inventory, admin) == {"inventory": None, "last_seen": None}
 updated = api(state, admin)["profiles"]
-updated["devices"]["laptop"].update(include=["vim"], files={"editor": "set number"})
+assert reported_mode() is None
+updated["devices"]["laptop"].update(include=["vim"], files={"editor": "set number"}, mode="manual")
 change = {"revision": 1, "profiles": updated}
 assert api(profiles, admin, change, method="PUT")["revision"] == 2
 api(profiles, admin, change, 409, "PUT")
 api(device + "/report", token, {"revision": 1, "missing": []}, 409)
 assert api(device + "/plan", token)["files"] == {"editor": "set number"}
+assert api(device + "/plan", token)["mode"] == "manual"
+api(device + "/report", token, snapshot | {"revision": 2}, 400)
+api(device + "/report", token, snapshot | {"revision": 2, "mode": "manual"}, 204)
+assert reported_mode() == "manual"
 assert api(device + "/packages", token) == ["firefox", "git", "vim"]
 assert api("/v1/admin/revisions/1", admin) == original
 assert api(state, admin)["history"] == [2, 1]
@@ -226,6 +245,7 @@ esac
     assert json.loads(subprocess.check_output(sync, env=env)) == ["firefox", "mpv"]
     report = next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")
     assert report["revision"] == 5 and report["missing"] == ["firefox", "mpv"]
+    assert report["reported_mode"] == "read_only"
     assert api(inventory, admin)["inventory"] == [
         {"name": "git", "version": "2.50-1", "source": "pacman", "dependency": False}
     ]

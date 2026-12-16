@@ -1,21 +1,31 @@
 pkgname=packmesh-agent
-pkgver=0.2.1
+pkgver=0.3.0
 pkgrel=1
 pkgdesc='PackMesh Linux agent, pairing wizard and per-user sync timer'
 arch=('x86_64')
 url='https://github.com/padawarmik/PackMesh'
 license=('LicenseRef-PackMesh')
 depends=('bash' 'coreutils' 'glibc' 'libgcc' 'pacman' 'systemd' 'ca-certificates')
-optdepends=('paru: AUR support' 'flatpak: user Flatpak support' 'sudo: approved Pacman installation')
+optdepends=('paru: AUR support' 'flatpak: user Flatpak support' 'sudo: interactive manual Pacman installation')
 options=('!debug' '!lto')
-source=(packmesh-agent packmesh-setup packmesh-agent.service packmesh-agent.timer agent.md)
+install=packmesh-agent.install
+source=(packmesh-agent packmesh-setup packmesh-agent.service packmesh-agent.timer agent.md pacman.conf
+        packmesh-install.socket packmesh-install@.service)
 sha256sums=('c6cea2480fc279dfa11bb4f03380a7ede1978f07b191fdf6e44b2269537ff957'
-            'c926d339b2124d4f822c6576f2bd222dc67010326acd7207ea0b6bdb38af058d'
-            '93919ac7dd8579f4d0f287c97adefbdb848499cbdeb50bcf53cfe8374ff87b4f'
+            'd638d4a0748ce43f379049309a4195b4c6c23fd84c62bf2286549b439c6a444d'
+            '19425c012610781290883c0d2d5ebbd88ea2eef628786b20bb0a62cb2bbb6daf'
             'c430db5f87997177013850e661afdf5434a12f4fb625b99b771cb336720de520'
-            'efa167cb49d6f5e95bc2590d55ba3347236e3a62624e77e5e23be90d662a3095')
+            '92df74379bacbb1a9fc258bc42f5f713bc1fa81847b0d8d21adcf015c618c1cd'
+            '1c2559d4f617d3b43e6330517e5bbe8bf1c3897fec1cc4b1ef2b094a539bc19c'
+            '0442a491bad58feae587dd467c272a3025faa1a70abf80d46d51e2e7e8453bc9'
+            'f004415f8a9a6571c48b04e3c39e72834ac27c6134ace4ee8e9037a7987f995e')
 package() {
     install -Dm755 -t "$pkgdir/usr/bin" packmesh-agent packmesh-setup
     install -Dm644 -t "$pkgdir/usr/lib/systemd/user" packmesh-agent.service packmesh-agent.timer
+    local units="$pkgdir/usr/lib/systemd/system"
+    install -Dm644 -t "$units" packmesh-install.socket packmesh-install@.service
+    install -d "$units/sockets.target.wants"
+    ln -s ../packmesh-install.socket "$units/sockets.target.wants/packmesh-install.socket"
+    install -Dm644 pacman.conf "$pkgdir/usr/share/packmesh/pacman.conf"
     install -Dm644 agent.md "$pkgdir/usr/share/doc/$pkgname/agent.md"
 }

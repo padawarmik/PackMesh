@@ -1,0 +1,13 @@
+post_install() {
+    [ -d /run/systemd/system ] || return 0
+    systemctl daemon-reload && systemctl start packmesh-install.socket
+}
+
+post_upgrade() {
+    post_install
+}
+
+pre_remove() {
+    [ -d /run/systemd/system ] || return 0
+    systemctl stop packmesh-install.socket
+}

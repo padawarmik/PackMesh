@@ -5,7 +5,7 @@ use axum::{
     http::{HeaderMap, StatusCode as Status, header},
     routing::{delete, get, post, put},
 };
-use packmesh::{Packages, Profiles};
+use packmesh::{Mode, Packages, Profiles};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -135,7 +135,7 @@ async fn state(
     .await
     .map_err(|_| DB)?;
     let devices:Vec<String>=sqlx::query_scalar("SELECT json_build_object('name', d.name, 'paired', a.token_hash IS NOT NULL,
-        'system', a.system_info, 'last_seen', floor(extract(epoch from a.last_seen)), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text
+        'reported_mode', a.reported_mode, 'system', a.system_info, 'last_seen', floor(extract(epoch from a.last_seen)), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text
         FROM jsonb_object_keys($1::jsonb->'devices') AS d(name) LEFT JOIN device_access a USING(name) ORDER BY d.name")
         .bind(profiles.to_string()).fetch_all(&mut *tx).await.map_err(|_|DB)?;
     tx.commit().await.map_err(|_| DB)?;
@@ -180,7 +180,7 @@ struct Pair {
 }
 async fn pair(State(f): State<Fleet>, Json(p): Json<Pair>) -> Api<Json<Value>> {
     let token = secret()?;
-    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,last_seen=NULL,revision=NULL,system_info=NULL,inventory=NULL,missing='{}'
+    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,last_seen=NULL,revision=NULL,system_info=NULL,inventory=NULL,reported_mode=NULL,missing='{}'
         WHERE name=$1 AND code_hash=$2 AND expires_at>now()")
         .bind(p.device).bind(digest(&p.code).as_slice()).bind(digest(&token).as_slice()).execute(&f.pool).await.map_err(|_|DB)?;
     if result.rows_affected() != 1 {
@@ -202,7 +202,7 @@ async fn authorized(f: &Fleet, h: &HeaderMap, name: &str) -> Api<(i64, Profiles,
 async fn plan(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) -> Api<Json<Value>> {
     let (revision, profiles, packages) = authorized(&f, &h, &name).await?;
     Ok(Json(
-        json!({"revision":revision,"packages":packages,"files":profiles.files(&name)}),
+        json!({"revision":revision,"packages":packages,"mode":profiles.mode(&name),"files":profiles.files(&name)}),
     ))
 }
 async fn packages_for_device(
@@ -279,6 +279,7 @@ async fn inventory(State(f): State<Fleet>, Path(name): Path<String>) -> Api<Json
 
 #[derive(Deserialize)]
 struct Report {
+    mode: Option<Mode>,
     inventory: Option<Vec<InstalledPackage>>,
     system: Option<SystemInfo>,
     revision: i64,
@@ -290,20 +291,21 @@ async fn report(
     Path(name): Path<String>,
     Json(r): Json<Report>,
 ) -> Api<Status> {
-    let (revision, _, packages) = authorized(&f, &h, &name).await?;
+    let (revision, profiles, packages) = authorized(&f, &h, &name).await?;
     if revision != r.revision {
         return Err(Status::CONFLICT);
     }
     if r.inventory
         .as_deref()
         .is_some_and(|items| !valid_inventory(items))
+        || (r.mode.is_some() && r.mode != profiles.mode(&name))
         || !r.missing.is_subset(&packages)
         || r.system.as_ref().is_some_and(|s| !s.valid())
     {
         return Err(INVALID);
     }
     let result = sqlx::query(
-        "UPDATE device_access SET revision=$3, missing=$4, system_info=$5::jsonb, inventory=$6::jsonb, last_seen=now()
+        "UPDATE device_access SET revision=$3, missing=$4, system_info=$5::jsonb, inventory=$6::jsonb, reported_mode=$7, last_seen=now()
         WHERE name=$1 AND token_hash=$2 AND $3=(SELECT max(revision) FROM profile_revisions)",
     )
     .bind(name)
@@ -312,6 +314,7 @@ async fn report(
     .bind(Vec::from_iter(r.missing))
     .bind(r.system.map(|info| json!(info).to_string()))
     .bind(r.inventory.map(|items| serde_json::to_string(&items)).transpose().map_err(|_| INVALID)?)
+    .bind(json!(r.mode).as_str())
     .execute(&f.pool)
     .await
     .map_err(|_| DB)?;
@@ -321,7 +324,7 @@ async fn report(
     Ok(Status::NO_CONTENT)
 }
 async fn health(State(f): State<Fleet>) -> Api<Status> {
-    sqlx::query("SELECT device_access.system_info, device_access.inventory FROM device_access, profile_revisions LIMIT 0")
+    sqlx::query("SELECT device_access.system_info, device_access.inventory, device_access.reported_mode FROM device_access, profile_revisions LIMIT 0")
         .execute(&f.pool)
         .await
         .map_err(|_| DB)?;
