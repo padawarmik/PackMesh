@@ -59,6 +59,24 @@ for _ in {1..100}; do
 done
 read -r address <"$work/address"
 python3 tests/fleet.py "$address"
+# Exercise the starter migration twice against an existing fleet, then roll back.
+{
+    printf 'BEGIN;\n'
+    cat migrations/0007_starter_groups.sql migrations/0007_starter_groups.sql
+    cat <<'SQL'
+DO $$
+DECLARE
+    original jsonb := (SELECT profiles FROM profile_revisions WHERE revision = 5);
+    seeded jsonb := (SELECT profiles FROM profile_revisions ORDER BY revision DESC LIMIT 1);
+BEGIN
+    ASSERT (SELECT count(*) FROM profile_revisions) = 6;
+    ASSERT seeded @> original AND seeded->'devices' = original->'devices';
+    ASSERT seeded->'groups'->'base' = original->'groups'->'base';
+    ASSERT seeded->'groups' ?& ARRAY['base','server','desktop','development','devops','networking','media','gaming'];
+END $$;
+ROLLBACK;
+SQL
+} | docker exec -i "$db" psql -v ON_ERROR_STOP=1 -U postgres >/dev/null
 # Simulate a missing migration after startup. Do not mistake storage failure for an empty fleet.
 docker exec "$db" psql -U postgres -c 'DROP TABLE device_access' >/dev/null
 [[ $(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' "http://$address/healthz") == 503 ]]

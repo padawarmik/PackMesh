@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { api, Conflict } from "./api";
-import { autoWarning, legacyWarning, modeLabels, validate, type Profiles, type Device, type Fleet } from "./profiles";
+import { autoWarning, dashboardProfiles, legacyWarning, modeLabels, validate, type Profiles, type Device, type Fleet } from "./profiles";
 import { ProfileForm } from "./ProfileForm";
 import { Inventory } from "./Inventory";
 import "./style.css";
@@ -173,7 +173,8 @@ function Dashboard({
   const [tools, setTools] = useState(false);
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState("All");
-  const { revision, devices, profiles, history } = fleet;
+  const { revision, devices, history } = fleet;
+  const profiles = dashboardProfiles(revision, fleet.profiles);
   const selected =
     panel?.kind === "device"
       ? devices.find((d) => d.name === panel.name)
@@ -311,6 +312,7 @@ function Dashboard({
             {pages[page][0]}
           </div>
           <div className="flex actionsBar">
+            <span className="server-version" title="Wersja serwera">v{fleet.server_version}</span>
             <small>Rewizja #{revision}</small>
             <button
               title="Edytor JSON"
@@ -564,7 +566,8 @@ function Dashboard({
                     {seen(selected)}
                   </p>
                   <p>
-                    Ostatni tryb zgłoszony przez agenta: <strong>{selected.reported_mode
+                    Wersja agenta: <strong>{selected.agent_version ? `v${selected.agent_version}` : "Brak danych"}</strong>
+                    {" · "}Ostatni tryb zgłoszony przez agenta: <strong>{selected.reported_mode
                       ? modeLabels[selected.reported_mode] : "Brak potwierdzenia"}</strong>
                     {selected.paired && !selected.reported_mode && ` · ${legacyWarning}`}
                   </p>

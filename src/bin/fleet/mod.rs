@@ -135,7 +135,7 @@ async fn state(
     .await
     .map_err(|_| DB)?;
     let devices:Vec<String>=sqlx::query_scalar("SELECT json_build_object('name', d.name, 'paired', a.token_hash IS NOT NULL,
-        'reported_mode', a.reported_mode, 'system', a.system_info, 'last_seen', floor(extract(epoch from a.last_seen)), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text
+        'agent_version', a.agent_version, 'reported_mode', a.reported_mode, 'system', a.system_info, 'last_seen', floor(extract(epoch from a.last_seen)), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text
         FROM jsonb_object_keys($1::jsonb->'devices') AS d(name) LEFT JOIN device_access a USING(name) ORDER BY d.name")
         .bind(profiles.to_string()).fetch_all(&mut *tx).await.map_err(|_|DB)?;
     tx.commit().await.map_err(|_| DB)?;
@@ -145,7 +145,7 @@ async fn state(
         .collect::<Result<_, _>>()
         .map_err(|_| DB)?;
     Ok(Json(
-        json!({"revision":revision,"profiles":profiles,"devices":devices,"history":history,"user":user}),
+        json!({"server_version":env!("CARGO_PKG_VERSION"),"revision":revision,"profiles":profiles,"devices":devices,"history":history,"user":user}),
     ))
 }
 
@@ -180,7 +180,7 @@ struct Pair {
 }
 async fn pair(State(f): State<Fleet>, Json(p): Json<Pair>) -> Api<Json<Value>> {
     let token = secret()?;
-    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,last_seen=NULL,revision=NULL,system_info=NULL,inventory=NULL,reported_mode=NULL,missing='{}'
+    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,last_seen=NULL,revision=NULL,system_info=NULL,inventory=NULL,agent_version=NULL,reported_mode=NULL,missing='{}'
         WHERE name=$1 AND code_hash=$2 AND expires_at>now()")
         .bind(p.device).bind(digest(&p.code).as_slice()).bind(digest(&token).as_slice()).execute(&f.pool).await.map_err(|_|DB)?;
     if result.rows_affected() != 1 {
@@ -279,6 +279,7 @@ async fn inventory(State(f): State<Fleet>, Path(name): Path<String>) -> Api<Json
 
 #[derive(Deserialize)]
 struct Report {
+    agent_version: Option<String>,
     mode: Option<Mode>,
     inventory: Option<Vec<InstalledPackage>>,
     system: Option<SystemInfo>,
@@ -298,6 +299,13 @@ async fn report(
     if r.inventory
         .as_deref()
         .is_some_and(|items| !valid_inventory(items))
+        || r.agent_version.as_ref().is_some_and(|v| {
+            v.is_empty()
+                || v.len() > 64
+                || !v
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b".-+".contains(&c))
+        })
         || (r.mode.is_some() && r.mode != profiles.mode(&name))
         || !r.missing.is_subset(&packages)
         || r.system.as_ref().is_some_and(|s| !s.valid())
@@ -305,7 +313,7 @@ async fn report(
         return Err(INVALID);
     }
     let result = sqlx::query(
-        "UPDATE device_access SET revision=$3, missing=$4, system_info=$5::jsonb, inventory=$6::jsonb, reported_mode=$7, last_seen=now()
+        "UPDATE device_access SET revision=$3, missing=$4, system_info=$5::jsonb, inventory=$6::jsonb, reported_mode=$7, agent_version=$8, last_seen=now()
         WHERE name=$1 AND token_hash=$2 AND $3=(SELECT max(revision) FROM profile_revisions)",
     )
     .bind(name)
@@ -315,6 +323,7 @@ async fn report(
     .bind(r.system.map(|info| json!(info).to_string()))
     .bind(r.inventory.map(|items| serde_json::to_string(&items)).transpose().map_err(|_| INVALID)?)
     .bind(json!(r.mode).as_str())
+    .bind(r.agent_version)
     .execute(&f.pool)
     .await
     .map_err(|_| DB)?;
@@ -324,7 +333,7 @@ async fn report(
     Ok(Status::NO_CONTENT)
 }
 async fn health(State(f): State<Fleet>) -> Api<Status> {
-    sqlx::query("SELECT device_access.system_info, device_access.inventory, device_access.reported_mode FROM device_access, profile_revisions LIMIT 0")
+    sqlx::query("SELECT device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version FROM device_access, profile_revisions LIMIT 0")
         .execute(&f.pool)
         .await
         .map_err(|_| DB)?;

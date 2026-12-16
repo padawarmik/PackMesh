@@ -172,7 +172,7 @@ async fn dry_run_reports_missing_and_summary_without_installing() {
         }
         assert_eq!(
             report,
-            json!({"revision":17,"mode":"read_only","missing":["aur:need","flatpak:org.app.Missing","vim"]})
+            json!({"revision":17,"agent_version":env!("CARGO_PKG_VERSION"),"mode":"read_only","missing":["aur:need","flatpak:org.app.Missing","vim"]})
         );
         assert!(!format!("{out:?}").contains("private-content"));
         assert!(
@@ -259,7 +259,7 @@ async fn every_sync_includes_full_inventory() {
 -Qdq) echo git;;
 *) exit 2;;
 esac"#);
-        let mut expected = json!({"revision":1,"mode":"read_only","missing":[],"inventory":[
+        let mut expected = json!({"revision":1,"agent_version":env!("CARGO_PKG_VERSION"),"mode":"read_only","missing":[],"inventory":[
             {"name":"git","version":"2:1-1","source":"pacman","dependency":true},
             {"name":"private","version":"3","source":"foreign","dependency":false}
         ]});

@@ -85,3 +85,15 @@ test("starter groups are opt-in, editable copies and skip existing names", () =>
   assert.ok(!policy.availableTemplates({}).server.includes("custom"));
   assert.deepEqual(profiles.groups, { base: ["git"] });
 });
+test("manual apply uses the dashboard origin and a validated device ID", () => {
+  const origin = "https://packmesh.k.stepien.ovh";
+  assert.equal(policy.applyCommand(origin, "Hermes"),
+    "packmesh-agent sync https://packmesh.k.stepien.ovh Hermes --apply");
+  assert.equal(policy.applyCommand(origin, ""), null);
+  assert.equal(policy.applyCommand(origin, "box; echo bad"), null);
+});
+test("new fleets start with editable groups; deleting a group is permanent", () => {
+  const blank = { groups: {}, devices: {} };
+  assert.deepEqual(policy.dashboardProfiles(0, blank).groups, policy.availableTemplates({}));
+  assert.deepEqual(policy.dashboardProfiles(1, blank).groups, {});
+});

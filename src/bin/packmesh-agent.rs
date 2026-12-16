@@ -154,7 +154,7 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
         scan = scan_packages(&plan.packages, None)?;
     }
     println!("{}", serde_json::to_string(&scan.missing)?);
-    let mut report = json!({"revision":plan.revision,"missing":scan.missing});
+    let mut report = json!({"agent_version":env!("CARGO_PKG_VERSION"),"revision":plan.revision,"missing":scan.missing});
     if result.is_ok() {
         report["mode"] = json!(plan.mode);
     }

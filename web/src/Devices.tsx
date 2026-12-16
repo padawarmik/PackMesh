@@ -143,7 +143,10 @@ export function Card({
           <ChevronRight />
         </span>
       </span>
-      <span>Tryb: {modeLabels[profiles.devices[d.name].mode ?? "read_only"]}</span>
+      <span>
+        Tryb: {modeLabels[profiles.devices[d.name].mode ?? "read_only"]}
+        {d.agent_version && ` · Agent v${d.agent_version}`}
+      </span>
       <span className="spec">
         <span>
           <small>System</small>

@@ -18,6 +18,7 @@ export type Profiles = {
 export type Device = {
   name: string;
   paired: boolean;
+  agent_version?: string | null;
   reported_mode?: Mode | null;
   system?: {
     os: string;
@@ -30,6 +31,7 @@ export type Device = {
   revision: number | null;
 };
 export type Fleet = {
+  server_version: string;
   user: string;
   revision: number;
   profiles: Profiles;
@@ -181,4 +183,14 @@ export function availableTemplates(groups: Profiles["groups"]) {
   };
   for (const name of Object.keys(groups)) delete templates[name];
   return templates;
+}
+export function dashboardProfiles(revision: number, profiles: Profiles): Profiles {
+  // Existing fleets are seeded once by migration. Never resurrect deleted groups.
+  if (revision !== 0) return profiles;
+  return { ...profiles, groups: { ...availableTemplates(profiles.groups), ...profiles.groups } };
+}
+
+export function applyCommand(origin: string, name: string) {
+  if (!/^[A-Za-z0-9_-]+$/.test(name)) return null;
+  return `packmesh-agent sync ${origin} ${name} --apply`;
 }
