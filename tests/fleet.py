@@ -134,8 +134,39 @@ api(device + "/report", token, {"revision": 1, "missing": ["git"], "system": sys
 laptop = next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")
 assert laptop["missing"] == ["git"] and laptop["last_seen"] and laptop["paired"]
 assert laptop["system"] == system
+inventory = "/v1/admin/devices/laptop/inventory"
+api(inventory, status=401)
+api(inventory, token, status=401)
+assert api(inventory, admin)["inventory"] is None
+entry = {"name": "vim", "version": "1:9.1-1", "source": "pacman", "dependency": False}
+items = [entry, entry | {"name": "custom-lib", "source": "foreign", "dependency": True},
+         entry | {"name": "org.example.App", "source": "flatpak", "version": ""}]
+snapshot = {"revision": 1, "missing": ["git"], "inventory": items}
+api(device + "/report", token, snapshot, 204)
+assert api(inventory, admin)["inventory"] == items
+assert api(inventory, admin)["last_seen"]
+assert "inventory" not in next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")
+assert "inventory" not in api(device + "/plan", token)
+for invalid in ([entry, entry | {"source": "foreign"}], [entry | {"source": "unknown"}],
+                [entry | {"name": "aur:evil"}], [entry | {"name": "-bad"}],
+                [entry | {"source": "flatpak"}], [entry | {"version": "x\n"}],
+                [entry | {"version": "v" * 257}], [entry | {"name": "a" * 256}]):
+    api(device + "/report", token, snapshot | {"inventory": invalid}, 400)
+assert api(inventory, admin)["inventory"] == items
+api(device + "/report", token, snapshot | {"inventory": []}, 204)
+assert api(inventory, admin)["inventory"] == []
+# A large fleet report can exceed Axum's default 2 MiB limit.
+large = [entry | {"name": f"pkg-{n}", "version": "a" * 32} for n in range(25000)]
+api(device + "/report", token, snapshot | {"inventory": large}, 204)
+api(device + "/report", token, snapshot | {"inventory": large + [entry]}, 400)
+assert len(api(inventory, admin)["inventory"]) == len(large)
 api(device + "/report", token, {"revision": 1, "missing": ["git"]}, 204)
 assert next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")["system"] is None
+assert api(inventory, admin)["inventory"] is None
+api(device + "/report", token, snapshot, 204)
+credentials["code"] = api(pair, admin, {})["code"]
+token = api("/v1/pair", body=credentials)["token"]
+assert api(inventory, admin) == {"inventory": None, "last_seen": None}
 updated = api(state, admin)["profiles"]
 updated["devices"]["laptop"].update(include=["vim"], files={"editor": "set number"})
 change = {"revision": 1, "profiles": updated}
@@ -152,6 +183,7 @@ api(profiles, admin, change, 400, "PUT")
 assert api(state, admin)["revision"] == 2
 pending = api(pair, admin, {})["code"]
 api(pair.removesuffix("/pair"), admin, status=204, method="DELETE")
+api(inventory, admin, status=404)
 api("/v1/pair", body={"device": "laptop", "code": pending}, status=401)
 api(device + "/plan", token, status=401)
 with tempfile.TemporaryDirectory() as tmp:
@@ -177,7 +209,14 @@ with tempfile.TemporaryDirectory() as tmp:
     api(device + "/plan", token, status=401)
     # A real agent with an isolated home and deterministic inventory, no admin or DB credentials.
     pacman = Path(tmp) / "pacman"
-    pacman.write_text('#!/bin/sh\n[ "$*" = -Qq ] || exit 1\necho git\n')
+    pacman.write_text('''#!/bin/sh
+case "$1" in
+    -Qq) echo git;;
+    -Q) echo 'git 2.50-1';;
+    -Qmq|-Qdq) exit 1;;
+    *) exit 2;;
+esac
+''')
     pacman.chmod(0o700)
     env = {"HOME": tmp, "PATH": tmp}
     agent = "target/debug/packmesh-agent"
@@ -187,6 +226,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert json.loads(subprocess.check_output(sync, env=env)) == ["firefox", "mpv"]
     report = next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")
     assert report["revision"] == 5 and report["missing"] == ["firefox", "mpv"]
+    assert api(inventory, admin)["inventory"] == [
+        {"name": "git", "version": "2.50-1", "source": "pacman", "dependency": False}
+    ]
     api(pair.removesuffix("/pair"), admin, status=204, method="DELETE")
     assert subprocess.run(sync, env=env, capture_output=True).returncode != 0
 print("Fleet API and agent: auth, pairing, reporting, revocation, validation and restore passed")

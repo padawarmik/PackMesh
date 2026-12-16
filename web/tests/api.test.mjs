@@ -51,3 +51,18 @@ test("logout posts to the session endpoint", async (t) => {
   assert.equal(opts.method, "POST");
   assert.equal(opts.headers["X-PackMesh"], "1");
 });
+test("inventory uses an uncached session GET and handles expiration", async (t) => {
+  const fetch = t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response(null, { status: 401 }),
+  );
+  const expire = t.mock.fn();
+  await assert.rejects(api(expire).inventory("a/b"), /sesj/i);
+  assert.equal(expire.mock.callCount(), 1);
+  const [url, opts] = fetch.mock.calls[0].arguments;
+  assert.equal(url, "/v1/admin/devices/a%2Fb/inventory");
+  assert.equal(opts.method, "GET");
+  assert.equal(opts.cache, "no-store");
+  assert.equal(opts.credentials, "same-origin");
+});

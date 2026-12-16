@@ -1,3 +1,4 @@
+import type { Report } from "./inventory";
 import type { Fleet, Profiles } from "./profiles";
 export class Conflict extends Error {}
 export function api(onUnauthorized?: () => void) {
@@ -43,6 +44,10 @@ export function api(onUnauthorized?: () => void) {
         revision,
         profiles,
       }),
+    inventory: (name: string) =>
+      request<Report>(
+        `/v1/admin/devices/${encodeURIComponent(name)}/inventory`,
+      ),
     pair: (name: string) =>
       request<{ code: string }>(
         `/v1/admin/devices/${encodeURIComponent(name)}/pair`,

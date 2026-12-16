@@ -18,6 +18,7 @@ jobs:
       - run: cargo +stable clippy --workspace --locked --all-targets -- -D warnings
       - run: cargo +stable test --workspace --locked
       - run: bash tests/postgres.sh
+      - run: bash packaging/arch/setup-test.sh
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 30
