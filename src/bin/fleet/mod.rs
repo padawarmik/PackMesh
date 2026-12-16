@@ -3,6 +3,7 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::{HeaderMap, StatusCode as Status, header},
+    response::{IntoResponse, Sse, sse::Event},
     routing::{delete, get, post, put},
 };
 use packmesh::{Mode, Packages, Profiles};
@@ -26,6 +27,7 @@ const DENIED: Status = Status::UNAUTHORIZED;
 struct Fleet {
     pool: PgPool,
     auth: Arc<oidc::Auth>,
+    changes: tokio::sync::watch::Sender<()>,
 }
 
 fn digest(text: &str) -> [u8; 32] {
@@ -106,6 +108,7 @@ struct Edit {
 }
 async fn save(State(f): State<Fleet>, Json(change): Json<Edit>) -> Api<Json<Value>> {
     let revision = publish(&f.pool, Some(change.revision), change.profiles).await?;
+    f.changes.send_replace(());
     Ok(Json(json!({"revision":revision})))
 }
 async fn revision(State(f): State<Fleet>, Path(id): Path<i64>) -> Api<Json<Value>> {
@@ -118,6 +121,26 @@ async fn revision(State(f): State<Fleet>, Path(id): Path<i64>) -> Api<Json<Value
             .ok_or(Status::NOT_FOUND)?;
     Ok(Json(serde_json::from_str(&text).map_err(|_| DB)?))
 }
+async fn events(
+    State(f): State<Fleet>,
+    axum::Extension(key): axum::Extension<[u8; 32]>,
+) -> impl IntoResponse {
+    let mut rx = f.changes.subscribe();
+    // Subscribe before reconciling so reconnects cannot miss a concurrent write.
+    rx.mark_changed();
+    let stream = futures_util::stream::unfold((rx, f.auth), move |(mut rx, auth)| async move {
+        let event =
+            match tokio::time::timeout(std::time::Duration::from_secs(15), rx.changed()).await {
+                Ok(Ok(())) => Event::default().data("changed"),
+                Ok(Err(_)) => return None,
+                Err(_) => Event::default().comment("keep-alive"),
+            };
+        auth.session(&key).ok()?;
+        Some((Ok::<_, std::convert::Infallible>(event), (rx, auth)))
+    });
+    ([("x-accel-buffering", "no")], Sse::new(stream))
+}
+
 async fn state(
     State(f): State<Fleet>,
     axum::Extension(user): axum::Extension<String>,
@@ -135,7 +158,7 @@ async fn state(
     .await
     .map_err(|_| DB)?;
     let devices:Vec<String>=sqlx::query_scalar("SELECT json_build_object('name', d.name, 'paired', a.token_hash IS NOT NULL,
-        'flatpak_status', a.flatpak_status, 'agent_version', a.agent_version, 'reported_mode', a.reported_mode, 'system', a.system_info, 'last_seen', floor(extract(epoch from a.last_seen)), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text
+        'flatpak_status', a.flatpak_status, 'agent_version', a.agent_version, 'reported_mode', a.reported_mode, 'system', a.system_info, 'last_seen', extract(epoch from a.last_seen), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text
         FROM jsonb_object_keys($1::jsonb->'devices') AS d(name) LEFT JOIN device_access a USING(name) ORDER BY d.name")
         .bind(profiles.to_string()).fetch_all(&mut *tx).await.map_err(|_|DB)?;
     tx.commit().await.map_err(|_| DB)?;
@@ -171,6 +194,7 @@ async fn revoke(State(f): State<Fleet>, Path(name): Path<String>) -> Api<Status>
         .execute(&f.pool)
         .await
         .map_err(|_| DB)?;
+    f.changes.send_replace(());
     Ok(Status::NO_CONTENT)
 }
 #[derive(Deserialize)]
@@ -186,6 +210,7 @@ async fn pair(State(f): State<Fleet>, Json(p): Json<Pair>) -> Api<Json<Value>> {
     if result.rows_affected() != 1 {
         return Err(DENIED);
     }
+    f.changes.send_replace(());
     Ok(Json(json!({"token":token})))
 }
 
@@ -266,7 +291,7 @@ fn valid_inventory(items: &[InstalledPackage]) -> bool {
 // Keep potentially large, private snapshots out of the fleet overview.
 async fn inventory(State(f): State<Fleet>, Path(name): Path<String>) -> Api<Json<Value>> {
     let text: String = sqlx::query_scalar(
-        "SELECT json_build_object('inventory', inventory, 'last_seen', floor(extract(epoch from last_seen)))::text
+        "SELECT json_build_object('inventory', inventory, 'last_seen', extract(epoch from last_seen))::text
          FROM device_access WHERE name=$1 AND token_hash IS NOT NULL",
     )
     .bind(name)
@@ -336,6 +361,7 @@ async fn report(
     if result.rows_affected() == 0 {
         return Err(Status::CONFLICT);
     }
+    f.changes.send_replace(());
     Ok(Status::NO_CONTENT)
 }
 async fn health(State(f): State<Fleet>) -> Api<Status> {
@@ -352,9 +378,11 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .parse()?;
     let fleet = Fleet {
         pool,
+        changes: tokio::sync::watch::channel(()).0,
         auth: Arc::new(oidc::Auth::load(bind)?),
     };
     let admin = Router::new()
+        .route("/v1/admin/events", get(events))
         .route("/v1/admin/state", get(state))
         .route("/v1/admin/revisions/{id}", get(revision))
         .route("/v1/admin/profiles", put(save))

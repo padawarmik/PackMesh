@@ -45,6 +45,22 @@ profiles = "/v1/admin/profiles"
 pair = "/v1/admin/devices/laptop/pair"
 device = "/v1/devices/laptop"
 api("/healthz")
+events = "/v1/admin/events"
+api(events, status=401)
+
+
+def changed(stream):
+    assert stream.readline().strip() == b"data: changed"
+    assert stream.readline() == b"\n"
+
+
+def subscribe():
+    stream = http.open(Request(origin + events, headers={"Cookie": session}), timeout=5)
+    assert stream.headers.get_content_type() == "text/event-stream"
+    changed(stream)  # Reconcile changes missed before connection or during reconnect.
+    return stream
+
+
 api(state, os.environ["PACKMESH_ADMIN_TOKEN"], status=401)
 api(profiles, body={}, method="PUT", status=401)
 api(pair, method="POST", status=401)
@@ -121,7 +137,9 @@ code = api(pair, admin, {})["code"]
 api("/v1/pair", body={"device": "laptop", "code": expired}, status=401)
 api("/v1/pair", body={"device": "desktop", "code": code}, status=401)
 credentials = {"device": "laptop", "code": code}
-token = api("/v1/pair", body=credentials)["token"]
+with subscribe() as stream:
+    token = api("/v1/pair", body=credentials)["token"]
+    changed(stream)
 api("/v1/pair", body=credentials, status=401)
 api(state, token, status=401)
 api("/v1/devices/desktop/plan", token, status=401)
@@ -140,7 +158,9 @@ api(device + "/report", token, {"revision": 1, "missing": ["unexpected"]}, 400)
 system = {"os": "Linux", "kernel": "6.18", "kind": "laptop", "packages": 500}
 for invalid in ({"kernel": "a" * 101}, {"kind": "unsupported"}, {"os": "one\ntwo"}):
     api(device + "/report", token, {"revision": 1, "missing": [], "system": system | invalid}, 400)
-api(device + "/report", token, {"revision": 1, "missing": ["git"], "system": system}, 204)
+with subscribe() as stream:
+    api(device + "/report", token, {"revision": 1, "missing": ["git"], "system": system}, 204)
+    changed(stream)
 laptop = next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")
 assert laptop["missing"] == ["git"] and laptop["last_seen"] and laptop["paired"]
 assert laptop["system"] == system
@@ -194,7 +214,9 @@ updated = api(state, admin)["profiles"]
 assert reported_mode() is None
 updated["devices"]["laptop"].update(include=["vim"], files={"editor": "set number"}, mode="manual")
 change = {"revision": 1, "profiles": updated}
-assert api(profiles, admin, change, method="PUT")["revision"] == 2
+with subscribe() as stream:
+    assert api(profiles, admin, change, method="PUT")["revision"] == 2
+    changed(stream)
 api(profiles, admin, change, 409, "PUT")
 api(device + "/report", token, {"revision": 1, "missing": []}, 409)
 assert api(device + "/plan", token)["files"] == {"editor": "set number"}
@@ -210,7 +232,9 @@ change["revision"] = 2
 api(profiles, admin, change, 400, "PUT")
 assert api(state, admin)["revision"] == 2
 pending = api(pair, admin, {})["code"]
-api(pair.removesuffix("/pair"), admin, status=204, method="DELETE")
+with subscribe() as stream:
+    api(pair.removesuffix("/pair"), admin, status=204, method="DELETE")
+    changed(stream)
 api(inventory, admin, status=404)
 api("/v1/pair", body={"device": "laptop", "code": pending}, status=401)
 api(device + "/plan", token, status=401)
@@ -263,6 +287,8 @@ esac
     assert subprocess.run(sync, env=env, capture_output=True).returncode != 0
 print("Fleet API and agent: auth, pairing, reporting, revocation, validation and restore passed")
 auth(origin + "/auth/logout", session, 403, "POST")
-api("/auth/logout", admin, status=204, method="POST")
+with subscribe() as stream:
+    api("/auth/logout", admin, status=204, method="POST")
+    assert stream.read() == b""
 api(state, admin, status=401)
 print("OIDC: required configuration, signed claims, PKCE, session, CSRF and logout passed")
