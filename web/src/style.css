@@ -985,3 +985,80 @@ hr {
     width: 34px;
   }
 }
+.device-tabs {
+  margin: 14px 0;
+  width: fit-content;
+  max-width: 100%;
+}
+dialog:has(.inventory) {
+  width: min(820px, 94%);
+}
+.inventory input[type="checkbox"] {
+  accent-color: var(--mint);
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.inventory .search {
+  flex-basis: 160px;
+}
+.installed-list {
+  overflow: auto;
+  max-height: 38dvh;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overscroll-behavior: contain;
+}
+.installed-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  align-items: center;
+  padding: 9px 12px;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.installed-row:has(> :nth-child(3)) {
+  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr));
+}
+.installed-row:first-child {
+  position: sticky;
+  top: 0;
+  background: #20242a;
+  font-size: 12px;
+}
+.installed-row:has(:checked) {
+  background: #78e7c211;
+}
+.installed-row small {
+  display: block;
+}
+.installed-row label {
+  cursor: pointer;
+  gap: 5px;
+}
+.destination {
+  margin-top: 12px;
+}
+.destination pre {
+  max-height: 18dvh;
+}
+@media (max-width: 650px) {
+  .installed-row {
+    padding: 7px 4px;
+    gap: 4px;
+  }
+  .installed-row :is(code, small) {
+    font-size: 11px;
+  }
+  .inventory select {
+    flex: 1 1 195px;
+    min-width: 0;
+  }
+  .device-tabs {
+    width: 100%;
+  }
+  .inventory .search {
+    flex-basis: 100%;
+  }
+}

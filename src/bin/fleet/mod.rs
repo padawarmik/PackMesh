@@ -180,7 +180,7 @@ struct Pair {
 }
 async fn pair(State(f): State<Fleet>, Json(p): Json<Pair>) -> Api<Json<Value>> {
     let token = secret()?;
-    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,last_seen=NULL,revision=NULL,system_info=NULL,missing='{}'
+    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,last_seen=NULL,revision=NULL,system_info=NULL,inventory=NULL,missing='{}'
         WHERE name=$1 AND code_hash=$2 AND expires_at>now()")
         .bind(p.device).bind(digest(&p.code).as_slice()).bind(digest(&token).as_slice()).execute(&f.pool).await.map_err(|_|DB)?;
     if result.rows_affected() != 1 {
@@ -228,8 +228,58 @@ impl SystemInfo {
                 .all(|s| s.len() <= 100 && !s.chars().any(char::is_control))
     }
 }
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct InstalledPackage {
+    name: String,
+    version: String,
+    source: String,
+    dependency: bool,
+}
+
+fn valid_inventory(items: &[InstalledPackage]) -> bool {
+    if items.len() > 25_000 {
+        return false;
+    }
+    let mut names = Packages::new();
+    for item in items {
+        if item.name.len() > 255
+            || item.name.contains(':')
+            || item.version.len() > 256
+            || item.version.chars().any(char::is_control)
+        {
+            return false;
+        }
+        // Foreign packages share Pacman's namespace, not Flatpak's.
+        let name = match item.source.as_str() {
+            "pacman" | "foreign" => item.name.clone(),
+            "flatpak" => format!("flatpak:{}", item.name),
+            _ => return false,
+        };
+        if !names.insert(name) {
+            return false;
+        }
+    }
+    packmesh::check_packages(&names).is_ok()
+}
+
+// Keep potentially large, private snapshots out of the fleet overview.
+async fn inventory(State(f): State<Fleet>, Path(name): Path<String>) -> Api<Json<Value>> {
+    let text: String = sqlx::query_scalar(
+        "SELECT json_build_object('inventory', inventory, 'last_seen', floor(extract(epoch from last_seen)))::text
+         FROM device_access WHERE name=$1 AND token_hash IS NOT NULL",
+    )
+    .bind(name)
+    .fetch_optional(&f.pool)
+    .await
+    .map_err(|_| DB)?
+    .ok_or(Status::NOT_FOUND)?;
+    Ok(Json(serde_json::from_str(&text).map_err(|_| DB)?))
+}
+
 #[derive(Deserialize)]
 struct Report {
+    inventory: Option<Vec<InstalledPackage>>,
     system: Option<SystemInfo>,
     revision: i64,
     missing: Packages,
@@ -244,11 +294,16 @@ async fn report(
     if revision != r.revision {
         return Err(Status::CONFLICT);
     }
-    if !r.missing.is_subset(&packages) || r.system.as_ref().is_some_and(|s| !s.valid()) {
+    if r.inventory
+        .as_deref()
+        .is_some_and(|items| !valid_inventory(items))
+        || !r.missing.is_subset(&packages)
+        || r.system.as_ref().is_some_and(|s| !s.valid())
+    {
         return Err(INVALID);
     }
     let result = sqlx::query(
-        "UPDATE device_access SET revision=$3, missing=$4, system_info=$5::jsonb, last_seen=now()
+        "UPDATE device_access SET revision=$3, missing=$4, system_info=$5::jsonb, inventory=$6::jsonb, last_seen=now()
         WHERE name=$1 AND token_hash=$2 AND $3=(SELECT max(revision) FROM profile_revisions)",
     )
     .bind(name)
@@ -256,6 +311,7 @@ async fn report(
     .bind(revision)
     .bind(Vec::from_iter(r.missing))
     .bind(r.system.map(|info| json!(info).to_string()))
+    .bind(r.inventory.map(|items| serde_json::to_string(&items)).transpose().map_err(|_| INVALID)?)
     .execute(&f.pool)
     .await
     .map_err(|_| DB)?;
@@ -265,7 +321,7 @@ async fn report(
     Ok(Status::NO_CONTENT)
 }
 async fn health(State(f): State<Fleet>) -> Api<Status> {
-    sqlx::query("SELECT device_access.system_info FROM device_access, profile_revisions LIMIT 0")
+    sqlx::query("SELECT device_access.system_info, device_access.inventory FROM device_access, profile_revisions LIMIT 0")
         .execute(&f.pool)
         .await
         .map_err(|_| DB)?;
@@ -284,6 +340,7 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .route("/v1/admin/state", get(state))
         .route("/v1/admin/revisions/{id}", get(revision))
         .route("/v1/admin/profiles", put(save))
+        .route("/v1/admin/devices/{name}/inventory", get(inventory))
         .route("/v1/admin/devices/{name}/pair", post(issue))
         .route("/v1/admin/devices/{name}", delete(revoke))
         .route("/auth/logout", post(oidc::logout))
@@ -299,7 +356,10 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .route("/v1/pair", post(pair))
         .route("/v1/devices/{name}/packages", get(packages_for_device))
         .route("/v1/devices/{name}/plan", get(plan))
-        .route("/v1/devices/{name}/report", post(report))
+        .route(
+            "/v1/devices/{name}/report",
+            post(report).layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
         .with_state(fleet);
     if let Ok(root) = env::var("PACKMESH_WEB_DIR") {
         if !std::path::Path::new(&root).join("index.html").is_file() {

@@ -24,8 +24,14 @@ if [[ ! $device =~ ^[a-zA-Z0-9_-]+$ ]]; then
 fi
 printf 'Pairing will enable hourly read-only checks and system summary reports.\n'
 packmesh-agent pair "$url" "$device"
+read -r -p 'Share installed package names, versions, sources and dependency flags with server admins? [y/N] ' share || share=n
 set -C
-printf 'PACKMESH_URL=%s\nPACKMESH_DEVICE=%s\n' "$url" "$device" > "$cfg"
+{
+    printf 'PACKMESH_URL=%s\nPACKMESH_DEVICE=%s\n' "$url" "$device"
+    if [[ $share == [yY] ]]; then
+        printf 'PACKMESH_REPORT_INVENTORY=1\n'
+    fi
+} > "$cfg"
 systemctl --user daemon-reload
 systemctl --user enable --now packmesh-agent.timer
 systemctl --user start packmesh-agent.service

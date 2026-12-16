@@ -1,5 +1,7 @@
 #[path = "agent/files.rs"]
 mod files;
+#[path = "agent/inventory.rs"]
+mod inventory;
 #[path = "agent/system.rs"]
 mod system;
 use packmesh::{Packages, check_packages, valid_device};
@@ -147,10 +149,26 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
         let count = scan.pacman_count.or_else(|| pacman().ok().map(|p| p.len()));
         report["system"] = system::summary(count);
     }
+    if env::var("PACKMESH_REPORT_INVENTORY").as_deref() == Ok("1") {
+        match inventory::collect() {
+            Ok(snapshot) => report["inventory"] = snapshot,
+            Err(_) => eprintln!("Installed package inventory unavailable; reporting without it"),
+        }
+    }
+    const MAX_REPORT_BYTES: usize = 8 * 1024 * 1024;
+    let mut body = serde_json::to_vec(&report)?;
+    if body.len() > MAX_REPORT_BYTES
+        && let Some(fields) = report.as_object_mut()
+        && fields.remove("inventory").is_some()
+    {
+        eprintln!("Installed package inventory too large; reporting without it");
+        body = serde_json::to_vec(&report)?;
+    }
     let status = client
         .post(format!("{endpoint}/report"))
         .bearer_auth(&token)
-        .json(&report)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body)
         .send()
         .await?
         .status();
@@ -195,6 +213,7 @@ fn scan_packages(desired: &Packages, file: Option<&String>) -> Result<Scan> {
     let mut installed = Packages::new();
     if let Some(path) = file {
         installed.extend(fs::read_to_string(path)?.lines().map(str::to_owned));
+        check_packages(&installed).map_err(|_| "invalid inventory fixture")?;
     } else {
         if desired.iter().any(|p| !p.starts_with("flatpak:")) {
             installed = pacman()?;

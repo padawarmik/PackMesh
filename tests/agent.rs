@@ -23,7 +23,15 @@ impl Home {
     }
 
     fn agent_with_system(&self, args: &[&str], setting: Option<&str>) -> Output {
+        self.report(args, setting, None)
+    }
+
+    fn report(&self, args: &[&str], setting: Option<&str>, inventory: Option<&str>) -> Output {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_packmesh-agent"));
+        cmd.env_remove("PACKMESH_REPORT_INVENTORY");
+        if let Some(value) = inventory {
+            cmd.env("PACKMESH_REPORT_INVENTORY", value);
+        }
         cmd.env_remove("PACKMESH_REPORT_SYSTEM");
         if let Some(value) = setting {
             cmd.env("PACKMESH_REPORT_SYSTEM", value);
@@ -175,8 +183,7 @@ async fn dry_run_reports_missing_and_summary_without_installing() {
     .unwrap();
 }
 
-#[tokio::test]
-async fn optional_inventory_is_best_effort_and_skipped_on_opt_out() {
+async fn empty_plan() -> (String, std::sync::mpsc::Receiver<Value>) {
     use axum::{http::StatusCode, routing::get};
     let (send, recv) = std::sync::mpsc::channel();
     let app = router()
@@ -189,9 +196,96 @@ async fn optional_inventory_is_best_effort_and_skipped_on_opt_out() {
             post(move |Json(body): Json<Value>| async move {
                 send.send(body).unwrap();
                 StatusCode::NO_CONTENT
-            }),
+            })
+            .layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)),
         );
-    let url = server(app).await;
+    (server(app).await, recv)
+}
+
+#[tokio::test]
+async fn oversized_inventory_still_sends_normal_report() {
+    let (url, recv) = empty_plan().await;
+    tokio::task::spawn_blocking(move || {
+        let home = Home::new();
+        assert!(home.agent(&["pair", &url, "pc"]).status.success());
+        let script = home.0.join("pacman");
+        // Valid rows fit in 8 MiB as pacman output but not as JSON objects.
+        fs::write(
+            &script,
+            r#"#!/bin/sh
+[ "$1" = -Q ] || exit 0
+i=0
+while [ "$i" -lt 25000 ]; do
+    printf 'pkg%0150d %0150d\n' "$i" 1
+    i=$((i+1))
+done
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(script, fs::Permissions::from_mode(0o700)).unwrap();
+        let out = home.report(&["sync", &url, "pc"], Some("0"), Some("1"));
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(recv.try_recv().unwrap(), json!({"revision":1,"missing":[]}));
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn full_inventory_requires_exact_opt_in() {
+    let (url, recv) = empty_plan().await;
+    tokio::task::spawn_blocking(move || {
+        let home = Home::new();
+        assert!(home.agent(&["pair", &url, "pc"]).status.success());
+        let args = ["sync", &url, "pc"];
+        let sync = |setting| {
+            let out = home.report(&args, Some("0"), setting);
+            assert!(out.status.success(), "{out:?}");
+            assert!(!format!("{out:?}").contains("private"));
+            recv.try_recv().unwrap()
+        };
+        let basic = json!({"revision":1,"missing":[]});
+        assert_eq!(sync(Some("1")), basic);
+        let stub = |name, script| {
+            let path = home.0.join(name);
+            fs::write(&path, format!("#!/bin/sh\necho called >> \"$HOME/calls\"\n{script}\n")).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        stub("pacman", r#"case "$*" in
+-Q) printf 'git 2:1-1\nprivate 3\n';;
+-Qmq) echo private;;
+-Qdq) echo git;;
+*) exit 2;;
+esac"#);
+        for setting in [None, Some("true"), Some("0"), Some(" 1")] {
+            assert_eq!(sync(setting), basic);
+        }
+        assert!(!home.0.join("calls").exists());
+        let mut expected = json!({"revision":1,"missing":[],"inventory":[
+            {"name":"git","version":"2:1-1","source":"pacman","dependency":true},
+            {"name":"private","version":"3","source":"foreign","dependency":false}
+        ]});
+        assert_eq!(sync(Some("1")), expected);
+        stub("flatpak", r#"[ "$*" = 'list --user --app --columns=application,version' ] || exit 2
+printf 'org.app.Here\t1.0 beta\norg.app.Unknown\t\n'"#);
+        expected["inventory"].as_array_mut().unwrap().extend([
+            json!({"name":"org.app.Here","version":"1.0 beta","source":"flatpak","dependency":false}),
+            json!({"name":"org.app.Unknown","version":"","source":"flatpak","dependency":false}),
+        ]);
+        assert_eq!(sync(Some("1")), expected);
+        stub("flatpak", "printf 'org.app.Here\\tprivate\\tgarbage\\n'");
+        assert_eq!(sync(Some("1")), basic);
+        fs::remove_file(home.0.join("flatpak")).unwrap();
+        stub("pacman", "case $1 in -Q) echo 'private 1';; *) exit 1;; esac");
+        assert_eq!(sync(Some("1"))["inventory"][0], json!({"name":"private","version":"1","source":"pacman","dependency":false}));
+        stub("pacman", "echo 'private 1'; exit 2");
+        assert_eq!(sync(Some("1")), basic);
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn optional_inventory_is_best_effort_and_skipped_on_opt_out() {
+    let (url, recv) = empty_plan().await;
     tokio::task::spawn_blocking(move || {
         let home = Home::new();
         assert!(home.agent(&["pair", &url, "pc"]).status.success());
@@ -271,6 +365,7 @@ echo "${0##*/} $*" >> "$HOME/log"
     let apply = || {
         let mut child = Command::new("/usr/bin/script")
             .env("SHELL", "/bin/sh")
+            .env_remove("PACKMESH_REPORT_INVENTORY")
             .env_remove("DATABASE_URL")
             .env("PATH", &home.0)
             .env("HOME", &home.0)
@@ -316,6 +411,40 @@ echo "${0##*/} $*" >> "$HOME/log"
     std::os::unix::fs::symlink(&outside, &target).unwrap();
     assert!(!apply().status.success());
     assert_eq!(fs::read_to_string(outside).unwrap(), "safe");
+}
+
+#[tokio::test]
+async fn legacy_fixture_is_validated_and_never_reported() {
+    let url = server(Router::new().route(
+        "/v1/devices/pc/packages",
+        axum::routing::get(|| async { Json(json!(["git", "aur:other"])) }),
+    ))
+    .await;
+    tokio::task::spawn_blocking(move || {
+        let home = Home::new();
+        let fixture = home.0.join("installed");
+        let preview = |content| {
+            fs::write(&fixture, content).unwrap();
+            home.report(
+                &[
+                    url.strip_prefix("http://").unwrap(),
+                    "pc",
+                    fixture.to_str().unwrap(),
+                ],
+                None,
+                Some("1"),
+            )
+        };
+        let out = preview("git\nother\n");
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"[]\n");
+        let bad = preview("git\nprivate/invalid\n");
+        assert!(!bad.status.success());
+        assert!(bad.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&bad.stderr).contains("private"));
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]

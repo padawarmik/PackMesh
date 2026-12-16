@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { api, Conflict } from "./api";
 import { validate, type Profiles, type Device, type Fleet } from "./profiles";
 import { ProfileForm } from "./ProfileForm";
+import { Inventory } from "./Inventory";
 import "./style.css";
 
 import {
@@ -168,6 +169,7 @@ function Dashboard({
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
+  const [inventory, setInventory] = useState(false);
   const [tools, setTools] = useState(false);
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState("All");
@@ -184,6 +186,7 @@ function Dashboard({
       ),
   );
   function open(next?: Panel) {
+    setInventory(false);
     setPanel(next);
     setError("");
     setNotice("");
@@ -527,68 +530,100 @@ function Dashboard({
             {selected && (
               <>
                 <h2 id="title">{selected.name}</h2>
-                <p>
-                  {status(selected, revision)} · Ostatni kontakt:{" "}
-                  {seen(selected)}
-                </p>
-                <p>
-                  Status dotyczy tylko pakietów. Zmiany plików sprawdzisz
-                  lokalnie.
-                </p>
-                <strong>
-                  Zgłoszone braki{" "}
-                  {selected.revision !== null && `· #${selected.revision}`}
-                </strong>
-                <p>
-                  <code>
-                    {selected.missing.join(", ") ||
-                      (selected.revision === null
-                        ? "Brak raportu"
-                        : "Brak zgłoszonych braków")}
-                  </code>
-                </p>
-                <div className="row">
-                  <button
-                    onClick={() =>
-                      run(async () =>
-                        open({
-                          kind: "code",
-                          name: selected.name,
-                          ...(await client.pair(selected.name)),
-                        }),
-                      )
-                    }
-                  >
-                    Wygeneruj kod
-                  </button>
-                  <button
-                    className="danger"
-                    onClick={() => {
-                      if (
-                        confirm(
-                          `Cofnąć dostęp dla ${selected.name}? Profil pozostanie.`,
-                        )
-                      )
-                        run(async () => {
-                          await client.revoke(selected.name);
-                          await finish(`Cofnięto dostęp dla ${selected.name}.`);
-                        });
-                    }}
-                  >
-                    Cofnij dostęp
-                  </button>
+                <div className="tabs device-tabs">
+                  {["Profil", "Zainstalowane pakiety"].map((label, i) => (
+                    <button
+                      key={label}
+                      aria-pressed={inventory === !!i}
+                      className={inventory === !!i ? "on" : ""}
+                      onClick={() => {
+                        setError("");
+                        setInventory(!!i);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
-                <hr />
+                {inventory && !selected.paired && (
+                  <p>Najpierw sparuj urządzenie w zakładce Profil.</p>
+                )}
+                {inventory && selected.paired && (
+                  <Inventory
+                    name={selected.name}
+                    fleet={fleet}
+                    load={client.inventory}
+                    publish={publish}
+                  />
+                )}
+                <div hidden={inventory}>
+                  <p>
+                    {status(selected, revision)} · Ostatni kontakt:{" "}
+                    {seen(selected)}
+                  </p>
+                  <p>
+                    Status dotyczy tylko pakietów. Zmiany plików sprawdzisz
+                    lokalnie.
+                  </p>
+                  <strong>
+                    Zgłoszone braki{" "}
+                    {selected.revision !== null && `· #${selected.revision}`}
+                  </strong>
+                  <p>
+                    <code>
+                      {selected.missing.join(", ") ||
+                        (selected.revision === null
+                          ? "Brak raportu"
+                          : "Brak zgłoszonych braków")}
+                    </code>
+                  </p>
+                  <div className="row">
+                    <button
+                      onClick={() =>
+                        run(async () =>
+                          open({
+                            kind: "code",
+                            name: selected.name,
+                            ...(await client.pair(selected.name)),
+                          }),
+                        )
+                      }
+                    >
+                      Wygeneruj kod
+                    </button>
+                    <button
+                      className="danger"
+                      onClick={() => {
+                        if (
+                          confirm(
+                            `Cofnąć dostęp dla ${selected.name}? Profil pozostanie.`,
+                          )
+                        )
+                          run(async () => {
+                            await client.revoke(selected.name);
+                            await finish(
+                              `Cofnięto dostęp dla ${selected.name}.`,
+                            );
+                          });
+                      }}
+                    >
+                      Cofnij dostęp
+                    </button>
+                  </div>
+                  <hr />
+                </div>
               </>
             )}
             {(panel.kind === "group" ||
               panel.kind === "device" ||
               panel.kind === "json") && (
-              <ProfileForm
-                panel={panel}
-                profiles={profiles}
-                publish={publish}
-              />
+              <div hidden={inventory}>
+                <ProfileForm
+                  panel={panel}
+                  profiles={profiles}
+                  publish={publish}
+                />
+              </div>
             )}
             {panel.kind === "code" && (
               <>

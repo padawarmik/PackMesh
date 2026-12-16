@@ -19,8 +19,11 @@ code after revocation. Keep this directory private; do not sync it between machi
 the plan revision and missing names. By default, both preview and apply also send a
 `system` summary: OS name (`NAME` from os-release), kernel release, chassis type
 (`desktop`, `laptop` or `unknown` from DMI), and the installed Pacman package count
-(including AUR packages, excluding Flatpaks). No installed package list or file
-contents are uploaded. Unavailable facts are `unknown` or `null` for the count.
+(including AUR packages, excluding Flatpaks). File contents are never uploaded.
+To include installed packages (names, versions, sources and dependency flags),
+set `PACKMESH_REPORT_INVENTORY=1` in `~/.config/packmesh/agent.env`. This shares
+Pacman packages and user Flatpak apps with server admins. Remove the setting
+and sync again to clear the last inventory. Unavailable facts are `unknown` or `null` for the count.
 An inventory failure stops the report only if that inventory is needed for the plan.
 
 To omit `system` and skip metadata collection, run
