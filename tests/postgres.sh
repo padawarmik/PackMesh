@@ -33,6 +33,7 @@ unset PACKMESH_BIND PACKMESH_WEB_DIR
 docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -c '
     CREATE ROLE packmesh LOGIN;
     GRANT SELECT, INSERT ON profile_revisions TO packmesh;
+    GRANT SELECT, INSERT, UPDATE ON rollout_targets TO packmesh;
     GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO packmesh;
     GRANT SELECT, INSERT, UPDATE, DELETE ON device_access TO packmesh;' >/dev/null
 export DATABASE_URL="postgresql://packmesh@localhost/postgres?host=$work/socket&sslmode=disable"
@@ -66,10 +67,10 @@ python3 tests/fleet.py "$address"
     cat <<'SQL'
 DO $$
 DECLARE
-    original jsonb := (SELECT profiles FROM profile_revisions WHERE revision = 5);
+    original jsonb := (SELECT profiles FROM profile_revisions WHERE revision = 7);
     seeded jsonb := (SELECT profiles FROM profile_revisions ORDER BY revision DESC LIMIT 1);
 BEGIN
-    ASSERT (SELECT count(*) FROM profile_revisions) = 6;
+    ASSERT (SELECT count(*) FROM profile_revisions) = 8;
     ASSERT seeded @> original AND seeded->'devices' = original->'devices';
     ASSERT seeded->'groups'->'base' = original->'groups'->'base';
     ASSERT seeded->'groups' ?& ARRAY['base','server','desktop','development','devops','networking','media','gaming'];

@@ -11,6 +11,18 @@ const CONFIG: &str = "/usr/share/packmesh/pacman.conf";
 const PACMAN: &str = "/usr/bin/pacman";
 const LIMIT: usize = 65536;
 
+pub(super) fn send(payload: &[u8], timeout: u64) -> Result<UnixStream> {
+    let path = env::var_os("PACKMESH_INSTALL_SOCKET")
+        .unwrap_or_else(|| "/run/packmesh-install.sock".into());
+    let mut socket =
+        UnixStream::connect(path).map_err(|e| format!("PackMesh installer unavailable: {e}"))?;
+    socket.set_write_timeout(Some(Duration::from_secs(10)))?;
+    socket.set_read_timeout(Some(Duration::from_secs(timeout)))?;
+    socket.write_all(payload)?;
+    socket.shutdown(Shutdown::Write)?;
+    Ok(socket)
+}
+
 pub fn request(missing: &Packages) -> Result<()> {
     let packages: Vec<_> = missing.iter().filter(|name| !name.contains(':')).collect();
     if packages.is_empty() {
@@ -20,14 +32,7 @@ pub fn request(missing: &Packages) -> Result<()> {
     if payload.len() > LIMIT {
         return Err("installer request too large".into());
     }
-    let path = env::var_os("PACKMESH_INSTALL_SOCKET")
-        .unwrap_or_else(|| "/run/packmesh-install.sock".into());
-    let mut socket =
-        UnixStream::connect(path).map_err(|e| format!("PackMesh installer unavailable: {e}"))?;
-    socket.set_write_timeout(Some(Duration::from_secs(10)))?;
-    socket.set_read_timeout(Some(Duration::from_secs(900)))?;
-    socket.write_all(&payload)?;
-    socket.shutdown(Shutdown::Write)?;
+    let mut socket = send(&payload, 900)?;
     let mut reply = [0; 3];
     if socket.read_exact(&mut reply).is_err() || &reply != b"OK\n" {
         return Err("automatic installation failed; check the PackMesh installer journal".into());
@@ -74,6 +79,9 @@ pub fn serve() -> Result<()> {
     Read::by_ref(&mut socket)
         .take((LIMIT + 1) as u64)
         .read_to_end(&mut data)?;
+    if data.first() == Some(&b'{') && data.len() <= LIMIT {
+        return super::upgrade::serve(&data, socket);
+    }
     let requested = parse(&data)?;
     let installed = inventory(PACMAN, &["-Qq", "--config", CONFIG])?;
     let repos = inventory(PACMAN, &["-Sl", "--config", CONFIG, "core", "extra"])?;

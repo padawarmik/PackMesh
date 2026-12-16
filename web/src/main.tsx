@@ -4,6 +4,7 @@ import { api, Conflict } from "./api";
 import { autoWarning, dashboardProfiles, flatpakStatus, legacyWarning, modeLabels, validate, type Profiles, type Device, type Fleet } from "./profiles";
 import { ProfileForm } from "./ProfileForm";
 import { Inventory } from "./Inventory";
+import { Rollouts } from "./Rollouts";
 import "./style.css";
 
 import {
@@ -452,6 +453,7 @@ function Dashboard({
             )}
           </div>
           {!panel && feedback}
+          {page === 0 && <Rollouts client={client} fleet={fleet} />}
           {page === 0 && tools && !!devices.length && (
             <div className="row controls">
               <div className="search">

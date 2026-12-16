@@ -8,6 +8,8 @@ mod installer;
 mod inventory;
 #[path = "agent/system.rs"]
 mod system;
+#[path = "agent/upgrade.rs"]
+mod upgrade;
 use packmesh::{Mode, Packages, check_packages, valid_device};
 use reqwest::{Client, StatusCode, Url};
 use serde::Deserialize;
@@ -136,8 +138,11 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
     if apply && plan.mode == Mode::ReadOnly {
         return Err("device is read-only".into());
     }
-    let mut scan = scan_packages(&plan.packages, None)?;
     let automatic = !apply && plan.mode == Mode::Auto;
+    if automatic && plan.rollouts {
+        upgrade::poll(client, &endpoint, &token).await?;
+    }
+    let mut scan = scan_packages(&plan.packages, None)?;
     let mut flatpak_status = None;
     let result = if automatic {
         // The server policy also applies when a group lists the native tool directly.
@@ -202,6 +207,8 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
 
 #[derive(Deserialize)]
 struct Plan {
+    #[serde(default)]
+    rollouts: bool,
     #[serde(default)]
     flatpak_auto: bool,
     #[serde(default)]

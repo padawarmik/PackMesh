@@ -1,9 +1,12 @@
 """Exercise the local server against the disposable DB created in postgres.sh."""
 import json
 import os
+import socket
+import time
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
@@ -286,6 +289,103 @@ esac
     api(pair.removesuffix("/pair"), admin, status=204, method="DELETE")
     assert subprocess.run(sync, env=env, capture_output=True).returncode != 0
 print("Fleet API and agent: auth, pairing, reporting, revocation, validation and restore passed")
+
+# Rollouts use actual device credentials and the packaged agent protocol, never a host installer.
+
+rollouts = '/v1/admin/rollouts'
+api(rollouts, body={}, status=401)
+names = ['pc5', 'pc4', 'pc3', 'pc2', 'pc1', 'pc0']
+window = {'starts': int(time.time()) - 10, 'ends': int(time.time()) + 600}
+schedule = window | {'devices': names}
+api(rollouts, admin, window | {'devices': ['laptop']}, 400)
+fleet = {'groups': {}, 'devices': {n: {'mode': 'auto', 'groups': []} for n in names}}
+api(profiles, admin, {'revision': 5, 'profiles': fleet}, method='PUT')
+api(rollouts, admin, schedule, 400)
+
+
+def enroll(name):
+    code = api(f'/v1/admin/devices/{name}/pair', admin, {})['code']
+    return api('/v1/pair', body={'device': name, 'code': code})['token']
+
+
+tokens = [enroll(n) for n in names]
+api(rollouts, admin, schedule | {'devices': names * 2}, 400)
+api(rollouts, admin, schedule | {'starts': 1, 'ends': 2}, 400)
+
+
+def claim(i):
+    return api(f'/v1/devices/{names[i]}/claim', tokens[i], {})
+
+
+def finish(i, ok=True, status=204):
+    api(f'/v1/devices/{names[i]}/rollouts/{rid}', tokens[i], {'success': ok, 'snapshot': 42}, status)
+
+
+def waves():
+    return api(f'{rollouts}/{rid}', admin)
+
+
+rid = api(rollouts, admin, schedule)['id']
+api(rollouts, admin, schedule, 409)
+api("/v1/devices/pc5/claim", tokens[1], {}, 401)
+api(f"{rollouts}/{rid}", status=401)
+assert not waves()['final'] and claim(1) is None
+finish(1, status=409)
+with ThreadPoolExecutor(2) as pool:
+    jobs = list(pool.map(claim, [0, 0]))
+    assert jobs.count(None) == 1 and {'id': rid, **window} in jobs
+assert claim(1) is None
+finish(0)
+finish(0, status=409)
+assert claim(1) and claim(2)
+finish(1, False)
+assert claim(3) is None and claim(4) is None and not waves()['final']
+finish(2)
+report = waves()
+assert report['final'] and [len(w['devices']) for w in report['waves']] == [1, 3, 2]
+assert report['waves'][0]['devices'][0]['snapshot'] == 42
+assert sorted(d['status'] for w in report['waves'] for d in w['devices']) == [
+    'failed', 'skipped', 'skipped', 'skipped', 'success', 'success']
+
+rid = api(rollouts, admin, schedule)['id']
+for i in range(6):
+    if i < 4:
+        assert claim(4) is None
+    assert claim(i)['id'] == rid
+    finish(i)
+assert waves()['final'] and all(w['final'] for w in waves()['waves'])
+
+with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as listener:
+    sock = str(Path(tmp) / 'install.sock')
+    listener.bind(sock)
+    listener.listen()
+    listener.settimeout(5)
+    env = {'HOME': tmp, 'PATH': tmp, 'PACKMESH_INSTALL_SOCKET': sock}
+    pacman = Path(tmp) / 'pacman'
+    pacman.write_text('#!/bin/sh\ncase "$1" in -Q) echo "git 1";; -Qq) echo git;; *) exit 1;; esac\n')
+    pacman.chmod(0o700)
+    code = api('/v1/admin/devices/pc5/pair', admin, {})['code']
+    subprocess.run([agent, 'pair', origin, 'pc5'], input=code.encode(), env=env, check=True)
+    for success in [True, False]:
+        rid = api(rollouts, admin, schedule | {'devices': ['pc5']})['id']
+        with subprocess.Popen([agent, 'sync', origin, 'pc5'], env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as proc:
+            with listener.accept()[0] as conn:
+                assert json.load(conn.makefile()) == {'id': rid, **window}
+                conn.sendall(json.dumps({'success': success, 'snapshot': 12}).encode())
+            proc.communicate(timeout=10)
+            assert (proc.returncode == 0) == success
+        assert waves()['waves'][0]['devices'][0]['status'] == ('success' if success else 'failed')
+
+rid = api(rollouts, admin, schedule | {"devices": [names[1]], "ends": int(time.time()) + 2})["id"]
+tokens[1] = enroll(names[1])
+assert claim(1) is None
+time.sleep(2)
+assert waves()["final"] and waves()["waves"][0]["devices"][0]["status"] == "expired"
+rid = api(rollouts, admin, schedule | {"devices": [names[1]], "starts": window["ends"] - 10})["id"]
+assert claim(1) is None
+api(profiles, admin, {'revision': 6, 'profiles': json.loads(Path('profiles.example.json').read_text())}, method='PUT')
+print('Rollouts: windows, concurrent claims, waves, failure barrier, reports and agent socket passed')
 auth(origin + "/auth/logout", session, 403, "POST")
 with subscribe() as stream:
     api("/auth/logout", admin, status=204, method="POST")

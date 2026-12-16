@@ -1,4 +1,5 @@
 mod oidc;
+mod rollouts;
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -227,7 +228,7 @@ async fn authorized(f: &Fleet, h: &HeaderMap, name: &str) -> Api<(i64, Profiles,
 async fn plan(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) -> Api<Json<Value>> {
     let (revision, profiles, packages) = authorized(&f, &h, &name).await?;
     Ok(Json(
-        json!({"revision":revision,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":profiles.flatpak_auto(&name),"files":profiles.files(&name)}),
+        json!({"rollouts":true,"revision":revision,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":profiles.flatpak_auto(&name),"files":profiles.files(&name)}),
     ))
 }
 async fn packages_for_device(
@@ -365,7 +366,7 @@ async fn report(
     Ok(Status::NO_CONTENT)
 }
 async fn health(State(f): State<Fleet>) -> Api<Status> {
-    sqlx::query("SELECT device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status FROM device_access, profile_revisions LIMIT 0")
+    sqlx::query("SELECT device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status FROM device_access, profile_revisions, rollout_targets LIMIT 0")
         .execute(&f.pool)
         .await
         .map_err(|_| DB)?;
@@ -382,6 +383,8 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         auth: Arc::new(oidc::Auth::load(bind)?),
     };
     let admin = Router::new()
+        .route("/v1/admin/rollouts", post(rollouts::schedule))
+        .route("/v1/admin/rollouts/{id}", get(rollouts::report))
         .route("/v1/admin/events", get(events))
         .route("/v1/admin/state", get(state))
         .route("/v1/admin/revisions/{id}", get(revision))
@@ -401,6 +404,8 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .route("/auth/callback", get(oidc::callback))
         .route("/v1/pair", post(pair))
         .route("/v1/devices/{name}/packages", get(packages_for_device))
+        .route("/v1/devices/{name}/claim", post(rollouts::claim))
+        .route("/v1/devices/{name}/rollouts/{id}", post(rollouts::finish))
         .route("/v1/devices/{name}/plan", get(plan))
         .route(
             "/v1/devices/{name}/report",
