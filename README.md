@@ -146,7 +146,7 @@ role needs read/insert on `profile_revisions`, sequence usage and read/write/del
 
 ```sh
 target/debug/packmesh-server migrate
-# Optional first seed. Skip to start with an empty dashboard.
+# Optional example fleet. Skip to start with eight unassigned groups in the dashboard.
 target/debug/packmesh-server publish profiles.example.json
 PACKMESH_WEB_DIR=web/dist target/debug/packmesh-server serve 8080
 ```
@@ -175,6 +175,16 @@ agent to omit that summary. Device pairing is independent of admin sign-in.
 See [deployment](docs/deployment.md) for the container, Helm and Argo CD.
 
 ## Profiles and history
+
+The dashboard shows the running server version separately from the profile
+revision. Agent versions appear after the first report from a 0.3.1+ agent.
+In Manual mode, copy the complete sync command shown in the device profile and
+run it locally as the paired user after publishing.
+
+When upgrading to 0.3.1, the migration appends one revision if starter groups
+are missing. Existing groups, history and device assignments are preserved.
+No starter group is assigned automatically. New dashboards include the same
+groups in the first draft. Deleted groups stay deleted unless recreated.
 
 Devices inherit the union of their groups. `include` adds individual packages;
 `exclude` wins over both groups and includes. Local extras are never removed.

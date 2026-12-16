@@ -1062,3 +1062,14 @@ dialog:has(.inventory) {
     flex-basis: 100%;
   }
 }
+.server-version {
+  color: var(--mint);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.apply-command {
+  display: block;
+  user-select: all;
+  overflow-wrap: anywhere;
+  color: var(--mint);
+}

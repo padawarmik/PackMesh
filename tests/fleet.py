@@ -107,6 +107,8 @@ auth(url, flow, 401)
 auth(origin + pair, session, 403, "POST", {"Origin": origin})
 auth(origin + pair, session, 403, "POST", {"Origin": "https://other.invalid", "X-PackMesh": "1"})
 assert api(state, admin)["user"] == "test-admin"
+version = api(state, admin)["server_version"]
+assert f'version = "{version}"' in Path("Cargo.toml").read_text().split("[dependencies]")[0]
 api(state, status=401)
 api(state, "invalid", status=401)
 assert api(state, admin)["revision"] == 0
@@ -142,6 +144,9 @@ api(device + "/report", token, {"revision": 1, "missing": ["git"], "system": sys
 laptop = next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")
 assert laptop["missing"] == ["git"] and laptop["last_seen"] and laptop["paired"]
 assert laptop["system"] == system
+assert laptop["agent_version"] is None
+for invalid_version in ["", "1.0\n", "x" * 65]:
+    api(device + "/report", token, {"revision": 1, "missing": [], "agent_version": invalid_version}, 400)
 inventory = "/v1/admin/devices/laptop/inventory"
 api(inventory, status=401)
 api(inventory, token, status=401)
@@ -246,6 +251,7 @@ esac
     report = next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")
     assert report["revision"] == 5 and report["missing"] == ["firefox", "mpv"]
     assert report["reported_mode"] == "read_only"
+    assert report["agent_version"] == version
     assert api(inventory, admin)["inventory"] == [
         {"name": "git", "version": "2.50-1", "source": "pacman", "dependency": False}
     ]

@@ -1,4 +1,5 @@
-import { autoScope, availableTemplates, modeLabels, type Mode, type Profiles } from "./profiles";
+import { useState } from "react";
+import { applyCommand, autoScope, availableTemplates, modeLabels, type Mode, type Profiles } from "./profiles";
 
 type Props = {
   panel: { kind: "group" | "device"; name?: string } | { kind: "json" };
@@ -15,6 +16,9 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
   const name = "name" in panel ? panel.name : undefined;
   const device =
     panel.kind === "device" && name ? profiles.devices[name] : undefined;
+  const [id, setId] = useState(name ?? "");
+  const [mode, setMode] = useState<Mode>(device?.mode ?? "read_only");
+  const command = applyCommand(window.location.origin, id.trim());
   const templates = availableTemplates(profiles.groups);
   function save(data: FormData): Profiles {
     const text = (key: string) => String(data.get(key) ?? "");
@@ -138,6 +142,7 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
                   : "Nazwa grupy"}
                 <input
                   name="id"
+                  onChange={(e) => setId(e.target.value)}
                   required
                   pattern={
                     panel.kind === "device" ? "[A-Za-z0-9_\\-]+" : undefined
@@ -168,13 +173,21 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
             <>
               <label>
                 Tryb pracy
-                <select name="mode" defaultValue={device?.mode ?? "read_only"}>
+                <select name="mode" value={mode} onChange={(e) => setMode(e.target.value as Mode)}>
                   {Object.entries(modeLabels).map(([id, label]) => (
                     <option key={id} value={id}>{label}</option>
                   ))}
                 </select>
               </label>
-              <p>W trybie ręcznym użyj <code>--apply</code> na urządzeniu. {autoScope}</p>
+              {mode === "read_only" && <p>Agent raportuje stan. Nie instaluje pakietów ani nie zmienia plików.</p>}
+              {mode === "auto" && <p>{autoScope}</p>}
+              {mode === "manual" && (command ? (
+                <>
+                  <p>Po opublikowaniu profilu uruchom na urządzeniu <strong>{id.trim()}</strong> jako użytkownik, który sparował agenta, bez <code>sudo</code>:</p>
+                  <code className="apply-command">{command}</code>
+                  <p>Wpisz <code>yes</code>, aby zatwierdzić pojedynczą zmianę. Enter ją pominie.</p>
+                </>
+              ) : <p>Wpisz identyfikator urządzenia, aby zobaczyć polecenie.</p>)}
               <strong>Grupy</strong>
               <div className="row choices">
                 {Object.keys(profiles.groups).map((g) => (
