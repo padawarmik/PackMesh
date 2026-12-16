@@ -1,18 +1,19 @@
-FROM node:24-bookworm-slim AS dashboard
+ARG BASE_REGISTRY=
+FROM ${BASE_REGISTRY}node:24-bookworm-slim AS dashboard
 WORKDIR /build/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
 RUN npm run build && test -s dist/index.html
 
-FROM rust:bookworm AS server
+FROM ${BASE_REGISTRY}rust:bookworm AS server
 WORKDIR /build
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY migrations/ migrations/
 COPY src/ src/
 RUN cargo build --release --locked --bin packmesh-server
 
-FROM debian:bookworm-slim
+FROM ${BASE_REGISTRY}debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app

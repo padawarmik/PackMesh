@@ -32,7 +32,7 @@ jobs:
           git tag -l 'v*' | { grep -vx "${ref#refs/tags/}" || true; } | .github/scripts/image-tags.sh "$ref" "$GITHUB_SHA" "$cargo" | sed "s#^#$image:#" > tags.txt
           cat tags.txt
       - name: Build
-        run: docker build $(sed 's/^/-t /' tags.txt) .
+        run: docker build --build-arg BASE_REGISTRY=mirror.gcr.io/library/ $(sed 's/^/-t /' tags.txt) .
       - name: Push
         if: github.event_name != 'pull_request'
         env:
