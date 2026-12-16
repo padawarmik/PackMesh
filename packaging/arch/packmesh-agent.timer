@@ -1,10 +1,10 @@
 [Unit]
-Description=Check PackMesh after login and every 15 minutes
+Description=Poll PackMesh for requested or scheduled syncs
 
 [Timer]
-OnStartupSec=5min
-OnUnitActiveSec=15min
-RandomizedDelaySec=2min
+OnStartupSec=15s
+OnUnitActiveSec=30s
+AccuracySec=2s
 
 [Install]
 WantedBy=timers.target

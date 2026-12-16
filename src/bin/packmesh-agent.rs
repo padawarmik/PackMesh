@@ -107,6 +107,7 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
         return dir.replace(&key, pair.token.as_bytes());
     }
     let dir = files::Dir::config(false).map_err(|_| "not paired or unsafe config directory")?;
+    dir.lock()?;
     let token = dir.token(&key)?;
     let apply = !flags.is_empty();
     if apply {
@@ -119,14 +120,71 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
         }
     }
     let endpoint = format!("{base}/v1/devices/{device}");
-    let plan: Plan = response(
-        client
-            .get(format!("{endpoint}/plan"))
+    let claim = |scheduled: bool| {
+        let request = client
+            .post(format!("{endpoint}/claim"))
             .bearer_auth(&token)
+            .json(&json!({"scheduled":scheduled}));
+        async move { response::<Option<i64>>(request.send().await?).await }
+    };
+    let mut operation = None;
+    if action == "poll" {
+        operation = claim(true).await?;
+        if operation.is_none() {
+            return Ok(());
+        }
+    }
+    let mut run = Run {
+        id: operation,
+        failure: "plan_failed",
+        ..Default::default()
+    };
+    let outcome: Result<()> = async {
+        let plan: Plan = response(
+            client
+                .get(format!("{endpoint}/plan"))
+                .bearer_auth(&token)
+                .send()
+                .await?,
+        )
+        .await?;
+        if action == "sync" && plan.operations {
+            run.id = Some(claim(false).await?.ok_or("sync already running")?);
+        }
+        sync(client, &endpoint, &token, &dir, plan, apply, &mut run).await
+    }
+    .await;
+    if !run.reported
+        && let Some(id) = run.id
+    {
+        // Never forward arbitrary command output, paths or HTTP errors to history.
+        let _ = client
+            .post(format!("{endpoint}/failure"))
+            .bearer_auth(&token)
+            .json(&json!({"operation_id":id,"reason":if run.apply_failed {"apply_failed"} else {run.failure}}))
             .send()
-            .await?,
-    )
-    .await?;
+            .await;
+    }
+    outcome
+}
+
+#[derive(Default)]
+struct Run {
+    id: Option<i64>,
+    apply_failed: bool,
+    reported: bool,
+    failure: &'static str,
+}
+
+async fn sync(
+    client: &Client,
+    endpoint: &str,
+    token: &str,
+    dir: &files::Dir,
+    plan: Plan,
+    apply: bool,
+    run: &mut Run,
+) -> Result<()> {
     check_packages(&plan.packages)?;
     for (id, text) in &plan.files {
         if !valid_device(id) || text.len() > 65536 || text.contains('\0') {
@@ -136,6 +194,7 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
     if apply && plan.mode == Mode::ReadOnly {
         return Err("device is read-only".into());
     }
+    run.failure = "inventory_failed";
     let mut scan = scan_packages(&plan.packages, None)?;
     let automatic = !apply && plan.mode == Mode::Auto;
     let mut flatpak_status = None;
@@ -155,20 +214,33 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
     } else {
         Ok(())
     };
+    run.apply_failed = result.is_err();
     if apply {
         for package in &scan.missing {
             let mut cmd = install(package);
-            if approve(&format!("Install {package} using {cmd:?}?"))? && !cmd.status()?.success() {
-                return Err(format!("install failed: {package}").into());
+            if approve(&format!("Install {package} using {cmd:?}?"))? {
+                run.apply_failed = true;
+                if !cmd.status()?.success() {
+                    return Err(format!("install failed: {package}").into());
+                }
+                run.apply_failed = false;
             }
         }
     }
-    dir.sync_files(&plan.files, apply)?;
+    if let Err(e) = dir.sync_files(&plan.files, apply) {
+        run.failure = "files_failed";
+        run.apply_failed |= apply;
+        return Err(e);
+    }
     if apply || automatic {
         scan = scan_packages(&plan.packages, None)?;
     }
     println!("{}", serde_json::to_string(&scan.missing)?);
     let mut report = json!({"agent_version":env!("CARGO_PKG_VERSION"),"revision":plan.revision,"missing":scan.missing});
+    if let Some(id) = run.id {
+        report["operation_id"] = json!(id);
+        report["apply_failed"] = json!(run.apply_failed);
+    }
     if let Some(status) = flatpak_status {
         report["flatpak_status"] = json!(status);
     }
@@ -181,6 +253,7 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
         report["system"] = system::summary(count);
     }
     report["inventory"] = inventory::collect()?;
+    run.failure = "report_failed";
     const MAX_REPORT_BYTES: usize = 8 * 1024 * 1024;
     let body = serde_json::to_vec(&report)?;
     if body.len() > MAX_REPORT_BYTES {
@@ -188,7 +261,7 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
     }
     let status = client
         .post(format!("{endpoint}/report"))
-        .bearer_auth(&token)
+        .bearer_auth(token)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(body)
         .send()
@@ -197,11 +270,14 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
     if status != StatusCode::NO_CONTENT {
         return Err(format!("report failed: {status}").into());
     }
+    run.reported = true;
     result
 }
 
 #[derive(Deserialize)]
 struct Plan {
+    #[serde(default)]
+    operations: bool,
     #[serde(default)]
     flatpak_auto: bool,
     #[serde(default)]
@@ -275,7 +351,7 @@ fn scan_packages(desired: &Packages, file: Option<&String>) -> Result<Scan> {
     })
 }
 
-const USAGE: &str = "usage: packmesh-agent IP:PORT DEVICE [INVENTORY] | pair URL DEVICE | sync URL DEVICE [--apply]";
+const USAGE: &str = "usage: packmesh-agent IP:PORT DEVICE [INVENTORY] | pair URL DEVICE | sync URL DEVICE [--apply] | poll URL DEVICE";
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
@@ -289,7 +365,7 @@ async fn main() -> Result<()> {
         .build()?;
     if args
         .first()
-        .is_some_and(|s| matches!(s.as_str(), "pair" | "sync"))
+        .is_some_and(|s| matches!(s.as_str(), "pair" | "sync" | "poll"))
     {
         return remote(&client, &args).await;
     }

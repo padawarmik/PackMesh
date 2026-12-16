@@ -67,7 +67,28 @@ impl<T> Store<T> {
     }
 }
 
+#[derive(Clone)]
+pub(super) struct User {
+    pub subject: String,
+    pub admin: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, Deserialize)]
+struct Groups {
+    #[serde(default)]
+    groups: Vec<String>,
+}
+impl openidconnect::AdditionalClaims for Groups {}
+
+type GroupToken = openidconnect::IdToken<
+    Groups,
+    openidconnect::core::CoreGenderClaim,
+    openidconnect::core::CoreJweContentEncryptionAlgorithm,
+    CoreJwsSigningAlgorithm,
+>;
+
 pub(super) struct Auth {
+    groups: Option<(String, String)>,
     origin: String,
     issuer: IssuerUrl,
     id: ClientId,
@@ -77,7 +98,7 @@ pub(super) struct Auth {
     http: reqwest::Client,
     provider: tokio::sync::Mutex<Option<(Instant, Client)>>,
     flows: Store<Flow>,
-    sessions: Store<String>,
+    sessions: Store<User>,
 }
 
 fn required(name: &'static str) -> Result<String, &'static str> {
@@ -110,10 +131,26 @@ impl Auth {
         {
             return Err("invalid PACKMESH_PUBLIC_URL or PACKMESH_OIDC_ISSUER: HTTPS required outside local development".into());
         }
-        let subjects: Vec<_> = required("PACKMESH_OIDC_ADMIN_SUBJECTS")?
-            .split(',')
-            .map(|s| s.trim().to_owned())
-            .collect();
+        let groups = if env::var_os("PACKMESH_OIDC_ADMIN_GROUP").is_some()
+            || env::var_os("PACKMESH_OIDC_VIEWER_GROUP").is_some()
+        {
+            let admin = required("PACKMESH_OIDC_ADMIN_GROUP")?;
+            let viewer = required("PACKMESH_OIDC_VIEWER_GROUP")?;
+            if admin == viewer || admin.contains('*') || viewer.contains('*') {
+                return Err("invalid PACKMESH_OIDC groups".into());
+            }
+            Some((admin, viewer))
+        } else {
+            None
+        };
+        let subjects: Vec<_> = if groups.is_some() {
+            vec![]
+        } else {
+            required("PACKMESH_OIDC_ADMIN_SUBJECTS")?
+                .split(',')
+                .map(|s| s.trim().to_owned())
+                .collect()
+        };
         if subjects.iter().any(|s| s.is_empty() || s.contains('*')) {
             return Err("invalid PACKMESH_OIDC_ADMIN_SUBJECTS".into());
         }
@@ -122,6 +159,7 @@ impl Auth {
             issuer,
             secure,
             subjects,
+            groups,
             id: ClientId::new(required("PACKMESH_OIDC_CLIENT_ID")?),
             secret: ClientSecret::new(required("PACKMESH_OIDC_CLIENT_SECRET")?),
             http: reqwest::Client::builder()
@@ -199,14 +237,19 @@ pub(super) async fn login(State(f): State<Fleet>) -> Api<Response> {
     let a = &f.auth;
     let client = a.client().await?;
     let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
-    let (url, state, nonce) = client
+    let request = client
         .authorize_url(
             CoreAuthenticationFlow::AuthorizationCode,
             CsrfToken::new_random,
             Nonce::new_random,
         )
-        .set_pkce_challenge(challenge)
-        .url();
+        .set_pkce_challenge(challenge);
+    let request = if a.groups.is_some() {
+        request.add_scope(openidconnect::Scope::new("groups".into()))
+    } else {
+        request
+    };
+    let (url, state, nonce) = request.url();
     let handle = a.flows.insert(
         Flow {
             state,
@@ -255,11 +298,13 @@ pub(super) async fn callback(
     let verifier = client
         .id_token_verifier()
         .set_allowed_algs([CoreJwsSigningAlgorithm::RsaSsaPkcs1V15Sha256]);
-    let claims = tokens
+    let token: GroupToken = tokens
         .id_token()
         .ok_or(DENIED)?
-        .claims(&verifier, &flow.nonce)
+        .to_string()
+        .parse()
         .map_err(|_| DENIED)?;
+    let claims = token.claims(&verifier, &flow.nonce).map_err(|_| DENIED)?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| UNAVAILABLE)?
@@ -270,9 +315,13 @@ pub(super) async fn callback(
         return Err(DENIED);
     }
     let subject = claims.subject().as_str();
-    if !a.subjects.iter().any(|s| s == subject) {
-        return Err(Status::FORBIDDEN);
-    }
+    let memberships = &claims.additional_claims().groups;
+    let admin = match &a.groups {
+        Some((admin, _)) if memberships.contains(admin) => true,
+        Some((_, viewer)) if memberships.contains(viewer) => false,
+        None if a.subjects.iter().any(|s| s == subject) => true,
+        _ => return Err(Status::FORBIDDEN),
+    };
     let ttl = (claims.expiration().timestamp() - now).clamp(0, 3600) as u64;
     if ttl == 0 {
         return Err(DENIED);
@@ -280,7 +329,13 @@ pub(super) async fn callback(
     if let Ok(old) = a.key(&h, "session") {
         let _ = a.sessions.remove(old);
     }
-    let handle = a.sessions.insert(subject.to_owned(), ttl)?;
+    let handle = a.sessions.insert(
+        User {
+            subject: subject.to_owned(),
+            admin,
+        },
+        ttl,
+    )?;
     Ok((
         axum::response::AppendHeaders([
             (header::SET_COOKIE, a.cookie("session", &handle, ttl)),
@@ -292,7 +347,7 @@ pub(super) async fn callback(
 }
 
 impl Auth {
-    pub(super) fn session(&self, key: &[u8; 32]) -> Api<String> {
+    pub(super) fn session(&self, key: &[u8; 32]) -> Api<User> {
         self.sessions
             .0
             .lock()
@@ -304,7 +359,7 @@ impl Auth {
     }
 }
 
-pub(super) async fn require_admin(
+pub(super) async fn require_session(
     State(f): State<Fleet>,
     mut req: Request,
     next: Next,
@@ -314,8 +369,9 @@ pub(super) async fn require_admin(
     let key = a.key(h, "session")?;
     let user = a.session(&key)?;
     if !req.method().is_safe()
-        && (h.get(header::ORIGIN)
-            != Some(&header::HeaderValue::from_str(&a.origin).map_err(|_| UNAVAILABLE)?)
+        && ((!user.admin && req.uri().path() != "/auth/logout")
+            || h.get(header::ORIGIN)
+                != Some(&header::HeaderValue::from_str(&a.origin).map_err(|_| UNAVAILABLE)?)
             || !h.get("x-packmesh").is_some_and(|v| v == "1"))
     {
         return Err(Status::FORBIDDEN);

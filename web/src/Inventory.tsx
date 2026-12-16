@@ -218,7 +218,7 @@ function Packages({
                   <label className="flex">
                     <input
                       type="checkbox"
-                      disabled={!left}
+                      disabled={!left || !fleet.admin}
                       checked={selection.has(key)}
                       aria-label={`Wybierz ${item.name}`}
                       onChange={(e) => {
@@ -247,7 +247,7 @@ function Packages({
               </button>
             )}
           </div>
-          {!!selection.size && (
+          {fleet.admin && !!selection.size && (
             <Destination
               key={JSON.stringify([...selection.keys()])}
               items={[...selection.values()]}

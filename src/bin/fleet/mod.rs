@@ -1,4 +1,5 @@
 mod oidc;
+mod operations;
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -59,7 +60,7 @@ async fn current(conn: &mut PgConnection) -> Api<(i64, Value)> {
     }
 }
 
-pub async fn publish(pool: &PgPool, expected: Option<i64>, value: Value) -> Api<i64> {
+pub async fn publish(pool: &PgPool, expected: Option<i64>, actor: &str, value: Value) -> Api<i64> {
     let text = value.to_string();
     if text.len() > 1024 * 1024 {
         return Err(Status::PAYLOAD_TOO_LARGE);
@@ -97,6 +98,7 @@ pub async fn publish(pool: &PgPool, expected: Option<i64>, value: Value) -> Api<
         .execute(&mut *tx)
         .await
         .map_err(|_| DB)?;
+    operations::record(&mut tx, actor, &format!("publish #{revision}"), None).await?;
     tx.commit().await.map_err(|_| DB)?;
     Ok(revision)
 }
@@ -106,8 +108,18 @@ struct Edit {
     revision: i64,
     profiles: Value,
 }
-async fn save(State(f): State<Fleet>, Json(change): Json<Edit>) -> Api<Json<Value>> {
-    let revision = publish(&f.pool, Some(change.revision), change.profiles).await?;
+async fn save(
+    State(f): State<Fleet>,
+    axum::Extension(user): axum::Extension<oidc::User>,
+    Json(change): Json<Edit>,
+) -> Api<Json<Value>> {
+    let revision = publish(
+        &f.pool,
+        Some(change.revision),
+        &user.subject,
+        change.profiles,
+    )
+    .await?;
     f.changes.send_replace(());
     Ok(Json(json!({"revision":revision})))
 }
@@ -143,7 +155,7 @@ async fn events(
 
 async fn state(
     State(f): State<Fleet>,
-    axum::Extension(user): axum::Extension<String>,
+    axum::Extension(user): axum::Extension<oidc::User>,
 ) -> Api<Json<Value>> {
     let mut tx = f.pool.begin().await.map_err(|_| DB)?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -157,10 +169,15 @@ async fn state(
     .fetch_all(&mut *tx)
     .await
     .map_err(|_| DB)?;
+    let operations:String=sqlx::query_scalar("SELECT coalesce(jsonb_agg(o ORDER BY id DESC),'[]')::text FROM (SELECT * FROM operations ORDER BY id DESC LIMIT 100) o")
+        .fetch_one(&mut *tx).await.map_err(|_|DB)?;
+    let operations: Value = serde_json::from_str(&operations).map_err(|_| DB)?;
     let devices:Vec<String>=sqlx::query_scalar("SELECT json_build_object('name', d.name, 'paired', a.token_hash IS NOT NULL,
+        'connection', CASE WHEN a.last_seen IS NULL THEN 'never' WHEN a.last_seen < now()-make_interval(secs=>2*$2::int) THEN 'offline' ELSE 'online' END,
+        'operation', (SELECT to_json(o) FROM operations o WHERE device=d.name AND action IN ('sync','scheduled','cli') ORDER BY id DESC LIMIT 1),
         'flatpak_status', a.flatpak_status, 'agent_version', a.agent_version, 'reported_mode', a.reported_mode, 'system', a.system_info, 'last_seen', extract(epoch from a.last_seen), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text
         FROM jsonb_object_keys($1::jsonb->'devices') AS d(name) LEFT JOIN device_access a USING(name) ORDER BY d.name")
-        .bind(profiles.to_string()).fetch_all(&mut *tx).await.map_err(|_|DB)?;
+        .bind(profiles.to_string()).bind(operations::INTERVAL).fetch_all(&mut *tx).await.map_err(|_|DB)?;
     tx.commit().await.map_err(|_| DB)?;
     let devices: Vec<Value> = devices
         .iter()
@@ -168,11 +185,15 @@ async fn state(
         .collect::<Result<_, _>>()
         .map_err(|_| DB)?;
     Ok(Json(
-        json!({"server_version":env!("CARGO_PKG_VERSION"),"revision":revision,"profiles":profiles,"devices":devices,"history":history,"user":user}),
+        json!({"server_version":env!("CARGO_PKG_VERSION"),"revision":revision,"profiles":profiles,"devices":devices,"history":history,"operations":operations,"user":user.subject,"admin":user.admin}),
     ))
 }
 
-async fn issue(State(f): State<Fleet>, Path(name): Path<String>) -> Api<Json<Value>> {
+async fn issue(
+    State(f): State<Fleet>,
+    axum::Extension(user): axum::Extension<oidc::User>,
+    Path(name): Path<String>,
+) -> Api<Json<Value>> {
     let mut tx = f.pool.begin().await.map_err(|_| DB)?;
     sqlx::query("SELECT pg_advisory_xact_lock_shared('profile_revisions'::regclass::bigint)")
         .execute(&mut *tx)
@@ -184,16 +205,25 @@ async fn issue(State(f): State<Fleet>, Path(name): Path<String>) -> Api<Json<Val
     let code = secret()?;
     sqlx::query("INSERT INTO device_access (name,code_hash,expires_at) VALUES ($1,$2,now()+interval '10 minutes')
         ON CONFLICT(name) DO UPDATE SET code_hash=EXCLUDED.code_hash, expires_at=EXCLUDED.expires_at")
-        .bind(name).bind(digest(&code).as_slice()).execute(&mut *tx).await.map_err(|_|DB)?;
+        .bind(&name).bind(digest(&code).as_slice()).execute(&mut *tx).await.map_err(|_|DB)?;
+    operations::record(&mut tx, &user.subject, "issue code", Some(&name)).await?;
     tx.commit().await.map_err(|_| DB)?;
+    f.changes.send_replace(());
     Ok(Json(json!({"code":code})))
 }
-async fn revoke(State(f): State<Fleet>, Path(name): Path<String>) -> Api<Status> {
+async fn revoke(
+    State(f): State<Fleet>,
+    axum::Extension(user): axum::Extension<oidc::User>,
+    Path(name): Path<String>,
+) -> Api<Status> {
+    let mut tx = f.pool.begin().await.map_err(|_| DB)?;
     sqlx::query("DELETE FROM device_access WHERE name=$1")
-        .bind(name)
-        .execute(&f.pool)
+        .bind(&name)
+        .execute(&mut *tx)
         .await
         .map_err(|_| DB)?;
+    operations::record(&mut tx, &user.subject, "revoke", Some(&name)).await?;
+    tx.commit().await.map_err(|_| DB)?;
     f.changes.send_replace(());
     Ok(Status::NO_CONTENT)
 }
@@ -203,13 +233,16 @@ struct Pair {
     code: String,
 }
 async fn pair(State(f): State<Fleet>, Json(p): Json<Pair>) -> Api<Json<Value>> {
+    let mut tx = f.pool.begin().await.map_err(|_| DB)?;
     let token = secret()?;
-    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,last_seen=NULL,revision=NULL,system_info=NULL,inventory=NULL,flatpak_status=NULL,agent_version=NULL,reported_mode=NULL,missing='{}'
+    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,last_attempt=NULL,last_seen=NULL,revision=NULL,system_info=NULL,inventory=NULL,flatpak_status=NULL,agent_version=NULL,reported_mode=NULL,missing='{}'
         WHERE name=$1 AND code_hash=$2 AND expires_at>now()")
-        .bind(p.device).bind(digest(&p.code).as_slice()).bind(digest(&token).as_slice()).execute(&f.pool).await.map_err(|_|DB)?;
+        .bind(&p.device).bind(digest(&p.code).as_slice()).bind(digest(&token).as_slice()).execute(&mut *tx).await.map_err(|_|DB)?;
     if result.rows_affected() != 1 {
         return Err(DENIED);
     }
+    operations::record(&mut tx, "agent", "pair", Some(&p.device)).await?;
+    tx.commit().await.map_err(|_| DB)?;
     f.changes.send_replace(());
     Ok(Json(json!({"token":token})))
 }
@@ -227,7 +260,7 @@ async fn authorized(f: &Fleet, h: &HeaderMap, name: &str) -> Api<(i64, Profiles,
 async fn plan(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) -> Api<Json<Value>> {
     let (revision, profiles, packages) = authorized(&f, &h, &name).await?;
     Ok(Json(
-        json!({"revision":revision,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":profiles.flatpak_auto(&name),"files":profiles.files(&name)}),
+        json!({"revision":revision,"operations":true,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":profiles.flatpak_auto(&name),"files":profiles.files(&name)}),
     ))
 }
 async fn packages_for_device(
@@ -304,6 +337,9 @@ async fn inventory(State(f): State<Fleet>, Path(name): Path<String>) -> Api<Json
 
 #[derive(Deserialize)]
 struct Report {
+    operation_id: Option<i64>,
+    #[serde(default)]
+    apply_failed: bool,
     flatpak_status: Option<String>,
     agent_version: Option<String>,
     mode: Option<Mode>,
@@ -322,9 +358,10 @@ async fn report(
     if revision != r.revision {
         return Err(Status::CONFLICT);
     }
-    if r.inventory
-        .as_deref()
-        .is_some_and(|items| !valid_inventory(items))
+    if (r.apply_failed && r.operation_id.is_none())
+        || r.inventory
+            .as_deref()
+            .is_some_and(|items| !valid_inventory(items))
         || !matches!(
             r.flatpak_status.as_deref(),
             None | Some("blocked" | "not_verified" | "failed")
@@ -342,11 +379,12 @@ async fn report(
     {
         return Err(INVALID);
     }
+    let mut tx = f.pool.begin().await.map_err(|_| DB)?;
     let result = sqlx::query(
         "UPDATE device_access SET revision=$3, missing=$4, system_info=$5::jsonb, inventory=$6::jsonb, reported_mode=$7, agent_version=$8, flatpak_status=$9, last_seen=now()
         WHERE name=$1 AND token_hash=$2 AND $3=(SELECT max(revision) FROM profile_revisions)",
     )
-    .bind(name)
+    .bind(&name)
     .bind(bearer(&h)?.as_slice())
     .bind(revision)
     .bind(Vec::from_iter(r.missing))
@@ -355,17 +393,29 @@ async fn report(
     .bind(json!(r.mode).as_str())
     .bind(r.agent_version)
     .bind(r.flatpak_status)
-    .execute(&f.pool)
+    .execute(&mut *tx)
     .await
     .map_err(|_| DB)?;
     if result.rows_affected() == 0 {
         return Err(Status::CONFLICT);
     }
+    if let Some(id) = r.operation_id
+        && !operations::finish(
+            &mut tx,
+            &name,
+            id,
+            if r.apply_failed { "apply_failed" } else { "ok" },
+        )
+        .await?
+    {
+        return Ok(Status::NO_CONTENT); // Roll back a duplicate snapshot.
+    }
+    tx.commit().await.map_err(|_| DB)?;
     f.changes.send_replace(());
     Ok(Status::NO_CONTENT)
 }
 async fn health(State(f): State<Fleet>) -> Api<Status> {
-    sqlx::query("SELECT device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status FROM device_access, profile_revisions LIMIT 0")
+    sqlx::query("SELECT device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status FROM device_access, profile_revisions, operations LIMIT 0")
         .execute(&f.pool)
         .await
         .map_err(|_| DB)?;
@@ -381,7 +431,16 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         changes: tokio::sync::watch::channel(()).0,
         auth: Arc::new(oidc::Auth::load(bind)?),
     };
+    let metrics_port = env::var("PACKMESH_METRICS_PORT")
+        .unwrap_or_else(|_| "9090".into())
+        .parse()?;
+    let metrics = Router::new()
+        .route("/metrics", get(operations::metrics))
+        .with_state(fleet.pool.clone());
+    let listener = tokio::net::TcpListener::bind((bind, metrics_port)).await?;
+    tokio::spawn(operations::sweep(fleet.clone()));
     let admin = Router::new()
+        .route("/v1/admin/devices/{name}/sync", post(operations::enqueue))
         .route("/v1/admin/events", get(events))
         .route("/v1/admin/state", get(state))
         .route("/v1/admin/revisions/{id}", get(revision))
@@ -392,10 +451,12 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .route("/auth/logout", post(oidc::logout))
         .route_layer(axum::middleware::from_fn_with_state(
             fleet.clone(),
-            oidc::require_admin,
+            oidc::require_session,
         ));
     let mut app = Router::new()
         .merge(admin)
+        .route("/v1/devices/{name}/claim", post(operations::claim))
+        .route("/v1/devices/{name}/failure", post(operations::fail))
         .route("/healthz", get(health))
         .route("/auth/login", get(oidc::login))
         .route("/auth/callback", get(oidc::callback))
@@ -426,5 +487,8 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
             header::HeaderValue::from_static(value),
         ));
     }
-    super::listen(app, bind, port).await
+    tokio::select! {
+        res=super::listen(app,bind,port)=>res,
+        res=axum::serve(listener,metrics)=>Ok(res?),
+    }
 }

@@ -22,7 +22,7 @@ if [[ ! $device =~ ^[a-zA-Z0-9_-]+$ ]]; then
     printf 'Invalid device ID.\n' >&2
     exit 1
 fi
-printf 'Syncs every 15 minutes report system details and all installed package names, versions, sources and dependency flags to server admins.\n'
+printf 'Scheduled and on-demand syncs report system details and all installed package names, versions, sources and dependency flags to server admins and viewers.\n'
 printf 'Pair only with a trusted server. Its admins can enable automatic Arch package installation through the local installer for wheel users.\n'
 packmesh-agent pair "$url" "$device"
 set -C

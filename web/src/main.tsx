@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { api, Conflict } from "./api";
-import { autoWarning, dashboardProfiles, flatpakStatus, legacyWarning, modeLabels, validate, type Profiles, type Device, type Fleet } from "./profiles";
+import { connectionLabels, results, autoWarning, dashboardProfiles, flatpakStatus, legacyWarning, modeLabels, validate, type Profiles, type Device, type Fleet } from "./profiles";
 import { ProfileForm } from "./ProfileForm";
 import { Inventory } from "./Inventory";
 import "./style.css";
@@ -173,7 +173,7 @@ function Dashboard({
   const [tools, setTools] = useState(false);
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState("All");
-  const { revision, devices, history } = fleet;
+  const { revision, devices, history, admin } = fleet;
   const [deferred, setDeferred] = useState(false);
   const [stale, setStale] = useState(false);
   useEffect(() => {
@@ -196,6 +196,8 @@ function Dashboard({
         const hold = !!panel && next.revision !== revision;
         setDeferred(hold);
         if (!hold) setFleet(next);
+        else setFleet(old => ({ ...old, admin: next.admin, user: next.user, operations: next.operations,
+          devices: old.devices.map(d => next.devices.find(n => n.name === d.name) ?? d) }));
       } catch {
         if (active) setStale(true);
       } finally {
@@ -271,6 +273,7 @@ function Dashboard({
     }
   }
   function publish(getDraft: () => Profiles) {
+    if (!admin) return;
     void run(async () => {
       const draft = validate(getDraft());
       const warning = autoWarning(draft);
@@ -348,7 +351,7 @@ function Dashboard({
           <div className="grow">
             {fleet.user}
             <br />
-            <small>Administrator</small>
+            <small>{admin ? "Administrator" : "Obserwator"}</small>
           </div>
         </div>
       </aside>
@@ -364,14 +367,14 @@ function Dashboard({
           <div className="flex actionsBar">
             <span className="server-version" title="Wersja serwera">v{fleet.server_version}</span>
             <small>Rewizja #{revision}</small>
-            <button
+            {admin && (<button
               title="Edytor JSON"
               aria-label="Edytor JSON"
               disabled={busy}
               onClick={() => open({ kind: "json" })}
             >
               <FileJson />
-            </button>
+            </button>)}
             <button
               title="Odśwież"
               aria-label="Odśwież"
@@ -404,7 +407,7 @@ function Dashboard({
             </div>
             {page === 0 && (
               <div className="row">
-                <button
+                {admin && (<button
                   disabled={busy}
                   className="outline"
                   title="Dodaj urządzenie"
@@ -413,7 +416,7 @@ function Dashboard({
                 >
                   <Plus />
                   {!devices.length && "Dodaj urządzenie"}
-                </button>
+                </button>)}
                 {!!devices.length && (
                   <>
                     <button
@@ -440,7 +443,7 @@ function Dashboard({
                 )}
               </div>
             )}
-            {page === 2 && (
+            {admin && page === 2 && (
               <button
                 className="primary"
                 disabled={busy}
@@ -526,13 +529,13 @@ function Dashboard({
                       ).length
                     }
                   </span>
-                  <button
+                  {admin && (<button
                     className="outline"
                     disabled={busy}
                     onClick={() => open({ kind: "group", name })}
                   >
                     Edytuj
-                  </button>
+                  </button>)}
                 </div>
               ))}
               {!Object.keys(profiles.groups).length && (
@@ -543,6 +546,18 @@ function Dashboard({
           {page === 3 && (
             <>
               <Reports fleet={fleet} />
+              <section className="box">
+                <div className="boxhead"><h2>Ostatnie operacje</h2></div>
+                {fleet.operations.map(op => (
+                  <div key={op.id} className="group">
+                    <strong>#{op.id} · {op.device ?? "Flota"} · {op.action} · {results[op.result]}</strong>
+                    <div>{op.actor} · {new Date(op.requested_at).toLocaleString("pl-PL")}
+                      {op.started_at && ` · Start: ${new Date(op.started_at).toLocaleString("pl-PL")}`}
+                      {op.finished_at && ` · Koniec: ${new Date(op.finished_at).toLocaleString("pl-PL")}`}
+                    </div>
+                  </div>
+                ))}
+              </section>
               <section className="box">
                 <div className="boxhead">
                   <h2>Rewizje profili</h2>
@@ -612,7 +627,7 @@ function Dashboard({
                 )}
                 <div hidden={inventory}>
                   <p>
-                    {status(selected, revision)} · Ostatni kontakt:{" "}
+                    {connectionLabels[selected.connection]} · {status(selected, revision)} · Ostatni kontakt:{" "}
                     {seen(selected)}
                   </p>
                   <p>
@@ -640,7 +655,16 @@ function Dashboard({
                           : "Brak zgłoszonych braków")}
                     </code>
                   </p>
-                  <div className="row">
+                  {selected.operation && <p role="status">Synchronizacja #{selected.operation.id} · {results[selected.operation.result]}</p>}
+                  {admin && <div className="row">
+                    {selected.paired && <button className="primary"
+                      disabled={!!selected.operation && !selected.operation.finished_at}
+                      onClick={() => run(async () => {
+                        const id = await client.sync(selected.name);
+                        setNotice(`Synchronizacja #${id}.`);
+                      })}>
+                      Synchronizuj teraz
+                    </button>}
                     <button
                       onClick={() =>
                         run(async () =>
@@ -672,12 +696,12 @@ function Dashboard({
                     >
                       Cofnij dostęp
                     </button>
-                  </div>
+                  </div>}
                   <hr />
                 </div>
               </>
             )}
-            {(panel.kind === "group" ||
+            {admin && (panel.kind === "group" ||
               panel.kind === "device" ||
               panel.kind === "json") && (
               <div hidden={inventory}>
@@ -688,7 +712,7 @@ function Dashboard({
                 />
               </div>
             )}
-            {panel.kind === "code" && (
+            {admin && panel.kind === "code" && (
               <>
                 <h2 id="title">Parowanie: {panel.name}</h2>
                 <p>
@@ -714,7 +738,7 @@ function Dashboard({
               <>
                 <h2 id="title">Rewizja #{panel.id}</h2>
                 <pre>{JSON.stringify(panel.profiles, null, 2)}</pre>
-                {panel.id !== revision && (
+                {admin && panel.id !== revision && (
                   <button
                     className="primary"
                     onClick={() => {
