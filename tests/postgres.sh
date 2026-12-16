@@ -17,7 +17,7 @@ export POSTGRES_PASSWORD
 # Keep the server off the network; only the private parent can access the socket.
 mkdir -m 1777 "$work/socket"
 db=$(docker run -d --network none -e POSTGRES_PASSWORD \
-    -v "$work/socket:/var/run/postgresql" postgres:17.7-alpine postgres -c listen_addresses=)
+    -v "$work/socket:/var/run/postgresql" "${POSTGRES_IMAGE:-postgres:17.7-alpine}" postgres -c listen_addresses=)
 export DATABASE_URL="postgresql://postgres:${POSTGRES_PASSWORD}@localhost/postgres?host=$work/socket&sslmode=disable"
 unset POSTGRES_PASSWORD
 for _ in {1..60}; do
