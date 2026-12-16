@@ -73,7 +73,7 @@ the plan revision and missing names. By default, both preview and apply also sen
 `null` for the count. `PACKMESH_REPORT_SYSTEM=0` disables only this summary.
 File contents are never uploaded.
 
-Every sync (preview, scheduled or apply) sends server admins the complete installed
+Every sync (preview, scheduled or apply) sends server admins and viewers the complete installed
 package list, including packages outside the plan. Already paired devices need no
 configuration change. The snapshot includes names, versions (empty if unknown),
 sources and dependency flags. `pacman -Q`, `-Qmq` and `-Qdq` distinguish native
@@ -136,5 +136,9 @@ systemctl --user enable --now packmesh-agent.timer
 journalctl --user -u packmesh-agent.service
 ```
 
-The timer checks every 15 minutes with a randomized delay of up to 2 minutes.
+Starting with 0.4.0 the timer polls the server every 30 seconds. It only scans
+when the last report is at least 15 minutes old, there is no report, or an admin
+requests a sync. Upgrade the server first. Reload the user manager and restart
+the timer after upgrading existing units. A request expires after five minutes
+if not collected. Polls never enable `--apply`; only Auto installs unattended.
 Stop with `systemctl --user disable --now packmesh-agent.timer`.

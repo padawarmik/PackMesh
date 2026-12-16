@@ -1,5 +1,5 @@
 pkgname=packmesh-agent
-pkgver=0.3.3
+pkgver=0.4.0
 pkgrel=1
 pkgdesc='PackMesh Linux agent, pairing wizard and per-user sync timer'
 arch=('x86_64')
@@ -12,10 +12,10 @@ install=packmesh-agent.install
 source=(packmesh-agent packmesh-setup packmesh-agent.service packmesh-agent.timer agent.md pacman.conf
         packmesh-install.socket packmesh-install@.service)
 sha256sums=('c6cea2480fc279dfa11bb4f03380a7ede1978f07b191fdf6e44b2269537ff957'
-            'd638d4a0748ce43f379049309a4195b4c6c23fd84c62bf2286549b439c6a444d'
-            '19425c012610781290883c0d2d5ebbd88ea2eef628786b20bb0a62cb2bbb6daf'
-            'c430db5f87997177013850e661afdf5434a12f4fb625b99b771cb336720de520'
-            '49e2554dfe85a5cff5657e08a42e2b53bfc5116d90f1077cd287025d5cfc5f63'
+            '5489ee07633818549a2a1f76c8b53ee193b3de7afc4e7355d4534c9ca050e3cd'
+            '4ee26ac7acb9d21adaec124da0af18e7cd3c7f1edd4bbeaa7e1a20cfd208552f'
+            'd7514f1194894a39bfc84f8455c6eb05baef96217155328ca71bdac1f6054801'
+            '34ab9898064523dccaf27171e5a12422e127aa7032e439fb08c72dfa7538ff01'
             '1c2559d4f617d3b43e6330517e5bbe8bf1c3897fec1cc4b1ef2b094a539bc19c'
             '0442a491bad58feae587dd467c272a3025faa1a70abf80d46d51e2e7e8453bc9'
             'f004415f8a9a6571c48b04e3c39e72834ac27c6134ace4ee8e9037a7987f995e')

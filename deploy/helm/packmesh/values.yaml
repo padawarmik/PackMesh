@@ -8,6 +8,8 @@ imagePullSecrets: []
 # Existing Secret with DATABASE_URL, PACKMESH_PUBLIC_URL, PACKMESH_OIDC_ISSUER,
 # PACKMESH_OIDC_CLIENT_ID, PACKMESH_OIDC_CLIENT_SECRET and PACKMESH_OIDC_ADMIN_SUBJECTS.
 existingSecret: packmesh-server
+# Replace the subject list with ADMIN_GROUP and VIEWER_GROUP from the Secret.
+groupRoles: false
 resources: {}
 
 # Requires Traefik with an HTTPS-only websecure entry point.

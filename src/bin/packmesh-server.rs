@@ -62,9 +62,14 @@ async fn main() -> Result<()> {
         }
         [cmd, file] if cmd == "publish" => {
             let json = fs::read_to_string(file)?;
-            let revision = fleet::publish(&database().await?, None, serde_json::from_str(&json)?)
-                .await
-                .map_err(|s| format!("publish failed: {s}"))?;
+            let revision = fleet::publish(
+                &database().await?,
+                None,
+                "cli",
+                serde_json::from_str(&json)?,
+            )
+            .await
+            .map_err(|s| format!("publish failed: {s}"))?;
             println!("{revision}");
         }
         [cmd, revision] if cmd == "export" => {

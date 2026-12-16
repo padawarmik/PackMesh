@@ -55,13 +55,44 @@ manager to provision an **existing Kubernetes Secret** named `packmesh-server`
   claims. Obtain the subjects for this client from the provider; they may be
   client-specific. Do not substitute emails, group names or wildcards.
 
-All six keys are mandatory for the server. There are no fallback values.
+For Pocket ID roles set Helm `groupRoles: true` and supply
+`PACKMESH_OIDC_ADMIN_GROUP` and `PACKMESH_OIDC_VIEWER_GROUP` **instead of**
+`PACKMESH_OIDC_ADMIN_SUBJECTS`. Configure the `groups` scope and a string-array
+`groups` claim in the signed ID token. Names must be distinct and exact. Admin
+wins if both match. Neither group means no access; the subject list cannot
+bypass group checks. Viewers can read the entire fleet, including inventory,
+profile files and revisions. Only admins can publish, issue codes, revoke access
+or queue syncs. Without group configuration the existing subject list is required.
 Keep credentials out of Git, Helm values, frontend builds and shell arguments.
 
 The chart creates no Secrets. If registry authentication is needed, provision
 an image pull Secret and set `imagePullSecrets: [{name: registry-credentials}]`.
 Restrict access to the namespace and allow only trusted traffic to the pods:
 the internal ClusterIP and the proxy-to-pod hop use HTTP on port 8080.
+
+## Operations and metrics (0.4.0)
+
+Upgrade the server before agents. Run migration 0009; if runtime and migration
+roles differ, grant the runtime role SELECT, INSERT and UPDATE on `operations`
+and USAGE on its identity sequence. History shows the latest 100 operations.
+The server keeps operation rows for audit and failure counts. Use one replica
+for session storage and SSE. Disable proxy buffering on `/v1/admin/events`.
+
+Only scrape `http://packmesh:9090/metrics` inside the cluster (Service port
+`metrics`; standalone override `PACKMESH_METRICS_PORT`). There is no ingress
+or HTTPRoute to this unauthenticated listener. Restrict it to Prometheus with
+NetworkPolicy before rollout. Keep public routes on `http` only. Paired devices
+export `packmesh_device_missing_packages`, `packmesh_device_sync_interval_seconds`,
+`packmesh_device_apply_failures_total` and `packmesh_device_info` (mode and
+agent version from the last report, `unknown` when absent). Never-reported
+devices omit the timestamp so they cannot trigger this offline condition:
+
+```promql
+time() - packmesh_device_last_report_timestamp_seconds > 2 * packmesh_device_sync_interval_seconds
+```
+
+Alert on `increase(packmesh_device_apply_failures_total[30m]) > 0`. The counter
+counts failed operations, not individual packages or HTTP attempts.
 
 ## Helm
 
@@ -124,7 +155,7 @@ Route `/` including `/auth/*` unchanged. Disable logging of query strings
 (the callback contains a code), cookies, authorization headers and request or
 response bodies. Open `https://fleet.example.org/auth/login` and verify that an
 allowlisted user returns to the dashboard and an unlisted account cannot enter.
-The Secure, HttpOnly session cookie grants admin access for at most one hour
+The Secure, HttpOnly session cookie grants the assigned role for at most one hour
 or until the ID token expires, whichever comes first. `POST /auth/logout`
 ends only the PackMesh session; the provider may still sign the user back in.
 

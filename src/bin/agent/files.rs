@@ -36,6 +36,12 @@ impl Dir {
             .child("packmesh", create)
     }
 
+    pub fn lock(&self) -> Result<()> {
+        self.0
+            .try_lock()
+            .map_err(|_| "another sync is active".into())
+    }
+
     pub fn token(&self, key: &str) -> Result<String> {
         let f = checked_open(&self.path().join(key), false)
             .map_err(|_| "not paired or unsafe token file")?;

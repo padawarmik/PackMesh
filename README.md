@@ -80,8 +80,14 @@ systemctl --user status packmesh-agent.timer
 journalctl --user -u packmesh-agent.service -n 20 --no-pager
 ```
 
-The wizard checks immediately and schedules reports every 15 minutes, with a
-random delay of up to 2 minutes. Devices default to read-only. Publish `manual` or `auto`
+In 0.4.0 upgrade the server first. The timer polls every 30 seconds for a sync
+request and reports every 15 minutes. Admins can choose **Synchronizuj teraz**
+on a paired device. Repeated clicks reuse the pending operation. Uncollected
+requests expire after five minutes, and runs time out after an hour. Check
+**Historia** for the actor, device, timing and outcome. A device is offline only
+when its last report is older than two intervals; no report is a separate state.
+See [deployment](docs/deployment.md) for Pocket ID roles and internal metrics.
+Devices default to read-only. Publish `manual` or `auto`
 in the dashboard to allow interactive changes or automatic Arch core/extra installs.
 **Before upgrading to 0.3.2** review existing Auto profiles: user-scoped stable
 Flathub Verified apps and the Flatpak tool may now install at the next sync.
@@ -103,7 +109,7 @@ sudo pacman -R packmesh-agent
 Requires server and agent 0.2.0 or newer. Run the server migrations and
 upgrade the server before upgrading agents. Every sync automatically reports
 all Pacman packages (including dependencies and foreign packages) and user
-Flatpak apps to server admins, even for already paired devices. No configuration
+Flatpak apps to server admins and viewers, even for already paired devices. No configuration
 or re-pairing is needed. A failed scan or oversized report leaves the last
 successful snapshot unchanged. Re-pairing or revoking the device clears it.
 
@@ -135,17 +141,19 @@ Do not commit credentials. There is no automatic `.env` loading.
 | `PACKMESH_OIDC_CLIENT_ID` | Confidential web client ID. |
 | `PACKMESH_OIDC_CLIENT_SECRET` | Client secret for `client_secret_basic`. |
 | `PACKMESH_OIDC_ADMIN_SUBJECTS` | Comma-separated list of exact `sub` values from this issuer for this client. No wildcards. |
+| `PACKMESH_OIDC_ADMIN_GROUP`, `PACKMESH_OIDC_VIEWER_GROUP` | Set both instead of the subject list for Pocket ID group roles. |
+| `PACKMESH_METRICS_PORT` | Internal metrics listener, default `9090`. Do not expose through the dashboard proxy. |
 | `PACKMESH_WEB_DIR` | Optional directory containing only the built frontend. Omit for API only. |
 | `PACKMESH_BIND` | Optional IP address, defaults to `127.0.0.1`. |
 
 All database commands require `DATABASE_URL`. `serve` also requires the public
-URL and all four OIDC settings, even without the frontend. Register the exact
+URL, OIDC client settings and one access policy, even without the frontend. Register the exact
 redirect URI `https://fleet.example.org/auth/callback` (substitute your origin).
 Enable authorization code flow with S256 PKCE, `openid` scope and RS256-signed
 ID tokens. See [provider setup](docs/deployment.md#configure-openid-connect).
 
 Use a dedicated database. Run migrations with schema privileges. The runtime
-role needs read/insert on `profile_revisions`, sequence usage and read/write/delete on `device_access`. Do not run as a DB superuser.
+role needs read/insert on `profile_revisions`, sequence usage, read/insert/update on `operations` and read/write/delete on `device_access`. Do not run as a DB superuser.
 
 ```sh
 target/debug/packmesh-server migrate

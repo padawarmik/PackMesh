@@ -16,6 +16,7 @@ import {
   Search,
 } from "lucide-react";
 import {
+  connectionLabels,
   compare,
   current,
   managed,
@@ -144,7 +145,7 @@ export function Card({
         </span>
       </span>
       <span>
-        Tryb: {modeLabels[profiles.devices[d.name].mode ?? "read_only"]}
+        {connectionLabels[d.connection]} · Tryb: {modeLabels[profiles.devices[d.name].mode ?? "read_only"]}
         {d.agent_version && ` · Agent v${d.agent_version}`}
       </span>
       <span className="spec">

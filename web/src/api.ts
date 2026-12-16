@@ -48,6 +48,8 @@ export function api(onUnauthorized?: () => void) {
       request<Report>(
         `/v1/admin/devices/${encodeURIComponent(name)}/inventory`,
       ),
+    sync: (name: string) =>
+      request<number>(`/v1/admin/devices/${encodeURIComponent(name)}/sync`, "POST"),
     pair: (name: string) =>
       request<{ code: string }>(
         `/v1/admin/devices/${encodeURIComponent(name)}/pair`,

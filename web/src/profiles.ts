@@ -15,7 +15,27 @@ export type Profiles = {
   groups: Record<string, string[]>;
   devices: Record<string, Profile>;
 };
+export const connectionLabels = {never:"Bez raportu", online:"Online", offline:"Offline"};
+export const results = {
+  queued:"Oczekuje na agenta", running:"W toku", ok:"Zakończono",
+  expired:"Wygasło bez odbioru", timeout:"Przekroczono czas wykonania",
+  access_changed:"Zmieniono dostęp", apply_failed:"Błąd stosowania zmian",
+  plan_failed:"Błąd pobierania lub walidacji planu", inventory_failed:"Błąd odczytu pakietów",
+  files_failed:"Błąd plików", report_failed:"Błąd przesyłania raportu",
+};
+export type Operation = {
+  id: number;
+  device: string | null;
+  actor: string;
+  action: string;
+  requested_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  result: keyof typeof results;
+};
 export type Device = {
+  connection: keyof typeof connectionLabels;
+  operation: Operation | null;
   name: string;
   paired: boolean;
   flatpak_status?: "blocked" | "not_verified" | "failed" | null;
@@ -34,6 +54,8 @@ export type Device = {
 export type Fleet = {
   server_version: string;
   user: string;
+  admin: boolean;
+  operations: Operation[];
   revision: number;
   profiles: Profiles;
   devices: Device[];
