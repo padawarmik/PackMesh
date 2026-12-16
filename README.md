@@ -83,6 +83,9 @@ journalctl --user -u packmesh-agent.service -n 20 --no-pager
 The wizard checks immediately and schedules reports every 15 minutes, with a
 random delay of up to 2 minutes. Devices default to read-only. Publish `manual` or `auto`
 in the dashboard to allow interactive changes or automatic Arch core/extra installs.
+**Before upgrading to 0.3.2** review existing Auto profiles: user-scoped stable
+Flathub Verified apps and the Flatpak tool may now install at the next sync.
+The `server` group or a `flatpak` exclusion blocks automatic Flatpak setup and apps.
 See [device modes](docs/agent.md#device-modes-030) for privileges and rollout.
 
 **Update:** use `sudo pacman -Syu` with the repository enabled, or repeat the

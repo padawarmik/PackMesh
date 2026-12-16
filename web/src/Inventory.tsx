@@ -333,9 +333,9 @@ function Destination({
             </p>
           )}
           <p>
-            Publikacja zmienia tylko profile. Instalację trzeba zatwierdzić
-            lokalnie na urządzeniu. Wersje nie są przypinane. Flatpak dotyczy
-            tylko użytkownika.
+            Po publikacji agent zastosuje tryb urządzenia. Tryb automatyczny
+            może instalować aplikacje z Flathub Verified dla użytkownika.
+            Wersje nie są przypinane.
           </p>
           <div className="row">
             <button onClick={() => setReview(undefined)}>Wróć</button>

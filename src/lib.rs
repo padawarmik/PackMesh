@@ -63,6 +63,12 @@ impl Profiles {
         self.devices.keys().map(String::as_str)
     }
 
+    pub fn flatpak_auto(&self, name: &str) -> bool {
+        self.devices.get(name).is_some_and(|d| {
+            d.mode == Mode::Auto && !d.groups.contains("server") && !d.exclude.contains("flatpak")
+        })
+    }
+
     pub fn mode(&self, name: &str) -> Option<Mode> {
         self.devices.get(name).map(|d| d.mode)
     }

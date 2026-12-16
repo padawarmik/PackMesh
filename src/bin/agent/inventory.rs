@@ -2,7 +2,7 @@ use super::{Packages, Result};
 use serde_json::{Value, json};
 use std::{io::ErrorKind, process::Command};
 
-fn query(program: &str, args: &[&str]) -> Result<Option<String>> {
+pub(super) fn query(program: &str, args: &[&str]) -> Result<Option<String>> {
     let output = match Command::new(program).args(args).output() {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         result => result?,

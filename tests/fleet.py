@@ -128,7 +128,7 @@ api("/v1/devices/desktop/plan", token, status=401)
 assert api(device + "/packages", token) == ["firefox", "git", "mpv"]
 plan = api(device + "/plan", token)
 assert plan["revision"] == 1 and not plan["files"]
-assert plan["mode"] == "read_only"
+assert plan["mode"] == "read_only" and plan["flatpak_auto"] is False
 
 
 def reported_mode():
@@ -145,6 +145,10 @@ laptop = next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")
 assert laptop["missing"] == ["git"] and laptop["last_seen"] and laptop["paired"]
 assert laptop["system"] == system
 assert laptop["agent_version"] is None
+assert laptop["flatpak_status"] is None
+api(device + "/report", token, {"revision": 1, "missing": [], "flatpak_status": "bad"}, 400)
+api(device + "/report", token, {"revision": 1, "missing": [], "flatpak_status": "blocked"}, 204)
+assert next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")["flatpak_status"] == "blocked"
 for invalid_version in ["", "1.0\n", "x" * 65]:
     api(device + "/report", token, {"revision": 1, "missing": [], "agent_version": invalid_version}, 400)
 inventory = "/v1/admin/devices/laptop/inventory"

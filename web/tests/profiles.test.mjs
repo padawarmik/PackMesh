@@ -68,7 +68,9 @@ test("publication checks the complete candidate revision, including restores", (
   assert.match(warning, /alpha, beta/);
   assert.doesNotMatch(warning, /safe|desktop/);
   assert.match(warning, /Arch Linux/);
-  assert.match(warning, /AUR, Flatpak i pliki/);
+  assert.match(warning, /Flathub Verified/);
+  assert.match(warning, /server/);
+  assert.match(warning, /AUR i pliki/);
 });
 test("starter groups are opt-in, editable copies and skip existing names", () => {
   const options = policy.availableTemplates(profiles.groups);

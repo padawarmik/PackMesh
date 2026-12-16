@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { api, Conflict } from "./api";
-import { autoWarning, dashboardProfiles, legacyWarning, modeLabels, validate, type Profiles, type Device, type Fleet } from "./profiles";
+import { autoWarning, dashboardProfiles, flatpakStatus, legacyWarning, modeLabels, validate, type Profiles, type Device, type Fleet } from "./profiles";
 import { ProfileForm } from "./ProfileForm";
 import { Inventory } from "./Inventory";
 import "./style.css";
@@ -575,6 +575,9 @@ function Dashboard({
                     Status dotyczy tylko pakietów. Zmiany plików sprawdzisz
                     lokalnie.
                   </p>
+                  {selected.flatpak_status && (
+                    <p>{flatpakStatus[selected.flatpak_status]}</p>
+                  )}
                   <strong>
                     Zgłoszone braki{" "}
                     {selected.revision !== null && `· #${selected.revision}`}
