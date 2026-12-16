@@ -291,6 +291,19 @@ pub(super) async fn callback(
         .into_response())
 }
 
+impl Auth {
+    pub(super) fn session(&self, key: &[u8; 32]) -> Api<String> {
+        self.sessions
+            .0
+            .lock()
+            .map_err(|_| UNAVAILABLE)?
+            .get(key)
+            .filter(|(end, _)| *end > Instant::now())
+            .map(|(_, s)| s.clone())
+            .ok_or(DENIED)
+    }
+}
+
 pub(super) async fn require_admin(
     State(f): State<Fleet>,
     mut req: Request,
@@ -299,15 +312,7 @@ pub(super) async fn require_admin(
     let a = &f.auth;
     let h = req.headers();
     let key = a.key(h, "session")?;
-    let user = a
-        .sessions
-        .0
-        .lock()
-        .map_err(|_| UNAVAILABLE)?
-        .get(&key)
-        .filter(|(end, _)| *end > Instant::now())
-        .map(|(_, s)| s.clone())
-        .ok_or(DENIED)?;
+    let user = a.session(&key)?;
     if !req.method().is_safe()
         && (h.get(header::ORIGIN)
             != Some(&header::HeaderValue::from_str(&a.origin).map_err(|_| UNAVAILABLE)?)
@@ -315,12 +320,14 @@ pub(super) async fn require_admin(
     {
         return Err(Status::FORBIDDEN);
     }
+    req.extensions_mut().insert(key);
     req.extensions_mut().insert(user);
     Ok(next.run(req).await)
 }
 pub(super) async fn logout(State(f): State<Fleet>, h: HeaderMap) -> Api<Response> {
     let a = &f.auth;
     a.sessions.remove(a.key(&h, "session")?)?;
+    f.changes.send_replace(());
     Ok((
         Status::NO_CONTENT,
         [(header::SET_COOKIE, a.cookie("session", "", 0))],

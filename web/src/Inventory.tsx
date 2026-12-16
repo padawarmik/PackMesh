@@ -21,12 +21,11 @@ const sources = {
   flatpak: "Flatpak użytkownika",
 };
 
-function useReport(name: string, load: Props["load"]) {
+function useReport(name: string, load: Props["load"], seen?: number | null) {
   const [result, setResult] = useState<{ name: string; report?: Report }>();
   useEffect(() => {
     if (!name) return;
     let active = true;
-    setResult(undefined);
     load(name).then(
       (report) => {
         if (active) setResult({ name, report });
@@ -38,7 +37,7 @@ function useReport(name: string, load: Props["load"]) {
     return () => {
       active = false;
     };
-  }, [name, load]);
+  }, [name, load, seen]);
   return result?.name === name ? result : undefined;
 }
 function Summary({ name, report }: { name: string; report: Report }) {
@@ -76,8 +75,9 @@ function Version({ item, report }: { item?: Installed; report: Report }) {
 export function Inventory(props: Props) {
   const { name, load, fleet } = props;
   const [peer, setPeer] = useState("");
-  const first = useReport(name, load),
-    second = useReport(peer, load);
+  const seen = (id: string) => fleet.devices.find((d) => d.name === id)?.last_seen;
+  const first = useReport(name, load, seen(name)),
+    second = useReport(peer, load, seen(peer));
   const others = fleet.devices.filter((d) => d.name !== name && d.paired);
   return (
     <section className="inventory">

@@ -174,6 +174,53 @@ function Dashboard({
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState("All");
   const { revision, devices, history } = fleet;
+  const [deferred, setDeferred] = useState(false);
+  const [stale, setStale] = useState(false);
+  useEffect(() => {
+    if (busy) return;
+    let active = true;
+    let loading = false;
+    let pending = false;
+    async function refreshLive() {
+      if (!active || document.hidden) return;
+      if (loading) {
+        pending = true;
+        return;
+      }
+      loading = true;
+      try {
+        const next = await client.state();
+        if (!active) return;
+        setStale(false);
+        // Keep the draft's base revision for optimistic concurrency checks.
+        const hold = !!panel && next.revision !== revision;
+        setDeferred(hold);
+        if (!hold) setFleet(next);
+      } catch {
+        if (active) setStale(true);
+      } finally {
+        loading = false;
+        if (pending) {
+          pending = false;
+          void refreshLive();
+        }
+      }
+    }
+    const events = window.EventSource && new EventSource("/v1/admin/events");
+    if (events) {
+      events.onmessage = refreshLive;
+      events.onerror = refreshLive;
+    } else void refreshLive();
+    document.addEventListener("visibilitychange", refreshLive);
+    // Reconcile even if an intermediary buffers or drops the stream.
+    const timer = window.setInterval(refreshLive, 60000);
+    return () => {
+      active = false;
+      events?.close();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshLive);
+    };
+  }, [client, busy, panel, revision]);
   const profiles = dashboardProfiles(revision, fleet.profiles);
   const selected =
     panel?.kind === "device"
@@ -189,6 +236,7 @@ function Dashboard({
   function open(next?: Panel) {
     setInventory(false);
     setPanel(next);
+    setDeferred(false);
     setError("");
     setNotice("");
   }
@@ -241,6 +289,8 @@ function Dashboard({
     <>
       {busy && <p role="status">Przetwarzanie…</p>}
       {error && <p role="alert">{error}</p>}
+      {stale && <p role="status">Nie udało się odświeżyć danych. Ponowię próbę.</p>}
+      {deferred && <p role="status">Nowsza wersja profilu pojawi się po zamknięciu okna. Twoje zmiany nie zostały nadpisane.</p>}
       {notice && <p role="status">{notice}</p>}
     </>
   );

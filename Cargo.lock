@@ -1545,9 +1545,10 @@ dependencies = [
 
 [[package]]
 name = "packmesh"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "axum",
+ "futures-util",
  "getrandom 0.3.4",
  "openidconnect",
  "reqwest",
