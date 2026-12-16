@@ -19,16 +19,21 @@ code after revocation. Keep this directory private; do not sync it between machi
 the plan revision and missing names. By default, both preview and apply also send a
 `system` summary: OS name (`NAME` from os-release), kernel release, chassis type
 (`desktop`, `laptop` or `unknown` from DMI), and the installed Pacman package count
-(including AUR packages, excluding Flatpaks). File contents are never uploaded.
-To include installed packages (names, versions, sources and dependency flags),
-set `PACKMESH_REPORT_INVENTORY=1` in `~/.config/packmesh/agent.env`. This shares
-Pacman packages and user Flatpak apps with server admins. Remove the setting
-and sync again to clear the last inventory. Unavailable facts are `unknown` or `null` for the count.
-An inventory failure stops the report only if that inventory is needed for the plan.
+(including AUR packages, excluding Flatpaks). Unavailable facts are `unknown` or
+`null` for the count. `PACKMESH_REPORT_SYSTEM=0` disables only this summary.
+File contents are never uploaded.
 
-To omit `system` and skip metadata collection, run
-`PACKMESH_REPORT_SYSTEM=0 packmesh-agent sync https://mesh.example.org laptop`
-or add `PACKMESH_REPORT_SYSTEM=0` to the timer’s `agent.env` below.
+Every sync (preview, scheduled or apply) sends server admins the complete installed
+package list, including packages outside the plan. Already paired devices need no
+configuration change. The snapshot includes names, versions (empty if unknown),
+sources and dependency flags. `pacman -Q`, `-Qmq` and `-Qdq` distinguish native
+from foreign packages (possibly AUR or local) and identify dependencies. Flatpak
+covers user apps only, not system installations or runtimes.
+
+A missing package manager is skipped. If neither is available, a query fails,
+or validation fails, sync fails without replacing the last successful report.
+Limits: 25,000 entries, unique names per ecosystem, names up to 255 bytes,
+versions up to 256 bytes without controls and 8 MiB for the complete JSON report.
 
 The legacy loopback preview still works without pairing or reporting:
 `packmesh-agent 127.0.0.1:PORT laptop tests/installed.txt` (omit the file for live inventory).

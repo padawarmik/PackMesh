@@ -209,7 +209,14 @@ with tempfile.TemporaryDirectory() as tmp:
     api(device + "/plan", token, status=401)
     # A real agent with an isolated home and deterministic inventory, no admin or DB credentials.
     pacman = Path(tmp) / "pacman"
-    pacman.write_text('#!/bin/sh\n[ "$*" = -Qq ] || exit 1\necho git\n')
+    pacman.write_text('''#!/bin/sh
+case "$1" in
+    -Qq) echo git;;
+    -Q) echo 'git 2.50-1';;
+    -Qmq|-Qdq) exit 1;;
+    *) exit 2;;
+esac
+''')
     pacman.chmod(0o700)
     env = {"HOME": tmp, "PATH": tmp}
     agent = "target/debug/packmesh-agent"
@@ -219,16 +226,6 @@ with tempfile.TemporaryDirectory() as tmp:
     assert json.loads(subprocess.check_output(sync, env=env)) == ["firefox", "mpv"]
     report = next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")
     assert report["revision"] == 5 and report["missing"] == ["firefox", "mpv"]
-    assert api(inventory, admin)["inventory"] is None
-    pacman.write_text('''#!/bin/sh
-case "$1" in
-    -Qq) echo git;;
-    -Q) echo 'git 2.50-1';;
-    -Qmq|-Qdq) exit 1;;
-    *) exit 2;;
-esac
-''')
-    subprocess.run(sync, env=env | {"PACKMESH_REPORT_INVENTORY": "1"}, check=True, stdout=subprocess.PIPE)
     assert api(inventory, admin)["inventory"] == [
         {"name": "git", "version": "2.50-1", "source": "pacman", "dependency": False}
     ]

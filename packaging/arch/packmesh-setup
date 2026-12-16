@@ -22,16 +22,10 @@ if [[ ! $device =~ ^[a-zA-Z0-9_-]+$ ]]; then
     printf 'Invalid device ID.\n' >&2
     exit 1
 fi
-printf 'Pairing will enable hourly read-only checks and system summary reports.\n'
+printf 'Hourly read-only checks report system details and all installed package names, versions, sources and dependency flags to server admins.\n'
 packmesh-agent pair "$url" "$device"
-read -r -p 'Share installed package names, versions, sources and dependency flags with server admins? [y/N] ' share || share=n
 set -C
-{
-    printf 'PACKMESH_URL=%s\nPACKMESH_DEVICE=%s\n' "$url" "$device"
-    if [[ $share == [yY] ]]; then
-        printf 'PACKMESH_REPORT_INVENTORY=1\n'
-    fi
-} > "$cfg"
+printf 'PACKMESH_URL=%s\nPACKMESH_DEVICE=%s\n' "$url" "$device" > "$cfg"
 systemctl --user daemon-reload
 systemctl --user enable --now packmesh-agent.timer
 systemctl --user start packmesh-agent.service

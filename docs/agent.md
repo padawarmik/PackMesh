@@ -19,36 +19,21 @@ code after revocation. Keep this directory private; do not sync it between machi
 the plan revision and missing names. By default, both preview and apply also send a
 `system` summary: OS name (`NAME` from os-release), kernel release, chassis type
 (`desktop`, `laptop` or `unknown` from DMI), and the installed Pacman package count
-(including AUR packages, excluding Flatpaks). By default no installed package list is uploaded.
-File contents are never uploaded. Unavailable facts are `unknown` or `null` for the count.
-An inventory failure stops the report only if that inventory is needed for the plan.
+(including AUR packages, excluding Flatpaks). Unavailable facts are `unknown` or
+`null` for the count. `PACKMESH_REPORT_SYSTEM=0` disables only this summary.
+File contents are never uploaded.
 
-To omit `system` and skip metadata collection, run
-`PACKMESH_REPORT_SYSTEM=0 packmesh-agent sync https://mesh.example.org laptop`
-or add `PACKMESH_REPORT_SYSTEM=0` to the timer’s `agent.env` below.
+Every sync (preview, scheduled or apply) sends server admins the complete installed
+package list, including packages outside the plan. Already paired devices need no
+configuration change. The snapshot includes names, versions (empty if unknown),
+sources and dependency flags. `pacman -Q`, `-Qmq` and `-Qdq` distinguish native
+from foreign packages (possibly AUR or local) and identify dependencies. Flatpak
+covers user apps only, not system installations or runtimes.
 
-To share **all installed packages**, including those outside the plan, explicitly run:
-
-```sh
-PACKMESH_REPORT_INVENTORY=1 packmesh-agent sync https://mesh.example.org laptop
-```
-
-Only the exact value `1` enables this for preview or apply. This setting is independent
-of `PACKMESH_REPORT_SYSTEM`. Add it to `agent.env` only if you want the timer to
-share inventory too. **Each accepted report without `inventory` clears the previous
-snapshot**, including a later sync that omits the setting.
-
-The snapshot includes raw package names, versions (empty if unknown), source and
-whether Pacman installed each package as a dependency. `pacman -Q`, `-Qmq` and
-`-Qdq` distinguish native (`pacman`) from `foreign` packages (possibly AUR or local)
-and identify dependencies. User Flatpak apps (`flatpak list --user --app
---columns=application,version`) are marked `flatpak`, never dependencies. System
-Flatpaks and runtimes are excluded. A missing tool is skipped. If neither is available,
-a query fails, or the snapshot is invalid, the agent omits it and still sends the
-normal report if plan comparison succeeded. Limits: 25,000 entries, unique names
-per ecosystem, names up to 255 bytes and versions up to 256 bytes without controls.
-If the complete JSON report exceeds the server’s 8 MiB limit, the agent omits the
-entire inventory and sends the rest of the report. It never sends a partial snapshot.
+A missing package manager is skipped. If neither is available, a query fails,
+or validation fails, sync fails without replacing the last successful report.
+Limits: 25,000 entries, unique names per ecosystem, names up to 255 bytes,
+versions up to 256 bytes without controls and 8 MiB for the complete JSON report.
 
 The legacy loopback preview still works without pairing or reporting:
 `packmesh-agent 127.0.0.1:PORT laptop tests/installed.txt` (omit the file for live inventory).

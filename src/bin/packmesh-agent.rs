@@ -149,20 +149,11 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
         let count = scan.pacman_count.or_else(|| pacman().ok().map(|p| p.len()));
         report["system"] = system::summary(count);
     }
-    if env::var("PACKMESH_REPORT_INVENTORY").as_deref() == Ok("1") {
-        match inventory::collect() {
-            Ok(snapshot) => report["inventory"] = snapshot,
-            Err(_) => eprintln!("Installed package inventory unavailable; reporting without it"),
-        }
-    }
+    report["inventory"] = inventory::collect()?;
     const MAX_REPORT_BYTES: usize = 8 * 1024 * 1024;
-    let mut body = serde_json::to_vec(&report)?;
-    if body.len() > MAX_REPORT_BYTES
-        && let Some(fields) = report.as_object_mut()
-        && fields.remove("inventory").is_some()
-    {
-        eprintln!("Installed package inventory too large; reporting without it");
-        body = serde_json::to_vec(&report)?;
+    let body = serde_json::to_vec(&report)?;
+    if body.len() > MAX_REPORT_BYTES {
+        return Err("inventory report too large (maximum 8 MiB)".into());
     }
     let status = client
         .post(format!("{endpoint}/report"))

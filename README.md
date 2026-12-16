@@ -2,7 +2,7 @@
 
 Manage Linux package groups and opt-in text files across machines. The Rust
 server stores profile revisions in PostgreSQL. Agents pull their own plans
-and report missing packages. Sharing installed packages is opt-in. No inbound client ports
+and report missing packages. Each sync also reports installed packages. No inbound client ports
 or remote shell commands are needed.
 
 ## Quick Start
@@ -89,15 +89,14 @@ systemctl --user disable --now packmesh-agent.timer
 sudo pacman -R packmesh-agent
 ```
 
-## Installed packages (opt-in)
+## Installed packages
 
 Requires server and agent 0.2.0 or newer. Run the server migrations and
-upgrade the server before upgrading agents. During
-`packmesh-setup`, answer `y` after pairing to share installed packages with
-server admins. On an existing device, add `PACKMESH_REPORT_INVENTORY=1` to
-`~/.config/packmesh/agent.env` and run `systemctl --user start packmesh-agent.service`.
-The server keeps only the last snapshot for each device. Remove the setting and
-sync again to clear it. Re-pairing or revoking the device also clears it.
+upgrade the server before upgrading agents. Every sync automatically reports
+all Pacman packages (including dependencies and foreign packages) and user
+Flatpak apps to server admins, even for already paired devices. No configuration
+or re-pairing is needed. A failed scan or oversized report leaves the last
+successful snapshot unchanged. Re-pairing or revoking the device clears it.
 
 Open the device's installed packages in the dashboard to search by name,
 filter dependencies, or compare versions against a second device. Pacman
@@ -153,7 +152,7 @@ ports and the server bound to loopback. Register the matching callback, e.g.
 `http://127.0.0.1:8080/auth/callback`. OIDC is still required. `GET /healthz`
 is public and checks database schema access.
 
-The dashboard compares managed packages even without inventory sharing.
+The dashboard can still compare managed packages for older agents.
 Agents can also report OS, kernel, machine kind
 and the installed Pacman package count. Set `PACKMESH_REPORT_SYSTEM=0` on the
 agent to omit that summary. Device pairing is independent of admin sign-in.

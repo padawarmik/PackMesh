@@ -55,8 +55,7 @@ function Summary({ name, report }: { name: string; report: Report }) {
       {report.inventory === null && (
         <>
           <br />
-          Włącz <code>PACKMESH_REPORT_INVENTORY=1</code> w{" "}
-          <code>~/.config/packmesh/agent.env</code> i poczekaj na raport.
+          Sprawdź, czy agent ma wersję 0.2.0 lub nowszą i czy ostatnia synchronizacja się powiodła.
         </>
       )}
     </p>
