@@ -1,4 +1,11 @@
+export const modeLabels = {
+  read_only: "Tylko odczyt",
+  manual: "Ręczny",
+  auto: "Automatyczny",
+};
+export type Mode = keyof typeof modeLabels;
 export type Profile = {
+  mode?: Mode;
   groups: string[];
   include?: string[];
   exclude?: string[];
@@ -11,6 +18,7 @@ export type Profiles = {
 export type Device = {
   name: string;
   paired: boolean;
+  reported_mode?: Mode | null;
   system?: {
     os: string;
     kernel: string;
@@ -69,8 +77,10 @@ export function validate(data: unknown): Profiles {
         `Nieprawidłowe urządzenie „${name}”. Sprawdź identyfikator i listę grup w devices.`,
       );
     for (const key of Object.keys(d))
-      if (!["groups", "include", "exclude", "files"].includes(key))
+      if (!["groups", "include", "exclude", "files", "mode"].includes(key))
         throw Error(`${name}: nieznane pole ${key}.`);
+    if ("mode" in d && (typeof d.mode !== "string" || !Object.hasOwn(modeLabels, d.mode)))
+      throw Error(`${name}: pole mode musi mieć wartość read_only, manual lub auto.`);
     for (const group of d.groups)
       if (!Object.hasOwn(data.groups, group))
         throw Error(`${name}: nieznana grupa “${group}”.`);
@@ -142,4 +152,33 @@ export function compare(
         Number(b.states.includes("missing")) -
           Number(a.states.includes("missing")) || a.name.localeCompare(b.name),
     );
+}
+export const autoScope =
+  "W trybie automatycznym agent może bez potwierdzenia instalować brakujące pakiety tylko z repozytoriów core i extra Arch Linux. Wymaga dostępnego sudo bez pytania o hasło. AUR, Flatpak i pliki wymagają ręcznego zatwierdzenia.";
+export const legacyWarning =
+  "Starsze agenty mogą nie obsługiwać trybów. Zaktualizuj je i sprawdź zgłoszony tryb.";
+
+export function autoWarning({ devices }: Profiles) {
+  const names = Object.keys(devices).filter((name) => devices[name].mode === "auto");
+  if (!names.length) return null;
+  return `Tryb automatyczny: ${names.join(", ")}
+
+${autoScope}
+${legacyWarning}
+
+Opublikować profile?`;
+}
+export function availableTemplates(groups: Profiles["groups"]) {
+  const templates: Profiles["groups"] = {
+    base: ["git", "curl", "vim", "less", "man-db"],
+    server: ["openssh", "rsync", "tmux", "htop"],
+    desktop: ["firefox", "thunar", "alacritty", "noto-fonts"],
+    development: ["base-devel", "cmake", "python", "nodejs", "npm"],
+    devops: ["ansible", "podman", "kubectl", "jq"],
+    networking: ["iproute2", "bind", "traceroute", "mtr"],
+    media: ["mpv", "ffmpeg", "imagemagick", "audacity"],
+    gaming: ["lutris", "gamemode", "mangohud", "gamescope"],
+  };
+  for (const name of Object.keys(groups)) delete templates[name];
+  return templates;
 }

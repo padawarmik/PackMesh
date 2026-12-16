@@ -19,6 +19,7 @@ import {
   compare,
   current,
   managed,
+  modeLabels,
   type Device,
   type Fleet,
   type PackageState,
@@ -142,6 +143,7 @@ export function Card({
           <ChevronRight />
         </span>
       </span>
+      <span>Tryb: {modeLabels[profiles.devices[d.name].mode ?? "read_only"]}</span>
       <span className="spec">
         <span>
           <small>System</small>

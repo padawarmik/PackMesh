@@ -1,5 +1,5 @@
 pkgname=packmesh-agent
-pkgver=0.2.1
+pkgver=0.3.0
 pkgrel=1
 pkgdesc='PackMesh Linux agent, pairing wizard and per-user sync timer'
 arch=('x86_64')
@@ -8,14 +8,16 @@ license=('LicenseRef-PackMesh')
 depends=('bash' 'coreutils' 'glibc' 'libgcc' 'pacman' 'systemd' 'ca-certificates')
 optdepends=('paru: AUR support' 'flatpak: user Flatpak support' 'sudo: approved Pacman installation')
 options=('!debug' '!lto')
-source=(packmesh-agent packmesh-setup packmesh-agent.service packmesh-agent.timer agent.md)
+source=(packmesh-agent packmesh-setup packmesh-agent.service packmesh-agent.timer agent.md pacman.conf)
 sha256sums=('c6cea2480fc279dfa11bb4f03380a7ede1978f07b191fdf6e44b2269537ff957'
-            'c926d339b2124d4f822c6576f2bd222dc67010326acd7207ea0b6bdb38af058d'
-            '93919ac7dd8579f4d0f287c97adefbdb848499cbdeb50bcf53cfe8374ff87b4f'
+            '2dfbe5885d9f2c8d662206001c18e37dc63f4fb243447bf7f5c209fc2652df00'
+            '76a6a7d974e5f63a5b6d9c4957c86d4d21daf5788501ec115a16bd7d1445c07b'
             'c430db5f87997177013850e661afdf5434a12f4fb625b99b771cb336720de520'
-            'efa167cb49d6f5e95bc2590d55ba3347236e3a62624e77e5e23be90d662a3095')
+            '96d315346ed958b228d24674c21f45fc33c9f6fa4a66bf3b3d607fde4ab33da3'
+            '1c2559d4f617d3b43e6330517e5bbe8bf1c3897fec1cc4b1ef2b094a539bc19c')
 package() {
     install -Dm755 -t "$pkgdir/usr/bin" packmesh-agent packmesh-setup
     install -Dm644 -t "$pkgdir/usr/lib/systemd/user" packmesh-agent.service packmesh-agent.timer
+    install -Dm644 pacman.conf "$pkgdir/usr/share/packmesh/pacman.conf"
     install -Dm644 agent.md "$pkgdir/usr/share/doc/$pkgname/agent.md"
 }

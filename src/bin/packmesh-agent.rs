@@ -4,7 +4,7 @@ mod files;
 mod inventory;
 #[path = "agent/system.rs"]
 mod system;
-use packmesh::{Packages, check_packages, valid_device};
+use packmesh::{Mode, Packages, check_packages, valid_device};
 use reqwest::{Client, StatusCode, Url};
 use serde::Deserialize;
 use serde_json::json;
@@ -129,7 +129,16 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
             return Err("invalid file in plan".into());
         }
     }
+    if apply && plan.mode == Mode::ReadOnly {
+        return Err("device is read-only".into());
+    }
     let mut scan = scan_packages(&plan.packages, None)?;
+    let automatic = !apply && plan.mode == Mode::Auto;
+    let result = if automatic {
+        auto_install(&scan.missing)
+    } else {
+        Ok(())
+    };
     if apply {
         for package in &scan.missing {
             let mut cmd = install(package);
@@ -139,11 +148,14 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
         }
     }
     dir.sync_files(&plan.files, apply)?;
-    if apply {
+    if apply || automatic {
         scan = scan_packages(&plan.packages, None)?;
     }
     println!("{}", serde_json::to_string(&scan.missing)?);
     let mut report = json!({"revision":plan.revision,"missing":scan.missing});
+    if result.is_ok() {
+        report["mode"] = json!(plan.mode);
+    }
     if env::var("PACKMESH_REPORT_SYSTEM").as_deref() != Ok("0") {
         // Flatpak-only and empty plans don't require Pacman for comparison.
         let count = scan.pacman_count.or_else(|| pacman().ok().map(|p| p.len()));
@@ -166,11 +178,54 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
     if status != StatusCode::NO_CONTENT {
         return Err(format!("report failed: {status}").into());
     }
+    result
+}
+
+fn auto_install(missing: &Packages) -> Result<()> {
+    if !missing.iter().any(|name| !name.contains(':')) {
+        return Ok(());
+    }
+    // Resolve exact names, not package groups, providers or third-party repos.
+    let mut targets = Vec::new();
+    for line in inventory("pacman", &["-Sl", "core", "extra"])? {
+        let mut fields = line.split_whitespace();
+        if let (Some(repo @ ("core" | "extra")), Some(name)) = (fields.next(), fields.next())
+            && !name.contains(':')
+            && missing.contains(name)
+        {
+            targets.push(format!("{repo}/{name}"));
+        }
+    }
+    if !targets.is_empty()
+        && !Command::new("sudo")
+            .args([
+                "-n",
+                "/usr/bin/pacman",
+                "-S",
+                "--config",
+                "/usr/share/packmesh/pacman.conf",
+                "--needed",
+                "--noconfirm",
+                "--",
+            ])
+            .args(targets)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .status()?
+            .success()
+    {
+        return Err(
+            "automatic Pacman transaction failed; check sudo permissions and repository state"
+                .into(),
+        );
+    }
     Ok(())
 }
 
 #[derive(Deserialize)]
 struct Plan {
+    #[serde(default)]
+    mode: Mode,
     revision: i64,
     packages: Packages,
     files: std::collections::BTreeMap<String, String>,

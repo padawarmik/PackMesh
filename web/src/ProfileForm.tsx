@@ -1,4 +1,4 @@
-import type { Profiles } from "./profiles";
+import { autoScope, availableTemplates, modeLabels, type Mode, type Profiles } from "./profiles";
 
 type Props = {
   panel: { kind: "group" | "device"; name?: string } | { kind: "json" };
@@ -15,6 +15,7 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
   const name = "name" in panel ? panel.name : undefined;
   const device =
     panel.kind === "device" && name ? profiles.devices[name] : undefined;
+  const templates = availableTemplates(profiles.groups);
   function save(data: FormData): Profiles {
     const text = (key: string) => String(data.get(key) ?? "");
     const packages = (key: string) => [
@@ -42,6 +43,7 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
       };
     const updated = {
       ...device,
+      mode: text("mode") as Mode,
       groups: data.getAll("groups").map(String),
       include: packages("include"),
       exclude: packages("exclude"),
@@ -110,6 +112,26 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
               <h2 id="title">
                 Dodaj {panel.kind === "device" ? "urządzenie" : "grupę"}
               </h2>
+              {panel.kind === "group" && Object.keys(templates).length > 0 && (
+                <label>
+                  Szablon grupy
+                  <select name="template" defaultValue="" onChange={(event) => {
+                    const { form, value } = event.currentTarget;
+                    if (!form) return;
+                    const id = form.elements.namedItem("id") as HTMLInputElement;
+                    const packages = form.elements.namedItem("packages") as HTMLTextAreaElement;
+                    if ((id.value || packages.value) && !confirm("Zastąpić wpisaną nazwę i pakiety?")) {
+                      event.currentTarget.value = "";
+                      return;
+                    }
+                    id.value = value;
+                    packages.value = templates[value]?.join("\n") ?? "";
+                  }}>
+                    <option value="">Pusta grupa</option>
+                    {Object.keys(templates).map((id) => <option key={id}>{id}</option>)}
+                  </select>
+                </label>
+              )}
               <label>
                 {panel.kind === "device"
                   ? "Identyfikator urządzenia"
@@ -144,6 +166,15 @@ export function ProfileForm({ panel, profiles, publish }: Props) {
             </>
           ) : (
             <>
+              <label>
+                Tryb pracy
+                <select name="mode" defaultValue={device?.mode ?? "read_only"}>
+                  {Object.entries(modeLabels).map(([id, label]) => (
+                    <option key={id} value={id}>{label}</option>
+                  ))}
+                </select>
+              </label>
+              <p>W trybie ręcznym użyj <code>--apply</code> na urządzeniu. {autoScope}</p>
               <strong>Grupy</strong>
               <div className="row choices">
                 {Object.keys(profiles.groups).map((g) => (

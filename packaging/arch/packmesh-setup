@@ -22,11 +22,12 @@ if [[ ! $device =~ ^[a-zA-Z0-9_-]+$ ]]; then
     printf 'Invalid device ID.\n' >&2
     exit 1
 fi
-printf 'Read-only checks every 15 minutes report system details and all installed package names, versions, sources and dependency flags to server admins.\n'
+printf 'Syncs every 15 minutes report system details and all installed package names, versions, sources and dependency flags to server admins.\n'
+printf 'Pair only with a trusted server. Its admins can enable automatic Arch package installation using existing sudo rights.\n'
 packmesh-agent pair "$url" "$device"
 set -C
 printf 'PACKMESH_URL=%s\nPACKMESH_DEVICE=%s\n' "$url" "$device" > "$cfg"
 systemctl --user daemon-reload
 systemctl --user enable --now packmesh-agent.timer
 systemctl --user start packmesh-agent.service
-printf 'Paired. The first check completed. No packages were installed.\n'
+printf 'Paired. The first check completed.\n'

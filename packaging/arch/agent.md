@@ -15,6 +15,28 @@ Do not put it in command arguments or unit files. Pairing stores a 0600 token un
 `~/.config/packmesh/`, named by a hash of the origin and device. Re-pair with a fresh
 code after revocation. Keep this directory private; do not sync it between machines.
 
+## Device modes (0.3.0+)
+
+Upgrade the server and agent package before publishing a mode in the dashboard.
+The next sync uses the published mode without re-pairing or editing agent settings.
+The last reported mode is an acknowledgement, not proof that all packages are present.
+Old agents ignore modes and can still accept a local `--apply`.
+
+- `read_only` (default, including old plans) blocks even interactive `--apply`.
+- `manual` previews scheduled syncs. Run `sync ... --apply` to approve changes.
+- `auto` lets the server initiate installations on ordinary syncs, including the
+  first sync after pairing. Trust the server and its admins accordingly. Only exact
+  missing Arch core/extra names and their dependencies are eligible. No automatic
+  AUR, Flatpak, file writes, database refresh or system upgrade. Explicit `--apply`
+  remains interactive for all changes. Changing modes does not cancel a running transaction.
+
+The Arch package ships a dedicated Pacman configuration and a user service that
+allows `sudo -n` to use **existing** noninteractive privileges. It grants no sudo
+rights. Without authorization, the sync reports remaining gaps without confirming
+Auto and exits with an error. For source installations the same configuration must
+exist at `/usr/share/packmesh/pacman.conf`. Keep repository databases current as
+part of normal full system upgrades. Do not grant unrestricted sudo for this.
+
 `sync` previews by default. It prints a JSON list of missing packages and reports
 the plan revision and missing names. By default, both preview and apply also send a
 `system` summary: OS name (`NAME` from os-release), kernel release, chassis type
@@ -70,7 +92,7 @@ replacement (0600). To undo, move that backup back over the target.
 
 ## Packaged installation
 
-Run `packmesh-setup` as your regular user after installing the package. Enter the HTTPS origin, exact device ID and one-time code. The wizard pairs the agent, enables the bundled user timer and starts a preview. Do not copy separate units from the source checkout. To disable the timer run `systemctl --user disable --now packmesh-agent.timer`.
+Run `packmesh-setup` as your regular user after installing the package. Enter the HTTPS origin, exact device ID and one-time code. The wizard pairs the agent, enables the bundled user timer and starts a sync. Do not copy separate units from the source checkout. To disable the timer run `systemctl --user disable --now packmesh-agent.timer`.
 
 ## Manual installation from source only
 

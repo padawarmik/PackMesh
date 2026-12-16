@@ -3,6 +3,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub type Packages = BTreeSet<String>;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    #[default]
+    ReadOnly,
+    Manual,
+    Auto,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profiles {
@@ -13,6 +22,8 @@ pub struct Profiles {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Device {
+    #[serde(default)]
+    mode: Mode,
     groups: BTreeSet<String>,
     #[serde(default)]
     include: Packages,
@@ -50,6 +61,10 @@ impl Profiles {
 
     pub fn devices(&self) -> impl Iterator<Item = &str> {
         self.devices.keys().map(String::as_str)
+    }
+
+    pub fn mode(&self, name: &str) -> Option<Mode> {
+        self.devices.get(name).map(|d| d.mode)
     }
 
     pub fn files(&self, name: &str) -> Option<&BTreeMap<String, String>> {
