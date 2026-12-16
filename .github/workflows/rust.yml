@@ -19,6 +19,7 @@ jobs:
       - run: cargo +stable test --workspace --locked
       - run: bash tests/postgres.sh
       - run: bash packaging/arch/setup-test.sh
+      - run: python3 -B .github/scripts/test_release_tag.py
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -47,3 +48,39 @@ jobs:
       - run: npm --prefix web ci
       - run: npm --prefix web test
       - run: npm --prefix web run build
+  release-tag:
+    needs: [check, image, dashboard]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tag stable version increases at the tested commit
+        id: release
+        env:
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(python3 .github/scripts/release_tag.py "$BEFORE")
+          [[ -n "$tag" ]] || exit 0
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      # Tags created by GITHUB_TOKEN do not trigger push workflows.
+      - name: Dispatch both publishers on the new tag
+        if: steps.release.outputs.tag != ''
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          status=0
+          for workflow in arch-release.yml publish.yml; do
+            gh workflow run "$workflow" --ref "$TAG" || status=1
+          done
+          exit "$status"

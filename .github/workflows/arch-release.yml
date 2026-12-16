@@ -3,6 +3,7 @@ name: Arch release
 # Tags publish. Pull requests run the same pipeline as a dry run:
 # throwaway signing key, no secrets, no release.
 on:
+  workflow_dispatch:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+'] # stable only; prereleases are image-only
   pull_request:
@@ -13,6 +14,7 @@ permissions:
 
 jobs:
   build:
+    if: github.event_name != 'workflow_dispatch' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
     outputs:
       latest: ${{ steps.versions.outputs.latest }}
     # No secrets in this job: it compiles third-party crates.

@@ -10,12 +10,22 @@ Follow the [agent Quick Start](../../README.md#quick-start) to verify the signin
 
 ## RELEASING
 
-Create and push a tag matching `Cargo.toml` and `PKGBUILD` exactly, for example:
+Increase the stable `package.version` in Cargo.toml, update Cargo.lock and
+`pkgver` in PKGBUILD in the same PR. After the Rust workflow checks pass on
+`main`, the release job compares against the pre-push commit and existing stable
+tags. It creates `vX.Y.Z` at the tested SHA only for a new higher version.
+Unchanged versions and existing tags are skipped. No additional secret is needed.
+
+Because GitHub suppresses push triggers for tags created by `GITHUB_TOKEN`, the
+job explicitly dispatches both publishers at the new tag. If a dispatch fails,
+verify the tag SHA and rerun only the missing publisher, e.g.:
 
 ```sh
-git tag v0.1.1
-git push origin v0.1.1
+gh workflow run arch-release.yml --ref vX.Y.Z
+gh workflow run publish.yml --ref vX.Y.Z
 ```
+
+Manual tag pushes still work. Never move an existing release tag.
 
 `arch-release.yml` has two jobs:
 
