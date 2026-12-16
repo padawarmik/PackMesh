@@ -23,7 +23,7 @@ if [[ ! $device =~ ^[a-zA-Z0-9_-]+$ ]]; then
     exit 1
 fi
 printf 'Syncs every 15 minutes report system details and all installed package names, versions, sources and dependency flags to server admins.\n'
-printf 'Pair only with a trusted server. Its admins can enable automatic Arch package installation using existing sudo rights.\n'
+printf 'Pair only with a trusted server. Its admins can enable automatic Arch package installation through the local installer for wheel users.\n'
 packmesh-agent pair "$url" "$device"
 set -C
 printf 'PACKMESH_URL=%s\nPACKMESH_DEVICE=%s\n' "$url" "$device" > "$cfg"

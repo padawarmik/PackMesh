@@ -30,12 +30,22 @@ Old agents ignore modes and can still accept a local `--apply`.
   AUR, Flatpak, file writes, database refresh or system upgrade. Explicit `--apply`
   remains interactive for all changes. Changing modes does not cancel a running transaction.
 
-The Arch package ships a dedicated Pacman configuration and a user service that
-allows `sudo -n` to use **existing** noninteractive privileges. It grants no sudo
-rights. Without authorization, the sync reports remaining gaps without confirming
-Auto and exits with an error. For source installations the same configuration must
-exist at `/usr/share/packmesh/pacman.conf`. Keep repository databases current as
-part of normal full system upgrades. Do not grant unrestricted sudo for this.
+The Arch package starts `packmesh-install.socket` during installation or upgrade
+and on boot. The user timer retains `NoNewPrivileges=yes`. Auto needs no sudo,
+new pairing or local mode switch for existing `wheel` users. Manual `--apply`
+still prompts locally. No sudoers or group membership changes are made.
+
+**Local trust boundary:** every member of `wheel` can directly request installs
+through this socket, even without pairing. Only install this package on systems
+where that group is trusted for this capability. Non-members can still report
+inventory but cannot request automatic installs. A separate root service checks
+names and installed state against local Pacman data, ignores unavailable targets
+and uses `/usr/share/packmesh/pacman.conf` for signed core/extra packages and
+dependencies. Package hooks can execute as root. No URLs, switches or commands
+are accepted. Requests are limited to 64 KiB. If the installer fails, the agent
+reports remaining gaps without confirming Auto and exits with an error.
+Keep repository databases current through normal full system upgrades. A standalone
+source binary without the packaged system service cannot perform Auto installs.
 
 `sync` previews by default. It prints a JSON list of missing packages and reports
 the plan revision and missing names. By default, both preview and apply also send a

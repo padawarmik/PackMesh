@@ -154,7 +154,7 @@ export function compare(
     );
 }
 export const autoScope =
-  "W trybie automatycznym agent może bez potwierdzenia instalować brakujące pakiety tylko z repozytoriów core i extra Arch Linux. Wymaga dostępnego sudo bez pytania o hasło. AUR, Flatpak i pliki wymagają ręcznego zatwierdzenia.";
+  "W trybie automatycznym agent może bez potwierdzenia instalować brakujące pakiety tylko z repozytoriów core i extra Arch Linux. Wymaga systemowego instalatora PackMesh i użytkownika z grupy wheel. AUR, Flatpak i pliki wymagają ręcznego zatwierdzenia.";
 export const legacyWarning =
   "Starsze agenty mogą nie obsługiwać trybów. Zaktualizuj je i sprawdź zgłoszony tryb.";
 

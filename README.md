@@ -13,6 +13,11 @@ You need a running [PackMesh server](#run-a-private-fleet) and a user session
 with systemd. The [prebuilt agent](https://github.com/padawarmik/PackMesh/releases/latest)
 requires neither Rust nor a local checkout.
 
+**Local permissions since 0.3.0:** installing the agent gives all local `wheel`
+members access to a socket for installing missing Arch core/extra packages,
+even without pairing. Only deploy where `wheel` is trusted for this. The timer
+itself runs without privilege escalation; Auto does not use sudo.
+
 ### Install and pair with one command
 
 Run as your regular user in a terminal. The [installer](packaging/arch/install.sh)

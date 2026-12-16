@@ -1,5 +1,7 @@
 #[path = "agent/files.rs"]
 mod files;
+#[path = "agent/installer.rs"]
+mod installer;
 #[path = "agent/inventory.rs"]
 mod inventory;
 #[path = "agent/system.rs"]
@@ -135,7 +137,7 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
     let mut scan = scan_packages(&plan.packages, None)?;
     let automatic = !apply && plan.mode == Mode::Auto;
     let result = if automatic {
-        auto_install(&scan.missing)
+        installer::request(&scan.missing)
     } else {
         Ok(())
     };
@@ -179,47 +181,6 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
         return Err(format!("report failed: {status}").into());
     }
     result
-}
-
-fn auto_install(missing: &Packages) -> Result<()> {
-    if !missing.iter().any(|name| !name.contains(':')) {
-        return Ok(());
-    }
-    // Resolve exact names, not package groups, providers or third-party repos.
-    let mut targets = Vec::new();
-    for line in inventory("pacman", &["-Sl", "core", "extra"])? {
-        let mut fields = line.split_whitespace();
-        if let (Some(repo @ ("core" | "extra")), Some(name)) = (fields.next(), fields.next())
-            && !name.contains(':')
-            && missing.contains(name)
-        {
-            targets.push(format!("{repo}/{name}"));
-        }
-    }
-    if !targets.is_empty()
-        && !Command::new("sudo")
-            .args([
-                "-n",
-                "/usr/bin/pacman",
-                "-S",
-                "--config",
-                "/usr/share/packmesh/pacman.conf",
-                "--needed",
-                "--noconfirm",
-                "--",
-            ])
-            .args(targets)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .status()?
-            .success()
-    {
-        return Err(
-            "automatic Pacman transaction failed; check sudo permissions and repository state"
-                .into(),
-        );
-    }
-    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -294,6 +255,9 @@ const USAGE: &str = "usage: packmesh-agent IP:PORT DEVICE [INVENTORY] | pair URL
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if args == ["install-request"] {
+        return installer::serve();
+    }
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())

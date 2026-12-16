@@ -5,5 +5,6 @@ Description=Sync the published PackMesh device mode and report inventory
 Type=oneshot
 EnvironmentFile=%h/.config/packmesh/agent.env
 ExecStart=%h/.local/bin/packmesh-agent sync ${PACKMESH_URL} ${PACKMESH_DEVICE}
+NoNewPrivileges=yes
 UMask=0077
 StandardInput=null

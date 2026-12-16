@@ -1,0 +1,11 @@
+[Unit]
+Description=PackMesh local package installation requests
+
+[Socket]
+ListenStream=/run/packmesh-install.sock
+SocketUser=root
+SocketGroup=wheel
+SocketMode=0660
+Accept=yes
+MaxConnections=4
+RemoveOnStop=yes

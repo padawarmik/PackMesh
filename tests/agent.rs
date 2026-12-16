@@ -11,8 +11,7 @@ use std::{
 struct Home(PathBuf);
 impl Home {
     fn new() -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("packmesh-test-{:032x}", getrandom::u64().unwrap()));
+        let dir = std::env::temp_dir().join(format!("pm-{:016x}", getrandom::u64().unwrap()));
         fs::create_dir(&dir).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
         Self(dir)
@@ -38,6 +37,7 @@ impl Home {
         }
         let mut child = cmd
             .env_remove("DATABASE_URL")
+            .env("PACKMESH_INSTALL_SOCKET", self.0.join("sock"))
             .env("HOME", &self.0)
             .env("PATH", &self.0)
             .args(args)
@@ -474,48 +474,85 @@ async fn reject_unsafe_origins_redirects_and_writable_config() {
     .unwrap();
 }
 #[tokio::test]
-async fn scheduled_modes_only_auto_install_exact_official_packages() {
+async fn scheduled_modes_only_auto_request_native_packages() {
     use axum::{http::StatusCode, routing::get};
+    use std::{io::Read, os::unix::net::UnixListener};
     for mode in ["read_only", "manual", "auto", "invalid"] {
         let (send, recv) = std::sync::mpsc::channel();
-        let app = router().route("/v1/devices/pc/plan", get(move || async move {
-            Json(json!({"revision": 2, "mode":mode, "packages":["git","third","aur:one","flatpak:org.app.Two"], "files":{"editor":"new"}}))
-        })).route("/v1/devices/pc/report", post(move |Json(body):Json<Value>| async move {
-            send.send(body).unwrap(); StatusCode::NO_CONTENT
-        }));
+        let app = router()
+            .route(
+                "/v1/devices/pc/plan",
+                get(move || async move {
+                    Json(json!({"revision": 2, "mode":mode,
+                    "packages":["git","aur:one","flatpak:org.app.Two"], "files":{"editor":"new"}}))
+                }),
+            )
+            .route(
+                "/v1/devices/pc/report",
+                post(move |Json(body): Json<Value>| async move {
+                    send.send(body).unwrap();
+                    StatusCode::NO_CONTENT
+                }),
+            );
         let url = server(app).await;
         tokio::task::spawn_blocking(move || {
-            let home=Home::new();
+            let home = Home::new();
             for (name, script) in [
-                ("pacman", r#"case $1 in
-                -Sl) printf 'extra git 1\ncustom third 1\n';;
+                (
+                    "pacman",
+                    r#"case $1 in
                 -Qq) if test -f "$HOME/log"; then echo git; fi;;
                 -Q) if test -f "$HOME/log"; then echo 'git 1'; fi;;
-                -Qmq|-Qdq) exit 1;; *) exit 2;; esac"#),
+                -Qmq|-Qdq) exit 1;; *) exit 2;; esac"#,
+                ),
                 ("flatpak", "test \"$1\" = list"),
-                ("sudo", r#"echo "$*" >> "$HOME/log""#),
+                ("sudo", "echo called > \"$HOME/sudo-called\"; exit 1"),
             ] {
-                let path=home.0.join(name);
-                fs::write(&path,format!("#!/bin/sh\n{script}\n")).unwrap();
-                fs::set_permissions(path,fs::Permissions::from_mode(0o700)).unwrap();
+                let path = home.0.join(name);
+                fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
             }
-            assert!(home.agent(&["pair", &url,"pc"]).status.success());
-            let out=home.agent(&["sync", &url,"pc"]);
-            let log=home.0.join("log");
-            if mode=="invalid" {assert!(!out.status.success() && !log.exists() && recv.try_recv().is_err()); return;}
-            assert!(out.status.success(),"{out:?}");
-            let report=recv.try_recv().unwrap();
-            assert_eq!(report["mode"],mode);
-            if mode=="auto" {
-                assert_eq!(fs::read_to_string(&log).unwrap(),"-n /usr/bin/pacman -S --config /usr/share/packmesh/pacman.conf --needed --noconfirm -- extra/git\n");
-                assert_eq!(report["missing"],json!(["aur:one","flatpak:org.app.Two","third"]));
+            let log = home.0.join("log");
+            let socket = UnixListener::bind(home.0.join("sock")).unwrap();
+            let marker = log.clone();
+            let listener = (mode == "auto").then(|| {
+                std::thread::spawn(move || {
+                    let (mut client, _) = socket.accept().unwrap();
+                    let mut request = String::new();
+                    client.read_to_string(&mut request).unwrap();
+                    assert_eq!(request, r#"["git"]"#);
+                    fs::write(marker, "installed").unwrap();
+                    client.write_all(b"OK\n").unwrap();
+                })
+            });
+            assert!(home.agent(&["pair", &url, "pc"]).status.success());
+            let out = home.agent(&["sync", &url, "pc"]);
+            if mode == "invalid" {
+                assert!(!out.status.success() && !log.exists() && recv.try_recv().is_err());
+                return;
+            }
+            assert!(out.status.success(), "{out:?}");
+            let report = recv.try_recv().unwrap();
+            assert_eq!(report["mode"], mode);
+            if mode == "auto" {
+                listener.unwrap().join().unwrap();
+                assert_eq!(report["missing"], json!(["aur:one", "flatpak:org.app.Two"]));
                 fs::remove_file(&log).unwrap();
-                fs::write(home.0.join("sudo"), "#!/bin/sh\nexit 1\n").unwrap();
-                assert!(!home.agent(&["sync", &url,"pc"]).status.success());
+                assert!(!home.agent(&["sync", &url, "pc"]).status.success());
                 let failed = recv.try_recv().unwrap();
                 assert!(failed.get("mode").is_none());
-                assert!(failed["missing"].as_array().unwrap().contains(&json!("git")));
-            } else {assert!(!log.exists());}
-        }).await.unwrap();
+                assert!(
+                    failed["missing"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("git"))
+                );
+            } else {
+                assert!(!log.exists());
+            }
+            assert!(!home.0.join("sudo-called").exists());
+        })
+        .await
+        .unwrap();
     }
 }
