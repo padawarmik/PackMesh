@@ -81,3 +81,19 @@ fn agent_updates_are_separate_from_mode() {
     assert!(!profiles.auto_update("absent"));
     assert!(Profiles::parse(&input.replace("true", "1")).is_err());
 }
+
+#[test]
+fn local_files_are_ids_only_and_never_overlap_inline_files() {
+    let input = r#"{"groups":{},"devices":{"pc":{"groups":[],"local_files":["prefs"],"files":{"editor":"set number"}}}}"#;
+    assert!(
+        Profiles::parse(input)
+            .unwrap()
+            .local_files("pc")
+            .unwrap()
+            .contains("prefs")
+    );
+    for bad in ["../prefs", "editor", "a=b", ""] {
+        assert!(Profiles::parse(&input.replace("prefs", bad)).is_err());
+    }
+    assert!(Profiles::parse(&input.replace(r#"["prefs"]"#, r#"{"prefs":"text"}"#)).is_err());
+}

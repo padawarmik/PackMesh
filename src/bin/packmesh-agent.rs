@@ -102,7 +102,8 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
     }
     let base = origin(url)?;
     let key = format!("{:x}.token", Sha256::digest(format!("{base}/{device}")));
-    if action == "pair" {
+    let provision = action == "provision";
+    if action == "pair" || provision {
         let dir = files::Dir::config(true)?;
         let pair: Credential = response(
             client
@@ -115,7 +116,11 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
         if pair.token.is_empty() || !pair.token.bytes().all(|b| b.is_ascii_graphic()) {
             return Err("invalid token".into());
         }
-        return dir.replace(&key, pair.token.as_bytes());
+        dir.replace(&key, pair.token.as_bytes())?;
+        if !provision {
+            return Ok(());
+        }
+        eprintln!("Paired. Running a preview only.");
     }
     let dir = files::Dir::config(false).map_err(|_| "not paired or unsafe config directory")?;
     dir.lock()?;
@@ -168,6 +173,7 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
     }
     let mut run = Run {
         id: operation,
+        provision,
         failure: "plan_failed",
         ..Default::default()
     };
@@ -201,11 +207,17 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
             .send()
             .await;
     }
+    if provision && outcome.is_ok() {
+        eprintln!(
+            "Refresh the dashboard, review groups, select Manual and publish. Then run packmesh-agent sync {base} {device} --apply"
+        );
+    }
     outcome
 }
 
 #[derive(Default)]
 struct Run {
+    provision: bool,
     id: Option<i64>,
     apply_failed: bool,
     reported: bool,
@@ -221,6 +233,7 @@ async fn sync(
     apply: bool,
     run: &mut Run,
 ) -> Result<()> {
+    let provision = run.provision;
     check_packages(&plan.packages)?;
     for (id, text) in &plan.files {
         if !valid_device(id) || text.len() > 65536 || text.contains('\0') {
@@ -233,16 +246,32 @@ async fn sync(
         }
         plan.mode = Mode::ReadOnly;
     }
+    if plan
+        .local_files
+        .iter()
+        .any(|id| !valid_device(id) || plan.files.contains_key(id))
+    {
+        return Err("invalid local file ID in plan".into());
+    }
     if apply && plan.mode == Mode::ReadOnly {
         return Err("device is read-only".into());
     }
-    let automatic = !apply && plan.mode == Mode::Auto;
+    let automatic = !provision && !apply && plan.mode == Mode::Auto;
     if automatic && plan.rollouts {
         run.failure = "apply_failed";
         upgrade::poll(client, endpoint, token).await?;
     }
     run.failure = "inventory_failed";
     let mut scan = scan_packages(&plan.packages, None)?;
+    if apply || provision {
+        eprintln!(
+            "Revision {}: missing {}; profile files {:?}; local files {:?}",
+            plan.revision,
+            serde_json::to_string(&scan.missing)?,
+            plan.files.keys().collect::<Vec<_>>(),
+            plan.local_files
+        );
+    }
     let mut flatpak_status = None;
     let result = if automatic {
         // The server policy also applies when a group lists the native tool directly.
@@ -273,7 +302,7 @@ async fn sync(
             }
         }
     }
-    if let Err(e) = dir.sync_files(&plan.files, apply) {
+    if let Err(e) = dir.sync_files(&plan.files, &plan.local_files, apply) {
         run.failure = "files_failed";
         run.apply_failed |= apply;
         return Err(e);
@@ -295,20 +324,26 @@ async fn sync(
     if let Some(status) = flatpak_status {
         report["flatpak_status"] = json!(status);
     }
-    if result.is_ok() {
+    if result.is_ok() && !provision {
         report["mode"] = json!(plan.mode);
     }
     if env::var("PACKMESH_REPORT_SYSTEM").as_deref() != Ok("0") {
         // Flatpak-only and empty plans don't require Pacman for comparison.
         let count = scan.pacman_count.or_else(|| pacman().ok().map(|p| p.len()));
         report["system"] = system::summary(count);
+        if provision
+            && let Ok(host) = fs::read_to_string("/proc/sys/kernel/hostname")
+            && packmesh::valid_hostname(host.trim())
+        {
+            report["system"]["hostname"] = json!(host.trim());
+        }
     }
     report["inventory"] = inventory::collect()?;
     if report["system"].is_object() && env::var("PACKMESH_REPORT_HEALTH").as_deref() == Ok("1") {
         health::collect(&mut report);
     }
     // A replacement is not a successful canary until the new binary reports.
-    if let Some(status) = plan.update_status(apply, installer::update_agent) {
+    if !provision && let Some(status) = plan.update_status(apply, installer::update_agent) {
         report["update_status"] = json!(status);
     }
     run.failure = "report_failed";
@@ -347,6 +382,8 @@ struct Plan {
     mode: Mode,
     revision: i64,
     packages: Packages,
+    #[serde(default)]
+    local_files: std::collections::BTreeSet<String>,
     files: std::collections::BTreeMap<String, String>,
 }
 
@@ -441,7 +478,7 @@ fn scan_packages(desired: &Packages, file: Option<&String>) -> Result<Scan> {
     })
 }
 
-const USAGE: &str = "usage: packmesh-agent IP:PORT DEVICE [INVENTORY] | pair URL DEVICE | sync URL DEVICE [--apply] | poll URL DEVICE";
+const USAGE: &str = "usage: packmesh-agent IP:PORT DEVICE [INVENTORY] | pair URL DEVICE | provision URL DEVICE | sync URL DEVICE [--apply] | poll URL DEVICE";
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
@@ -455,7 +492,7 @@ async fn main() -> Result<()> {
         .build()?;
     if args
         .first()
-        .is_some_and(|s| matches!(s.as_str(), "pair" | "sync" | "poll"))
+        .is_some_and(|s| matches!(s.as_str(), "pair" | "provision" | "sync" | "poll"))
     {
         return remote(&client, &args).await;
     }

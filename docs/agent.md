@@ -66,6 +66,27 @@ from an existing stable release, regardless of pairing or dashboard policy.
 The installer checks both signatures against the pinned primary key and local
 trust, then installs only the verified local package without sync repositories.
 
+## Provision a new machine
+
+Upgrade the server and dashboard before using this flow. Start without a timer.
+
+1. Publish an empty read-only device and issue a pairing code. On the machine run
+   `packmesh-agent provision https://mesh.example.org laptop` with the device ID.
+   Enter the code privately. This pairs and previews **without installing**, even
+   in Auto. It reports inventory and, unless `PACKMESH_REPORT_SYSTEM=0`, system
+   facts including the hostname. Ordinary syncs replace that report without
+   hostname. If reporting fails after pairing, the token is already saved.
+2. Refresh and open the device before the next sync. For paired devices with no
+   assigned groups, the editor automatically checks existing groups named
+   `distro-arch-linux`, `hardware-laptop`, `host-work-1`, etc. Exact values come
+   from OS NAME, chassis and hostname, lowercased with whitespace replaced by
+   hyphens. Unknown values never match. These are self-reported hints, not access
+   controls. Review or uncheck them, add other groups and inspect the resulting
+   package plan. Existing assignments are never silently changed.
+3. Choose Manual and publish. Run `packmesh-agent sync https://mesh.example.org laptop --apply`.
+   Review the fetched revision, missing packages and file IDs before approving
+   individual changes. Enable a timer separately if desired.
+
 ## Device modes (0.3.0+)
 
 Upgrade the server and agent package before publishing a mode in the dashboard.
@@ -179,6 +200,19 @@ symlinks and hard-linked files are rejected. Use user-owned paths without group 
 other write access, and UTF-8 files up to 64 KiB. Review the escaped proposed text
 before approving. The agent saves a private sibling `NAME.bak-RANDOM` before atomic
 replacement (0600). To undo, move that backup back over the target.
+
+### Local-only dotfiles
+
+Use `"local_files":["prefs"]` on a device for settings that must never travel
+through the server. Only IDs are stored in the profile and plan. Do not reuse
+an ID in `files`, which still contains plaintext. On each machine stage the
+trusted UTF-8 source at `~/.config/packmesh/dotfiles/prefs` (0600, up to 64 KiB)
+and map it separately in `~/.config/packmesh/dotfiles.json`, for example
+`{"prefs":"myapp/prefs.conf"}`. Use an existing target under `~/.config`;
+do not map it in `files.json`. Keep the staging directory private. Supply or
+refresh the source locally (for example via your own secret manager). The agent
+never uploads it or prints its contents. Inspect it locally before confirming
+the replacement with `sync ... --apply`. The same backup and path checks apply.
 
 ## Optional user timer
 

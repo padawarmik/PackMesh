@@ -59,6 +59,8 @@ struct Device {
     exclude: Packages,
     #[serde(default)]
     files: BTreeMap<String, String>,
+    #[serde(default)]
+    local_files: BTreeSet<String>,
 }
 
 impl Profiles {
@@ -72,6 +74,13 @@ impl Profiles {
                 if !profiles.groups.contains_key(group) {
                     return Err(format!("unknown group {group:?} for {name}"));
                 }
+            }
+            if device
+                .local_files
+                .iter()
+                .any(|id| !valid_device(id) || device.files.contains_key(id))
+            {
+                return Err(format!("invalid local file ID for {name}"));
             }
             for (id, text) in &device.files {
                 if !valid_device(id) || text.len() > 65536 || text.contains('\0') {
@@ -103,6 +112,10 @@ impl Profiles {
 
     pub fn mode(&self, name: &str) -> Option<Mode> {
         self.devices.get(name).map(|d| d.mode)
+    }
+
+    pub fn local_files(&self, name: &str) -> Option<&BTreeSet<String>> {
+        self.devices.get(name).map(|d| &d.local_files)
     }
 
     pub fn files(&self, name: &str) -> Option<&BTreeMap<String, String>> {
@@ -160,4 +173,12 @@ pub fn check_packages(names: &Packages) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+pub fn valid_hostname(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 64
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
 }

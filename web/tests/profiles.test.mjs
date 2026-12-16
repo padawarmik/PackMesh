@@ -162,3 +162,26 @@ test("a projected inventory answers the new profile without claiming a new sync"
   assert.equal(policy.current({...device, paired:false},2),false);
   assert.equal(policy.current({...device, projected:false},2),false);
 });
+
+test("pairing seeds matching groups but leaves final control to the admin", () => {
+  const groups = { "host-work-1": ["git"], "distro-arch-linux": ["git", "vim"],
+    "hardware-laptop": ["steam"], "hardware-unknown": [], "host-other": [], base: [] };
+  const pc = { groups: [], include: ["mpv"], exclude: ["steam"] };
+  const fleet = { groups, devices: { pc } };
+  const report = { name: "pc", paired: true, system: { hostname: "WORK-1", os: "Arch Linux", kind: "laptop" } };
+  const selected = policy.initialGroups(fleet, "pc", report);
+  assert.deepEqual(selected, ["host-work-1", "distro-arch-linux", "hardware-laptop"]);
+  assert.deepEqual(policy.initialGroups(fleet, "pc", { ...report, paired: false }), []);
+  assert.deepEqual(policy.initialGroups(fleet, "pc", { ...report, system: { kind: "unknown" } }), []);
+  pc.groups = selected;
+  assert.deepEqual([...policy.managed(fleet, "pc")].sort(), ["git", "mpv", "vim"]);
+  pc.groups = ["base"];
+  assert.deepEqual(policy.initialGroups(fleet, "pc", report), ["base"]);
+});
+
+test("local dotfiles accept IDs, not content, paths or inline collisions", () => {
+  const check = (local_files) => validate({ groups: {}, devices: { pc: { groups: [], files: { rc: "x" }, local_files } } });
+  check(["prefs"]);
+  for (const value of [{ prefs: "text" }, ["../prefs"], ["rc"]])
+    assert.throws(() => check(value), /local_files/);
+});
