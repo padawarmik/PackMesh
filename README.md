@@ -119,6 +119,18 @@ foreign packages may be local builds, not necessarily AUR. Flatpaks are
 user applications, not system installations. Selections add package **names**
 to a group or device profile, not version pins. Review and publish the profile;
 the target follows its published [device mode](docs/agent.md).
+Import selects explicitly installed packages from the whole report, regardless
+of filters. Review the selection before adding it to the device profile. Comparing
+two inventories shows missing and extra packages relative to the second device,
+version differences, and a suggested group of explicit packages with matching
+sources. Foreign packages require confirmation before mapping them to AUR.
+Use the device list to change mode or attach/detach a group in one revision.
+
+In the group or device editor, submitting a catalog search sends the query to
+archlinux.org and flathub.org via the server (outbound HTTPS). It does not send
+inventory or device details. Results show up to 25 Arch packages and 5 Flathub
+apps, with versions where available. Verified is informational; the agent still
+checks eligibility independently. Selecting a result only edits the draft.
 
 ## Run a private fleet
 

@@ -66,3 +66,11 @@ test("inventory uses an uncached session GET and handles expiration", async (t) 
   assert.equal(opts.cache, "no-store");
   assert.equal(opts.credentials, "same-origin");
 });
+
+test("catalog queries stay on the admin API and cannot inject extra parameters", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 401 }));
+  await assert.rejects(api().catalog("a+b&c"), /sesj/i);
+  const [url, opts] = fetch.mock.calls[0].arguments;
+  assert.equal(url, "/v1/admin/catalog?q=a%2Bb%26c");
+  assert.equal(opts.mode, "same-origin");
+});

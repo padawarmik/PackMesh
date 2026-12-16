@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { api, Conflict } from "./api";
 import { connectionLabels, results, autoWarning, dashboardProfiles, flatpakStatus, legacyWarning, modeLabels, validate, type Profiles, type Device, type Fleet } from "./profiles";
-import { ProfileForm } from "./ProfileForm";
+import { BulkForm, ProfileForm } from "./ProfileForm";
 import { Inventory } from "./Inventory";
 import "./style.css";
 
@@ -72,7 +72,8 @@ type Panel =
   | { kind: "device" | "group"; name?: string }
   | { kind: "revision" | "conflict"; profiles: Profiles; id: number }
   | { kind: "code"; name: string; code: string }
-  | { kind: "json" };
+  | { kind: "json" }
+  | { kind: "bulk" };
 function message(e: unknown) {
   return e instanceof Error ? e.message : "Żądanie nie powiodło się.";
 }
@@ -419,6 +420,7 @@ function Dashboard({
                 </button>)}
                 {!!devices.length && (
                   <>
+                    {admin && <button className="outline" disabled={busy} onClick={() => open({ kind: "bulk" })}>Zmień wiele</button>}
                     <button
                       className="outline"
                       aria-label="Filtruj urządzenia"
@@ -701,11 +703,13 @@ function Dashboard({
                 </div>
               </>
             )}
+            {admin && panel.kind === "bulk" && <BulkForm profiles={profiles} publish={publish} />}
             {admin && (panel.kind === "group" ||
               panel.kind === "device" ||
               panel.kind === "json") && (
               <div hidden={inventory}>
                 <ProfileForm
+                  search={client.catalog}
                   panel={panel}
                   profiles={profiles}
                   publish={publish}

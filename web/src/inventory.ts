@@ -93,3 +93,11 @@ export function stage(
   else draft.groups = { ...draft.groups, [name]: updated };
   return { draft, added, affected, exceptions };
 }
+
+export function explicitSelection(items: Installed[], peer?: Installed[]) {
+  const key = (item: Installed) => identifier(item, true);
+  const common = peer && new Set(peer.filter((p) => !p.dependency).map(key));
+  return new Map(items
+    .filter((p) => !p.dependency && (!common || common.has(key(p))))
+    .map((p) => [p.source === "flatpak" ? key(p) : p.name, p]));
+}

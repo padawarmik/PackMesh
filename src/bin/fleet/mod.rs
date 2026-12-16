@@ -1,3 +1,4 @@
+mod catalog;
 mod oidc;
 mod operations;
 use axum::{
@@ -443,6 +444,7 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .route("/v1/admin/devices/{name}/sync", post(operations::enqueue))
         .route("/v1/admin/events", get(events))
         .route("/v1/admin/state", get(state))
+        .route("/v1/admin/catalog", get(catalog::search))
         .route("/v1/admin/revisions/{id}", get(revision))
         .route("/v1/admin/profiles", put(save))
         .route("/v1/admin/devices/{name}/inventory", get(inventory))
