@@ -19,7 +19,7 @@ jobs:
       latest: ${{ steps.versions.outputs.latest }}
     # No secrets in this job: it compiles third-party crates.
     runs-on: ubuntu-latest
-    container: archlinux:latest
+    container: mirror.gcr.io/library/archlinux:latest
     steps:
       - run: pacman -Syu --noconfirm --needed git base-devel rust pacman-contrib
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (SHA-256 repositories)
@@ -63,7 +63,7 @@ jobs:
   sign-and-publish:
     needs: build
     runs-on: ubuntu-latest
-    container: archlinux:latest
+    container: mirror.gcr.io/library/archlinux:latest
     permissions:
       contents: write
     steps:

@@ -480,6 +480,7 @@ async fn scheduled_modes_only_auto_request_native_packages() {
     for mode in ["read_only", "manual", "auto", "invalid"] {
         let (send, recv) = std::sync::mpsc::channel();
         let app = router()
+            .route("/v1/devices/pc/claim", post(|| async { Json(42) }))
             .route(
                 "/v1/devices/pc/plan",
                 get(move || async move {
@@ -526,7 +527,7 @@ async fn scheduled_modes_only_auto_request_native_packages() {
                 })
             });
             assert!(home.agent(&["pair", &url, "pc"]).status.success());
-            let out = home.agent(&["sync", &url, "pc"]);
+            let out = home.agent(&["poll", &url, "pc"]);
             if mode == "invalid" {
                 assert!(!out.status.success() && !log.exists() && recv.try_recv().is_err());
                 return;
@@ -534,13 +535,16 @@ async fn scheduled_modes_only_auto_request_native_packages() {
             assert!(out.status.success(), "{out:?}");
             let report = recv.try_recv().unwrap();
             assert_eq!(report["mode"], mode);
+            assert_eq!(report["operation_id"], 42);
+            assert_eq!(report["apply_failed"], false);
             if mode == "auto" {
                 listener.unwrap().join().unwrap();
                 assert_eq!(report["missing"], json!(["aur:one", "flatpak:org.app.Two"]));
                 fs::remove_file(&log).unwrap();
-                assert!(!home.agent(&["sync", &url, "pc"]).status.success());
+                assert!(!home.agent(&["poll", &url, "pc"]).status.success());
                 let failed = recv.try_recv().unwrap();
                 assert!(failed.get("mode").is_none());
+                assert_eq!(failed["apply_failed"], true);
                 assert!(
                     failed["missing"]
                         .as_array()

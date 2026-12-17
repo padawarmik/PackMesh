@@ -10,7 +10,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    container: archlinux:latest
+    container: mirror.gcr.io/library/archlinux:latest
     steps:
       # git must exist before checkout, otherwise it falls back to the REST tarball
       - run: pacman -Syu --noconfirm --needed git base-devel rust pacman-contrib

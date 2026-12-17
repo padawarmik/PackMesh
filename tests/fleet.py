@@ -58,7 +58,7 @@ def changed(stream):
 
 
 def subscribe():
-    stream = http.open(Request(origin + events, headers={"Cookie": session}), timeout=5)
+    stream = http.open(Request(origin + events, headers={"Cookie": session}), timeout=15)
     assert stream.headers.get_content_type() == "text/event-stream"
     changed(stream)  # Reconcile changes missed before connection or during reconnect.
     return stream
@@ -70,7 +70,7 @@ api(pair, method="POST", status=401)
 api(pair.removesuffix("/pair"), method="DELETE", status=401)
 api("/v1/admin/revisions/1", status=401)
 for key in ("PACKMESH_OIDC_CLIENT_ID", "PACKMESH_PUBLIC_URL", "PACKMESH_OIDC_ISSUER",
-            "PACKMESH_OIDC_CLIENT_SECRET", "PACKMESH_OIDC_ADMIN_SUBJECTS"):
+            "PACKMESH_OIDC_CLIENT_SECRET", "PACKMESH_OIDC_ADMIN_GROUP", "PACKMESH_OIDC_VIEWER_GROUP"):
     env = os.environ.copy()
     env.pop(key)
     failure = subprocess.run([server, "serve", "0"], env=env, capture_output=True, timeout=5)
@@ -80,7 +80,7 @@ for key in ("PACKMESH_OIDC_CLIENT_ID", "PACKMESH_PUBLIC_URL", "PACKMESH_OIDC_ISS
 for override in ({"PACKMESH_PUBLIC_URL": "http://fleet.example.org"},
                  {"PACKMESH_PUBLIC_URL": origin + "/path"},
                  {"PACKMESH_OIDC_ISSUER": "http://provider.example.org"},
-                 {"PACKMESH_OIDC_ADMIN_SUBJECTS": "*"},
+                 {"PACKMESH_OIDC_ADMIN_GROUP": "*"},
                  {"PACKMESH_BIND": "0.0.0.0"}):
     failure = subprocess.run([server, "serve", "0"], env=dict(os.environ) | override,
                              capture_output=True, timeout=5)
@@ -126,6 +126,19 @@ auth(url, flow, 401)
 auth(origin + pair, session, 403, "POST", {"Origin": origin})
 auth(origin + pair, session, 403, "POST", {"Origin": "https://other.invalid", "X-PackMesh": "1"})
 assert api(state, admin)["user"] == "test-admin"
+assert api(state, admin)["admin"]
+sync_request = pair.removesuffix("pair") + "sync"
+admin_session = session
+url, flow = begin("viewer")
+session = auth(url, flow)["Set-Cookie"].split(";")[0]
+assert not api(state, admin)["admin"]
+with subscribe():
+    for path, verb in [(profiles, "PUT"), (pair, "POST"), (pair.removesuffix("/pair"), "DELETE"), (sync_request, "POST")]:
+        api(path, admin, {}, 403, verb)
+api("/auth/logout", admin, status=204, method="POST")
+api(events, admin, status=401)
+session = admin_session
+api("/metrics", admin, status=404)
 version = api(state, admin)["server_version"]
 assert f'version = "{version}"' in Path("Cargo.toml").read_text().split("[dependencies]")[0]
 api(state, status=401)
@@ -152,6 +165,56 @@ assert plan["revision"] == 1 and not plan["files"]
 assert plan["mode"] == "read_only" and plan["flatpak_auto"] is False
 
 
+def sql(statement):
+    subprocess.run(["docker", "exec", sys.argv[2], "psql", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-c", statement], check=True)
+
+
+def laptop_state():
+    return next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")
+
+
+def metrics():
+    port = os.environ["PACKMESH_METRICS_PORT"]
+    with http.open(f"http://127.0.0.1:{port}/metrics", timeout=5) as response:
+        return response.read().decode()
+
+
+assert laptop_state()["connection"] == "never"
+assert 'last_report_timestamp_seconds{' not in metrics()
+op = api(sync_request, admin, {})
+assert api(sync_request, admin, {}) == op
+api("/v1/devices/desktop/claim", token, {"scheduled": True}, 401)
+assert api(device + "/claim", token, {"scheduled": True}) == op
+assert api(device + "/claim", token, {"scheduled": True}) is None
+assert api(sync_request, admin, {}) == op
+failure = {"operation_id": op, "apply_failed": True, "missing": ["git"], "revision": 1, "agent_version": version}
+api(device + "/report", token, failure, 204)
+first = laptop_state()
+api(device + "/report", token, failure, 204)
+assert laptop_state()["last_seen"] == first["last_seen"]
+history = api(state, admin)["operations"]
+assert all(secret not in json.dumps(history) for secret in [code, token, session])
+assert history[0]["id"] == op and history[0]["result"] == "apply_failed"
+assert history[0]["actor"] == "test-admin" and history[0]["device"] == "laptop"
+assert history[0]["requested_at"] and history[0]["started_at"] and history[0]["finished_at"]
+lines = metrics().splitlines()
+assert not any("git" in line for line in lines)
+for metric, value in [("last_report_timestamp_seconds", int(first["last_seen"])), ("missing_packages", 1),
+                      ("apply_failures_total", 1), ("sync_interval_seconds", 900)]:
+    assert f'packmesh_device_{metric}{{device="laptop"}} {value}' in lines
+assert f'packmesh_device_info{{device="laptop",mode="unknown",agent_version="{version}"}} 1' in lines
+sql("UPDATE device_access SET last_seen=now()-interval '29 minutes'")
+assert laptop_state()["connection"] == "online"
+sql("UPDATE device_access SET last_seen=now()-interval '31 minutes'")
+assert laptop_state()["connection"] == "offline"
+op = api(sync_request, admin, {})
+with subscribe() as stream:
+    sql(f"UPDATE operations SET requested_at=now()-interval '6 minutes' WHERE id={op}")
+    changed(stream)
+assert laptop_state()["operation"]["result"] == "expired"
+print("Operations: roles, SSE, claims, expiry, history, isolated metrics and idempotent retry passed")
+
+
 def reported_mode():
     return next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")["reported_mode"]
 
@@ -166,6 +229,7 @@ with subscribe() as stream:
     changed(stream)
 laptop = next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")
 assert laptop["missing"] == ["git"] and laptop["last_seen"] and laptop["paired"]
+assert laptop["connection"] == "online"
 assert laptop["system"] == system
 assert laptop["agent_version"] is None
 assert laptop["flatpak_status"] is None
@@ -283,10 +347,39 @@ esac
     assert report["revision"] == 5 and report["missing"] == ["firefox", "mpv"]
     assert report["reported_mode"] == "read_only"
     assert report["agent_version"] == version
+    if os.environ.get("BROWSER_TEST") == "1":
+        browser_env = {k: v for k, v in os.environ.items() if not k.startswith("PACKMESH_") and k != "DATABASE_URL"}
+        subprocess.run(["node", "tests/dashboard.cjs", origin, tmp], check=True, env=browser_env)
+    poll = [agent, "poll", origin, "laptop"]
+    assert not subprocess.check_output(poll, env=env)
+    op = api(sync_request, admin, {})
+    assert json.loads(subprocess.check_output(poll, env=env)) == ["firefox", "mpv"]
+    assert laptop_state()["operation"]["id"] == op and laptop_state()["operation"]["result"] == "ok"
+    assert not subprocess.check_output(poll, env=env)
     assert api(inventory, admin)["inventory"] == [
         {"name": "git", "version": "2.50-1", "source": "pacman", "dependency": False}
     ]
+    assert 'pending_updates{device="laptop"}' not in metrics()
+    (Path(tmp) / "timeout").symlink_to("/usr/bin/timeout")
+    for tool, cmd in [("checkupdates", 'test -d "$CHECKUPDATES_DB" || exit 1; echo "git 2.50-1 -> 2.51-1"'), ("arch-audit", "echo git")]:
+        stub = Path(tmp) / tool
+        stub.write_text("#!/bin/sh\n" + cmd + "\n")
+        stub.chmod(0o700)
+    env.update(PACKMESH_REPORT_HEALTH="1", TMPDIR=tmp)
+    subprocess.check_output(sync, env=env)
+    pkg = api(inventory, admin)["inventory"][0]
+    assert pkg["update"] == "2.51-1" and pkg["vulnerable"]
+    assert not list(Path(tmp).glob("packmesh-*"))
+    for metric in ("pending_updates", "vulnerable_packages"):
+        assert "packmesh_device_" + metric + '{device="laptop"} 1\n' in metrics()
+    sql("UPDATE device_access SET last_seen=now()-interval '31 minutes', last_attempt=NULL")
+    pacman.unlink()
+    assert subprocess.run(poll, env=env, capture_output=True).returncode != 0
+    assert laptop_state()["operation"]["result"] == "inventory_failed"
+    assert not subprocess.check_output(poll, env=env)
+    op = api(sync_request, admin, {})
     api(pair.removesuffix("/pair"), admin, status=204, method="DELETE")
+    assert laptop_state()["operation"]["id"] == op and laptop_state()["operation"]["result"] == "access_changed"
     assert subprocess.run(sync, env=env, capture_output=True).returncode != 0
 print("Fleet API and agent: auth, pairing, reporting, revocation, validation and restore passed")
 
@@ -314,7 +407,7 @@ api(rollouts, admin, schedule | {'starts': 1, 'ends': 2}, 400)
 
 
 def claim(i):
-    return api(f'/v1/devices/{names[i]}/claim', tokens[i], {})
+    return api(f'/v1/devices/{names[i]}/rollouts/claim', tokens[i], {})
 
 
 def finish(i, ok=True, status=204):
@@ -327,7 +420,7 @@ def waves():
 
 rid = api(rollouts, admin, schedule)['id']
 api(rollouts, admin, schedule, 409)
-api("/v1/devices/pc5/claim", tokens[1], {}, 401)
+api("/v1/devices/pc5/rollouts/claim", tokens[1], {}, 401)
 api(f"{rollouts}/{rid}", status=401)
 assert not waves()['final'] and claim(1) is None
 finish(1, status=409)

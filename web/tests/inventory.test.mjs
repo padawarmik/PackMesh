@@ -81,3 +81,16 @@ test("group review preserves exclusions, shows exceptions and never replaces an 
   assert.deepEqual(created.draft.groups.tools, ["git"]);
   assert.deepEqual(created.draft.devices, profiles.devices);
 });
+
+test("explicit import skips dependencies and group suggestions require matching sources", () => {
+  const foreign = { ...local, dependency: false };
+  const installed = [git, foreign, app, { ...local, name: "dependency" }];
+  const items = [...inventory.explicitSelection(installed).values()];
+  assert.deepEqual(items, [git, foreign, app]);
+  const target = { kind: "device", name: "desk" };
+  assert.throws(() => inventory.stage(profiles, target, items, false), /AUR/);
+  const draft = inventory.stage(profiles, target, items, true).draft;
+  assert.deepEqual(draft.devices.desk.include, ["vim", "git", "aur:local", "flatpak:org.test.App"]);
+  const peer = [{ ...git, version: "2" }, { ...app, dependency: true }, { ...foreign, source: "pacman" }];
+  assert.deepEqual([...inventory.explicitSelection(installed, peer).values()], [git]);
+});

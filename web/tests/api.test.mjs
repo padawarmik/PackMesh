@@ -77,3 +77,11 @@ test("schedule preserves canary order and loads the matching report", async (t) 
   assert.deepEqual(JSON.parse(opts.body), body);
   assert.equal(fetch.mock.calls[1].arguments[0], "/v1/admin/rollouts/8");
 });
+
+test("catalog queries stay on the admin API and cannot inject extra parameters", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 401 }));
+  await assert.rejects(api().catalog("a+b&c"), /sesj/i);
+  const [url, opts] = fetch.mock.calls[0].arguments;
+  assert.equal(url, "/v1/admin/catalog?q=a%2Bb%26c");
+  assert.equal(opts.mode, "same-origin");
+});

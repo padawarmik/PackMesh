@@ -15,7 +15,27 @@ export type Profiles = {
   groups: Record<string, string[]>;
   devices: Record<string, Profile>;
 };
+export const connectionLabels = {never:"Bez raportu", online:"Online", offline:"Offline"};
+export const results = {
+  queued:"Oczekuje na agenta", running:"W toku", ok:"Zakończono",
+  expired:"Wygasło bez odbioru", timeout:"Przekroczono czas wykonania",
+  access_changed:"Zmieniono dostęp", apply_failed:"Błąd stosowania zmian",
+  plan_failed:"Błąd pobierania lub walidacji planu", inventory_failed:"Błąd odczytu pakietów",
+  files_failed:"Błąd plików", report_failed:"Błąd przesyłania raportu",
+};
+export type Operation = {
+  id: number;
+  device: string | null;
+  actor: string;
+  action: string;
+  requested_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  result: keyof typeof results;
+};
 export type Device = {
+  connection: keyof typeof connectionLabels;
+  operation: Operation | null;
   name: string;
   paired: boolean;
   flatpak_status?: "blocked" | "not_verified" | "failed" | null;
@@ -24,6 +44,9 @@ export type Device = {
   system?: {
     os: string;
     kernel: string;
+    installed_kernel?: string;
+    pending_updates?: number;
+    vulnerable_packages?: number;
     kind: "desktop" | "laptop" | "unknown";
     packages: number | null;
   } | null;
@@ -34,6 +57,8 @@ export type Device = {
 export type Fleet = {
   server_version: string;
   user: string;
+  admin: boolean;
+  operations: Operation[];
   revision: number;
   profiles: Profiles;
   devices: Device[];
@@ -199,4 +224,19 @@ export function dashboardProfiles(revision: number, profiles: Profiles): Profile
 export function applyCommand(origin: string, name: string) {
   if (!/^[A-Za-z0-9_-]+$/.test(name)) return null;
   return `packmesh-agent sync ${origin} ${name} --apply`;
+}
+
+export function bulkEdit(profiles: Profiles, names: string[], mode: Mode | "", group: string, remove: boolean) {
+  if (!names.length || (!mode && !group)) throw Error("Wybierz urządzenia i zmianę.");
+  if (group && !Object.hasOwn(profiles.groups, group)) throw Error("Nieznana grupa.");
+  const draft = structuredClone(profiles);
+  for (const name of names) {
+    if (!Object.hasOwn(draft.devices, name)) throw Error("Nieznane urządzenie.");
+    const device = draft.devices[name];
+    if (mode) device.mode = mode;
+    if (group) device.groups = remove
+      ? device.groups.filter((g) => g !== group)
+      : [...new Set([...device.groups, group])];
+  }
+  return draft;
 }

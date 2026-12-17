@@ -4,6 +4,8 @@ export type Installed = {
   version: string;
   source: "pacman" | "foreign" | "flatpak";
   dependency: boolean;
+  update?: string;
+  vulnerable?: boolean;
 };
 export type Report = {
   last_seen: number | null;
@@ -92,4 +94,12 @@ export function stage(
   if (isDevice) draft.devices[name].include = updated;
   else draft.groups = { ...draft.groups, [name]: updated };
   return { draft, added, affected, exceptions };
+}
+
+export function explicitSelection(items: Installed[], peer?: Installed[]) {
+  const key = (item: Installed) => identifier(item, true);
+  const common = peer && new Set(peer.filter((p) => !p.dependency).map(key));
+  return new Map(items
+    .filter((p) => !p.dependency && (!common || common.has(key(p))))
+    .map((p) => [p.source === "flatpak" ? key(p) : p.name, p]));
 }

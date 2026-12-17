@@ -16,6 +16,7 @@ import {
   Search,
 } from "lucide-react";
 import {
+  connectionLabels,
   compare,
   current,
   managed,
@@ -144,7 +145,7 @@ export function Card({
         </span>
       </span>
       <span>
-        Tryb: {modeLabels[profiles.devices[d.name].mode ?? "read_only"]}
+        {connectionLabels[d.connection]} · Tryb: {modeLabels[profiles.devices[d.name].mode ?? "read_only"]}
         {d.agent_version && ` · Agent v${d.agent_version}`}
       </span>
       <span className="spec">
@@ -155,6 +156,12 @@ export function Card({
         <span>
           <small>Kernel</small>
           <strong>{d.system?.kernel || "—"}</strong>
+          {d.system?.installed_kernel && (
+            <small>
+              Zainstalowany: {d.system.installed_kernel}
+              {d.system.kernel !== d.system.installed_kernel && " · Wymagany restart"}
+            </small>
+          )}
         </span>
         <span>
           <small>W profilu</small>
@@ -163,6 +170,11 @@ export function Card({
           </strong>
         </span>
       </span>
+      {(d.system?.pending_updates != null || d.system?.vulnerable_packages != null) && (
+        <small>
+          Aktualizacje: {d.system.pending_updates ?? "—"} · Pakiety z podatnościami: {d.system.vulnerable_packages ?? "—"}
+        </small>
+      )}
       <span className="foot" title={seen(d)}>
         <RefreshCw />
         {relative(d)}

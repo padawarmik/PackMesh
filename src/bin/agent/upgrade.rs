@@ -24,7 +24,7 @@ struct Outcome {
 pub async fn poll(client: &reqwest::Client, endpoint: &str, token: &str) -> Result<()> {
     let claim: Option<Job> = response(
         client
-            .post(format!("{endpoint}/claim"))
+            .post(format!("{endpoint}/rollouts/claim"))
             .bearer_auth(token)
             .send()
             .await?,

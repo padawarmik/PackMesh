@@ -3,6 +3,7 @@ import { Search } from "lucide-react";
 import { validate, type Fleet, type Profiles } from "./profiles";
 import {
   compareInstalled,
+  explicitSelection,
   stage,
   type Report,
   type Installed,
@@ -64,6 +65,8 @@ function Version({ item, report }: { item?: Installed; report: Report }) {
   return item ? (
     <span>
       <code>{item.version || "—"}</code>
+      {item.update && <small>Aktualizacja: {item.update}</small>}
+      {item.vulnerable && <small className="amber">Znana podatność</small>}
       <small>{sources[item.source]} · {item.dependency ? "Zależność" : "Jawnie"}</small>
     </span>
   ) : report.inventory === null ? (
@@ -133,6 +136,9 @@ function Packages({
   const [diff, setDiff] = useState(false);
   const [limit, setLimit] = useState(100);
   const [selection, setSelection] = useState(new Map<string, Installed>());
+  const [preset, setPreset] = useState("");
+  const common = useMemo(() => first.inventory && second?.inventory
+    ? explicitSelection(first.inventory, second.inventory) : null, [first, second]);
   const rows = useMemo(
     () => compareInstalled(first.inventory, second?.inventory ?? null),
     [first, second],
@@ -151,6 +157,19 @@ function Packages({
     <>
       <Summary name={name} report={first} />
       {second && <Summary name={peer} report={second} />}
+      <div className="row">
+        {!!first.inventory?.some((item) => !item.dependency) && (
+          <button onClick={() => {
+            setPreset(`device:${name}`);
+            setSelection(explicitSelection(first.inventory!));
+          }}>Importuj wszystkie jawne do profilu</button>
+        )}
+        {!!common?.size && (
+          <button onClick={() => { setPreset("new"); setSelection(common); }}>
+            Zaproponuj grupę ze wspólnych jawnych ({common.size})
+          </button>
+        )}
+      </div>
       {!rows.length ? (
         first.inventory?.length === 0 && <p>Lista pakietów jest pusta.</p>
       ) : (
@@ -218,7 +237,7 @@ function Packages({
                   <label className="flex">
                     <input
                       type="checkbox"
-                      disabled={!left}
+                      disabled={!left || !fleet.admin}
                       checked={selection.has(key)}
                       aria-label={`Wybierz ${item.name}`}
                       onChange={(e) => {
@@ -230,6 +249,8 @@ function Packages({
                     />
                     <span>
                       <code>{item.name}</code>
+                      {comparable && !left && <small>Brakujący na {name}</small>}
+                      {comparable && !right && <small>Dodatkowy na {name}</small>}
                       {difference === "source" && <small>Różne źródła</small>}
                       {difference === "version" && (
                         <small className="amber">Różne wersje</small>
@@ -247,11 +268,12 @@ function Packages({
               </button>
             )}
           </div>
-          {!!selection.size && (
+          {fleet.admin && !!selection.size && (
             <Destination
-              key={JSON.stringify([...selection.keys()])}
+              initialTarget={preset}
+              key={JSON.stringify([preset, ...selection.keys()])}
               items={[...selection.values()]}
-              clear={() => setSelection(new Map())}
+              clear={() => { setPreset(""); setSelection(new Map()); }}
               fleet={fleet}
               name={name}
               publish={publish}
@@ -268,11 +290,13 @@ function Destination({
   publish,
   items,
   clear,
+  initialTarget,
 }: Pick<Props, "name" | "fleet" | "publish"> & {
+  initialTarget: string;
   items: Installed[];
   clear: () => void;
 }) {
-  const [target, setTarget] = useState("");
+  const [target, setTarget] = useState(initialTarget);
   const [group, setGroup] = useState("");
   const [allowAur, setAllowAur] = useState(false);
   const [review, setReview] = useState<ReturnType<typeof stage>>();
@@ -366,7 +390,7 @@ function Destination({
               </optgroup>
               <optgroup label="Urządzenia · dodatkowe pakiety">
                 {Object.keys(profiles.devices)
-                  .filter((id) => id !== name)
+                  .filter((id) => id !== name || initialTarget === `device:${name}`)
                   .map((id) => (
                     <option key={id} value={`device:${id}`}>
                       {id}

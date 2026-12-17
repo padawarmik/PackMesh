@@ -43,6 +43,10 @@ const server = createServer(async (req, res) => {
     const now = Math.floor(Date.now()/1000);
     const claims = {iss:issuer, sub:'test-admin', aud:client, nonce:request.get('nonce'), iat:now, exp:now+600};
     const mode = request.get('fixture');
+    if (request.get('scope').split(' ').includes('groups') && mode !== 'outsider') {
+      claims.groups = mode === 'viewer' ? ['readers'] : ['operators'];
+      if (mode === 'viewer') claims.sub = 'test-viewer';
+    }
     const invalid = {outsider:{sub:'unlisted'},nonce:{nonce:random()},issuer:{iss:'https://invalid.example'},
       audience:{aud:'other'},expired:{exp:now-600},azp:{azp:'other'}, future:{iat:now+3600}};
     Object.assign(claims,invalid[mode]);

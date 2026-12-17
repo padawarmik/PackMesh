@@ -17,7 +17,7 @@ export POSTGRES_PASSWORD
 # Keep the server off the network; only the private parent can access the socket.
 mkdir -m 1777 "$work/socket"
 db=$(docker run -d --network none -e POSTGRES_PASSWORD \
-    -v "$work/socket:/var/run/postgresql" postgres:17.7-alpine postgres -c listen_addresses=)
+    -v "$work/socket:/var/run/postgresql" "${POSTGRES_IMAGE:-postgres:17.7-alpine}" postgres -c listen_addresses=)
 export DATABASE_URL="postgresql://postgres:${POSTGRES_PASSWORD}@localhost/postgres?host=$work/socket&sslmode=disable"
 unset POSTGRES_PASSWORD
 for _ in {1..60}; do
@@ -27,11 +27,13 @@ for _ in {1..60}; do
 done
 server=target/debug/packmesh-server
 unset PACKMESH_BIND PACKMESH_WEB_DIR
+if [[ ${BROWSER_TEST:-} == 1 ]]; then export PACKMESH_WEB_DIR=web/dist; fi
 "$server" migrate
 "$server" migrate
 # Keep the runtime and publishing role unable to modify historical snapshots.
 docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -c '
     CREATE ROLE packmesh LOGIN;
+    GRANT SELECT, INSERT, UPDATE ON operations TO packmesh;
     GRANT SELECT, INSERT ON profile_revisions TO packmesh;
     GRANT SELECT, INSERT, UPDATE ON rollout_targets TO packmesh;
     GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO packmesh;
@@ -41,6 +43,9 @@ export PACKMESH_ADMIN_TOKEN
 PACKMESH_ADMIN_TOKEN=$(openssl rand -hex 32)
 # Keep a legacy token in the environment to verify that it cannot authorize requests.
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+export PACKMESH_METRICS_PORT
+PACKMESH_METRICS_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+export PACKMESH_OIDC_ADMIN_GROUP=operators PACKMESH_OIDC_VIEWER_GROUP=readers
 export PACKMESH_PUBLIC_URL="http://127.0.0.1:$port"
 export PACKMESH_OIDC_CLIENT_ID=packmesh-test PACKMESH_OIDC_ADMIN_SUBJECTS=test-admin
 export PACKMESH_OIDC_CLIENT_SECRET PACKMESH_OIDC_ISSUER
@@ -59,7 +64,7 @@ for _ in {1..100}; do
     sleep 0.1
 done
 read -r address <"$work/address"
-python3 tests/fleet.py "$address"
+python3 tests/fleet.py "$address" "$db"
 # Exercise the starter migration twice against an existing fleet, then roll back.
 {
     printf 'BEGIN;\n'
