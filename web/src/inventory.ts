@@ -4,6 +4,8 @@ export type Installed = {
   version: string;
   source: "pacman" | "foreign" | "flatpak";
   dependency: boolean;
+  update?: string;
+  vulnerable?: boolean;
 };
 export type Report = {
   last_seen: number | null;

@@ -1,0 +1,17 @@
+groups:
+  - name: packmesh-package-health
+    rules:
+      - alert: PackMeshVulnerablePackages
+        expr: packmesh_device_vulnerable_packages > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.device }} reported {{ $value }} vulnerable packages'
+      - alert: PackMeshPendingUpdates
+        expr: packmesh_device_pending_updates > 0
+        for: 24h
+        labels:
+          severity: info
+        annotations:
+          summary: '{{ $labels.device }} reported {{ $value }} pending updates'

@@ -142,3 +142,31 @@ requests a sync. Upgrade the server first. Reload the user manager and restart
 the timer after upgrading existing units. A request expires after five minutes
 if not collected. Polls never enable `--apply`; only Auto installs unattended.
 Stop with `systemctl --user disable --now packmesh-agent.timer`.
+
+## Optional Arch package health
+
+Upgrade the server first. Set `PACKMESH_REPORT_HEALTH=1` in the agent environment
+and leave system reporting enabled. This adds external requests on each sync:
+
+- `checkupdates --nocolor` (pacman-contrib and fakeroot) refreshes a private,
+  disposable `CHECKUPDATES_DB`, not the system sync database. It never installs
+  packages. Only updates matching the inventory's installed version are shown.
+- `arch-audit -qq` checks the Arch Security Tracker. Findings count distinct
+  installed package names, not CVEs. Coverage depends on the tracker; do not
+  treat no matches as a security guarantee for derivatives or foreign packages.
+- Installed kernel images are matched by release, then by a unique matching
+  flavour in `/usr/lib/modules`. A mismatch suggests a reboot. Ambiguous or
+  missing images give no recommendation. Flatpaks are not checked.
+
+The inventory shows available versions and flagged packages. Missing tools,
+timeouts or failed queries omit the corresponding count rather than reporting
+zero. Health is off by default to avoid unrequested network traffic.
+
+The existing internal `/metrics` listener (default port 9090) exports both
+counts. It has no application authentication:
+restrict access to Prometheus and never publish this port via the HTTP route.
+`packmesh_device_pending_updates` and `packmesh_device_vulnerable_packages`
+are gauges labelled only by device. They describe the last report, not current
+connectivity. Unavailable checks have no sample. Example rules (not installed)
+are in `deploy/prometheus/package-health.yml`; run `promtool test rules
+package-health.test.yml` in that directory. Review durations before rollout.

@@ -2,6 +2,8 @@
 mod files;
 #[path = "agent/flatpak.rs"]
 mod flatpak;
+#[path = "agent/health.rs"]
+mod health;
 #[path = "agent/installer.rs"]
 mod installer;
 #[path = "agent/inventory.rs"]
@@ -253,6 +255,9 @@ async fn sync(
         report["system"] = system::summary(count);
     }
     report["inventory"] = inventory::collect()?;
+    if report["system"].is_object() && env::var("PACKMESH_REPORT_HEALTH").as_deref() == Ok("1") {
+        health::collect(&mut report);
+    }
     run.failure = "report_failed";
     const MAX_REPORT_BYTES: usize = 8 * 1024 * 1024;
     let body = serde_json::to_vec(&report)?;

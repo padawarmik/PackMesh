@@ -44,6 +44,9 @@ export type Device = {
   system?: {
     os: string;
     kernel: string;
+    installed_kernel?: string;
+    pending_updates?: number;
+    vulnerable_packages?: number;
     kind: "desktop" | "laptop" | "unknown";
     packages: number | null;
   } | null;

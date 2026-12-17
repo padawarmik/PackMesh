@@ -182,11 +182,21 @@ pub(super) async fn fail(
 
 pub(super) async fn metrics(State(pool): State<PgPool>) -> Api<impl IntoResponse> {
     use std::fmt::Write;
-    type MetricRow = (String, Option<i64>, i32, i64, String, String);
+    type MetricRow = (
+        String,
+        Option<i64>,
+        i32,
+        i64,
+        String,
+        String,
+        Option<i64>,
+        Option<i64>,
+    );
     let rows: Vec<MetricRow> = sqlx::query_as(
         "SELECT name,floor(extract(epoch FROM last_seen))::bigint,cardinality(missing),
         (SELECT count(*) FROM operations WHERE device=name AND result='apply_failed'),
-        coalesce(reported_mode,'unknown'),coalesce(agent_version,'unknown')
+        coalesce(reported_mode,'unknown'),coalesce(agent_version,'unknown'),
+        (system_info->>'pending_updates')::bigint, (system_info->>'vulnerable_packages')::bigint
         FROM device_access WHERE token_hash IS NOT NULL ORDER BY name",
     )
     .fetch_all(&pool)
@@ -198,10 +208,12 @@ pub(super) async fn metrics(State(pool): State<PgPool>) -> Api<impl IntoResponse
         ("missing_packages", "gauge"),
         ("apply_failures_total", "counter"),
         ("sync_interval_seconds", "gauge"),
+        ("pending_updates", "gauge"),
+        ("vulnerable_packages", "gauge"),
         ("info", "gauge"),
     ] {
         writeln!(text, "# TYPE packmesh_device_{metric} {kind}").unwrap();
-        for (device, last, missing, failures, mode, version) in &rows {
+        for (device, last, missing, failures, mode, version, pending, vulnerable) in &rows {
             // Names, modes and versions are restricted to safe ASCII at ingestion.
             let mut labels = format!("device=\"{device}\"");
             let value = match metric {
@@ -212,6 +224,14 @@ pub(super) async fn metrics(State(pool): State<PgPool>) -> Api<impl IntoResponse
                 "missing_packages" => i64::from(*missing),
                 "apply_failures_total" => *failures,
                 "sync_interval_seconds" => i64::from(INTERVAL),
+                "pending_updates" => match pending {
+                    Some(n) => *n,
+                    None => continue,
+                },
+                "vulnerable_packages" => match vulnerable {
+                    Some(n) => *n,
+                    None => continue,
+                },
                 _ => {
                     write!(labels, ",mode=\"{mode}\",agent_version=\"{version}\"").unwrap();
                     1
