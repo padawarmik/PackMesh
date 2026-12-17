@@ -356,6 +356,19 @@ esac
     assert api(inventory, admin)["inventory"] == [
         {"name": "git", "version": "2.50-1", "source": "pacman", "dependency": False}
     ]
+    assert 'pending_updates{device="laptop"}' not in metrics()
+    (Path(tmp) / "timeout").symlink_to("/usr/bin/timeout")
+    for tool, cmd in [("checkupdates", 'test -d "$CHECKUPDATES_DB" || exit 1; echo "git 2.50-1 -> 2.51-1"'), ("arch-audit", "echo git")]:
+        stub = Path(tmp) / tool
+        stub.write_text("#!/bin/sh\n" + cmd + "\n")
+        stub.chmod(0o700)
+    env.update(PACKMESH_REPORT_HEALTH="1", TMPDIR=tmp)
+    subprocess.check_output(sync, env=env)
+    pkg = api(inventory, admin)["inventory"][0]
+    assert pkg["update"] == "2.51-1" and pkg["vulnerable"]
+    assert not list(Path(tmp).glob("packmesh-*"))
+    for metric in ("pending_updates", "vulnerable_packages"):
+        assert "packmesh_device_" + metric + '{device="laptop"} 1\n' in metrics()
     sql("UPDATE device_access SET last_seen=now()-interval '31 minutes', last_attempt=NULL")
     pacman.unlink()
     assert subprocess.run(poll, env=env, capture_output=True).returncode != 0

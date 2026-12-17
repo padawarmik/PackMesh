@@ -276,14 +276,23 @@ async fn packages_for_device(
 struct SystemInfo {
     os: String,
     kernel: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    installed_kernel: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pending_updates: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vulnerable_packages: Option<u32>,
     kind: String,
     packages: Option<u32>,
 }
 impl SystemInfo {
     fn valid(&self) -> bool {
         matches!(self.kind.as_str(), "desktop" | "laptop" | "unknown")
+            && self.pending_updates.is_none_or(|n| n <= 25_000)
+            && self.vulnerable_packages.is_none_or(|n| n <= 25_000)
             && [&self.os, &self.kernel]
-                .iter()
+                .into_iter()
+                .chain(self.installed_kernel.as_ref())
                 .all(|s| s.len() <= 100 && !s.chars().any(char::is_control))
     }
 }
@@ -294,6 +303,10 @@ struct InstalledPackage {
     version: String,
     source: String,
     dependency: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    update: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vulnerable: Option<bool>,
 }
 
 fn valid_inventory(items: &[InstalledPackage]) -> bool {
@@ -302,7 +315,12 @@ fn valid_inventory(items: &[InstalledPackage]) -> bool {
     }
     let mut names = Packages::new();
     for item in items {
-        if item.name.len() > 255
+        if item
+            .update
+            .as_ref()
+            .is_some_and(|s| s.is_empty() || s.len() > 256 || s.contains(char::is_control))
+            || (item.source == "flatpak" && (item.update.is_some() || item.vulnerable.is_some()))
+            || item.name.len() > 255
             || item.name.contains(':')
             || item.version.len() > 256
             || item.version.chars().any(char::is_control)

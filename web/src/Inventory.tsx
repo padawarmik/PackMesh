@@ -65,6 +65,8 @@ function Version({ item, report }: { item?: Installed; report: Report }) {
   return item ? (
     <span>
       <code>{item.version || "—"}</code>
+      {item.update && <small>Aktualizacja: {item.update}</small>}
+      {item.vulnerable && <small className="amber">Znana podatność</small>}
       <small>{sources[item.source]} · {item.dependency ? "Zależność" : "Jawnie"}</small>
     </span>
   ) : report.inventory === null ? (

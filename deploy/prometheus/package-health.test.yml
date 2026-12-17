@@ -1,0 +1,26 @@
+rule_files: [package-health.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'packmesh_device_vulnerable_packages{device="laptop"}'
+        values: '2x30 0'
+      - series: 'packmesh_device_pending_updates{device="desktop"}'
+        values: '5x1440'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: PackMeshVulnerablePackages
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: PackMeshVulnerablePackages
+        exp_alerts:
+          - exp_labels: {device: laptop, severity: warning}
+            exp_annotations: {summary: 'laptop reported 2 vulnerable packages'}
+      - eval_time: 31m
+        alertname: PackMeshVulnerablePackages
+        exp_alerts: []
+      - eval_time: 24h
+        alertname: PackMeshPendingUpdates
+        exp_alerts:
+          - exp_labels: {device: desktop, severity: info}
+            exp_annotations: {summary: 'desktop reported 5 pending updates'}
