@@ -15,8 +15,8 @@ source=(packmesh-agent packmesh-setup packmesh-agent.service packmesh-agent.time
 sha256sums=('c6cea2480fc279dfa11bb4f03380a7ede1978f07b191fdf6e44b2269537ff957'
             '5489ee07633818549a2a1f76c8b53ee193b3de7afc4e7355d4534c9ca050e3cd'
             '4ee26ac7acb9d21adaec124da0af18e7cd3c7f1edd4bbeaa7e1a20cfd208552f'
+            'd7514f1194894a39bfc84f8455c6eb05baef96217155328ca71bdac1f6054801'
             '05885b116d218a5590c396ee5f75e65cd92232263ead7dc623a43c25b84ee559'
-            '34ab9898064523dccaf27171e5a12422e127aa7032e439fb08c72dfa7538ff01'
             '1c2559d4f617d3b43e6330517e5bbe8bf1c3897fec1cc4b1ef2b094a539bc19c'
             '0442a491bad58feae587dd467c272a3025faa1a70abf80d46d51e2e7e8453bc9'
             'f004415f8a9a6571c48b04e3c39e72834ac27c6134ace4ee8e9037a7987f995e')
