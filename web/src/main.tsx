@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { api, Conflict } from "./api";
-import { connectionLabels, results, autoWarning, dashboardProfiles, flatpakStatus, legacyWarning, modeLabels, validate, type Profiles, type Device, type Fleet } from "./profiles";
+import { agentReport, connectionLabels, results, autoWarning, dashboardProfiles, flatpakStatus, legacyWarning, modeLabels, validate, type Profiles, type Device, type Fleet } from "./profiles";
 import { BulkForm, ProfileForm } from "./ProfileForm";
 import { Inventory } from "./Inventory";
 import { Rollouts } from "./Rollouts";
@@ -635,7 +635,7 @@ function Dashboard({
                     {seen(selected)}
                   </p>
                   <p>
-                    Wersja agenta: <strong>{selected.agent_version ? `v${selected.agent_version}` : "Brak danych"}</strong>
+                    Ostatni raport: <strong>{agentReport(selected)}</strong>
                     {" · "}Ostatni tryb zgłoszony przez agenta: <strong>{selected.reported_mode
                       ? modeLabels[selected.reported_mode] : "Brak potwierdzenia"}</strong>
                     {selected.paired && !selected.reported_mode && ` · ${legacyWarning}`}

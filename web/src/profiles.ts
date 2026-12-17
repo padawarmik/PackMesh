@@ -6,6 +6,7 @@ export const modeLabels = {
 export type Mode = keyof typeof modeLabels;
 export type Profile = {
   mode?: Mode;
+  auto_update?: boolean;
   groups: string[];
   include?: string[];
   exclude?: string[];
@@ -40,6 +41,7 @@ export type Device = {
   paired: boolean;
   flatpak_status?: "blocked" | "not_verified" | "failed" | null;
   agent_version?: string | null;
+  update_status?: keyof typeof updateLabels | null;
   reported_mode?: Mode | null;
   system?: {
     os: string;
@@ -105,10 +107,12 @@ export function validate(data: unknown): Profiles {
         `Nieprawidłowe urządzenie „${name}”. Sprawdź identyfikator i listę grup w devices.`,
       );
     for (const key of Object.keys(d))
-      if (!["groups", "include", "exclude", "files", "mode"].includes(key))
+      if (!["groups", "include", "exclude", "files", "mode", "auto_update"].includes(key))
         throw Error(`${name}: nieznane pole ${key}.`);
     if ("mode" in d && (typeof d.mode !== "string" || !Object.hasOwn(modeLabels, d.mode)))
       throw Error(`${name}: pole mode musi mieć wartość read_only, manual lub auto.`);
+    if ("auto_update" in d && typeof d.auto_update !== "boolean")
+      throw Error(`${name}: pole auto_update musi mieć wartość true lub false.`);
     for (const group of d.groups)
       if (!Object.hasOwn(data.groups, group))
         throw Error(`${name}: nieznana grupa “${group}”.`);
@@ -181,6 +185,28 @@ export function compare(
           Number(a.states.includes("missing")) || a.name.localeCompare(b.name),
     );
 }
+const updateLabels = {
+  updated: "zaktualizowano",
+  failed: "aktualizacja nie powiodła się",
+  blocked: "niezgodny protokół — stosowanie zmian zablokowane",
+  waiting: "oczekuje na aktualizację",
+  current: "agent aktualny",
+};
+
+export function agentReport({ agent_version, update_status }: Pick<Device, "agent_version" | "update_status">) {
+  const version = agent_version?.replace(/^v/, "");
+  const match = version?.match(/^0\.(\d+)\.(\d+)(-.*)?(?:\+.*)?$/);
+  const [, minor, patch, prerelease] = match ?? [];
+  const legacy = match && (Number(minor) < 7 ||
+    (minor === "7" && (patch === "0" || (patch === "1" && prerelease))));
+  const result = update_status && Object.hasOwn(updateLabels, update_status)
+    ? updateLabels[update_status]
+    : legacy
+      ? "ta wersja nie obsługuje automatycznych aktualizacji. Zaktualizuj agenta ręcznie do wersji co najmniej 0.7.1."
+      : "brak wyniku aktualizacji";
+  return `Agent ${version ? `v${version}` : "(brak wersji)"}: ${result}`;
+}
+
 export const flatpakStatus = {
   blocked: "Flatpak: automatyczna instalacja wyłączona dla grupy server, wykluczenia flatpak lub starszego serwera.",
   not_verified: "Flatpak: brakujące aplikacje nie są dostępne w stabilnym katalogu Flathub Verified dla tej architektury. Wymagają ręcznego zatwierdzenia.",
@@ -191,16 +217,35 @@ export const autoScope =
 export const legacyWarning =
   "Starsze agenty mogą nie obsługiwać trybów. Zaktualizuj je i sprawdź zgłoszony tryb.";
 
+export const updateGuide =
+  "Serwer wybiera jedno urządzenie testowe (canary). Reszta floty z włączoną opcją czeka na udaną synchronizację nowej wersji. Błąd urządzenia testowego wstrzymuje tę wersję.";
+
 export function autoWarning({ devices }: Profiles) {
   const names = Object.keys(devices).filter((name) => devices[name].mode === "auto");
-  if (!names.length) return null;
-  return `Tryb automatyczny: ${names.join(", ")}
-
-${autoScope}
-${legacyWarning}
-
-Opublikować profile?`;
+  const updates = Object.keys(devices).filter((name) => devices[name].auto_update);
+  const warnings = [];
+  if (names.length)
+    warnings.push(`Tryb automatyczny: ${names.join(", ")}\n\n${autoScope}\n${legacyWarning}`);
+  if (updates.length)
+    warnings.push(`Automatyczne aktualizacje agenta: ${updates.join(", ")}\n${updateGuide}`);
+  return warnings.length ? `${warnings.join("\n\n")}\n\nOpublikować profile?` : null;
 }
+
+export function formPackages(data: FormData, key: string) {
+  return [...new Set(String(data.get(key) ?? "").split(/[\s,]+/).filter(Boolean))];
+}
+
+export function deviceFromForm(data: FormData, device?: Profile): Profile {
+  return {
+    ...device,
+    mode: data.get("mode") as Mode,
+    auto_update: data.has("auto_update"),
+    groups: data.getAll("groups").map(String),
+    include: formPackages(data, "include"),
+    exclude: formPackages(data, "exclude"),
+  };
+}
+
 export function availableTemplates(groups: Profiles["groups"]) {
   const templates: Profiles["groups"] = {
     base: ["git", "curl", "vim", "less", "man-db"],

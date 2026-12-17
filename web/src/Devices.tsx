@@ -16,6 +16,7 @@ import {
   Search,
 } from "lucide-react";
 import {
+  agentReport,
   connectionLabels,
   compare,
   current,
@@ -146,8 +147,8 @@ export function Card({
       </span>
       <span>
         {connectionLabels[d.connection]} · Tryb: {modeLabels[profiles.devices[d.name].mode ?? "read_only"]}
-        {d.agent_version && ` · Agent v${d.agent_version}`}
       </span>
+      <small>{agentReport(d)}</small>
       <span className="spec">
         <span>
           <small>System</small>
@@ -220,6 +221,7 @@ export function Reports({ fleet, more }: { fleet: Fleet; more?: () => void }) {
                   ? `brakuje: ${d.missing.join(", ")}`
                   : status(d, fleet.revision)}
                 {d.revision !== null && ` · #${d.revision}`}
+                <br />{agentReport(d)}
               </div>
               <time title={seen(d)}>{more ? relative(d) : seen(d)}</time>
             </div>

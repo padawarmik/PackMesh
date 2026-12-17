@@ -185,7 +185,7 @@ async fn sync(
     endpoint: &str,
     token: &str,
     dir: &files::Dir,
-    plan: Plan,
+    mut plan: Plan,
     apply: bool,
     run: &mut Run,
 ) -> Result<()> {
@@ -194,6 +194,12 @@ async fn sync(
         if !valid_device(id) || text.len() > 65536 || text.contains('\0') {
             return Err("invalid file in plan".into());
         }
+    }
+    if plan.protocol != Some(1) {
+        if apply {
+            return Err("unsupported server protocol: apply disabled".into());
+        }
+        plan.mode = Mode::ReadOnly;
     }
     if apply && plan.mode == Mode::ReadOnly {
         return Err("device is read-only".into());
@@ -264,6 +270,10 @@ async fn sync(
     if report["system"].is_object() && env::var("PACKMESH_REPORT_HEALTH").as_deref() == Ok("1") {
         health::collect(&mut report);
     }
+    // A replacement is not a successful canary until the new binary reports.
+    if let Some(status) = plan.update_status(apply, installer::update_agent) {
+        report["update_status"] = json!(status);
+    }
     run.failure = "report_failed";
     const MAX_REPORT_BYTES: usize = 8 * 1024 * 1024;
     let body = serde_json::to_vec(&report)?;
@@ -287,6 +297,9 @@ async fn sync(
 
 #[derive(Deserialize)]
 struct Plan {
+    protocol: Option<u64>,
+    server_version: Option<String>,
+    auto_update: Option<bool>,
     #[serde(default)]
     rollouts: bool,
     #[serde(default)]
@@ -298,6 +311,40 @@ struct Plan {
     revision: i64,
     packages: Packages,
     files: std::collections::BTreeMap<String, String>,
+}
+
+impl Plan {
+    fn update_status(
+        &self,
+        apply: bool,
+        install: impl FnOnce(&str) -> io::Result<()>,
+    ) -> Option<&'static str> {
+        if self.protocol != Some(1) {
+            return Some("blocked");
+        }
+        if apply {
+            return None;
+        }
+        let authorized = self.auto_update?;
+        let version = self.server_version.as_deref().unwrap_or_default();
+        let Ok(target) = semver::Version::parse(version) else {
+            return Some("failed");
+        };
+        if !target.pre.is_empty() || !target.build.is_empty() {
+            return Some("failed");
+        }
+        if target <= semver::Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo version") {
+            return Some("current");
+        }
+        if !authorized {
+            return Some("waiting");
+        }
+        Some(if install(version).is_ok() {
+            "updated"
+        } else {
+            "failed"
+        })
+    }
 }
 
 fn inventory(program: &str, args: &[&str]) -> Result<Packages> {
@@ -423,4 +470,43 @@ fn install(package: &str) -> Command {
     let mut cmd = Command::new(bin);
     cmd.args(args);
     cmd
+}
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_newer_authorized_stable_target_reaches_the_installer() {
+        let mut plan: Plan = serde_json::from_value(
+            json!({"revision": 1,"packages":[],"files":{},"protocol":1,"server_version":"99.10.0"}),
+        )
+        .unwrap();
+        let deny = |_: &str| -> io::Result<()> { panic!("unexpected update") };
+        assert_eq!(plan.update_status(false, deny), None);
+        plan.auto_update = Some(false);
+        assert_eq!(plan.update_status(false, deny), Some("waiting"));
+        plan.auto_update = Some(true);
+        assert_eq!(plan.update_status(true, deny), None);
+        assert_eq!(
+            plan.update_status(false, |s| {
+                assert_eq!(s, "99.10.0");
+                Ok(())
+            }),
+            Some("updated")
+        );
+        assert_eq!(
+            plan.update_status(false, |_| Err(io::Error::other("install failed"))),
+            Some("failed")
+        );
+        for version in ["0.1.0", env!("CARGO_PKG_VERSION")] {
+            plan.server_version = Some(version.into());
+            assert_eq!(plan.update_status(false, deny), Some("current"));
+        }
+        for version in ["99.0.0-rc.1", "99.0.0+build", "99.0.0/extra", ""] {
+            plan.server_version = Some(version.into());
+            assert_eq!(plan.update_status(false, deny), Some("failed"));
+        }
+        plan.protocol = None;
+        assert_eq!(plan.update_status(false, deny), Some("blocked"));
+    }
 }

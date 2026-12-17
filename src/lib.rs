@@ -23,6 +23,8 @@ pub struct Profiles {
 #[serde(deny_unknown_fields)]
 struct Device {
     #[serde(default)]
+    auto_update: bool,
+    #[serde(default)]
     mode: Mode,
     groups: BTreeSet<String>,
     #[serde(default)]
@@ -61,6 +63,10 @@ impl Profiles {
 
     pub fn devices(&self) -> impl Iterator<Item = &str> {
         self.devices.keys().map(String::as_str)
+    }
+
+    pub fn auto_update(&self, name: &str) -> bool {
+        self.devices.get(name).is_some_and(|d| d.auto_update)
     }
 
     pub fn flatpak_auto(&self, name: &str) -> bool {

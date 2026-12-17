@@ -174,7 +174,9 @@ pub(super) async fn fail(
     ) {
         return Err(INVALID);
     }
-    finish(&mut tx, &name, r.operation_id, &r.reason).await?;
+    if finish(&mut tx, &name, r.operation_id, &r.reason).await? {
+        updates::observe(&mut tx, &name, None, None, true).await?;
+    }
     tx.commit().await.map_err(|_| DB)?;
     f.changes.send_replace(());
     Ok(Status::NO_CONTENT)

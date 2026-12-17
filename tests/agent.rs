@@ -172,7 +172,7 @@ async fn dry_run_reports_missing_and_summary_without_installing() {
         }
         assert_eq!(
             report,
-            json!({"revision":17,"agent_version":env!("CARGO_PKG_VERSION"),"mode":"read_only","missing":["aur:need","flatpak:org.app.Missing","vim"]})
+            json!({"revision":17,"update_status":"blocked","agent_version":env!("CARGO_PKG_VERSION"),"mode":"read_only","missing":["aur:need","flatpak:org.app.Missing","vim"]})
         );
         assert!(!format!("{out:?}").contains("private-content"));
         assert!(
@@ -187,12 +187,16 @@ async fn dry_run_reports_missing_and_summary_without_installing() {
 }
 
 async fn empty_plan() -> (String, std::sync::mpsc::Receiver<Value>) {
+    reporting_plan(json!({"revision": 1, "packages": [], "files": {}})).await
+}
+
+async fn reporting_plan(plan: Value) -> (String, std::sync::mpsc::Receiver<Value>) {
     use axum::{http::StatusCode, routing::get};
     let (send, recv) = std::sync::mpsc::channel();
     let app = router()
         .route(
             "/v1/devices/pc/plan",
-            get(|| async { Json(json!({"revision": 1, "packages": [], "files": {}})) }),
+            get(move || async move { Json(plan) }),
         )
         .route(
             "/v1/devices/pc/report",
@@ -259,7 +263,7 @@ async fn every_sync_includes_full_inventory() {
 -Qdq) echo git;;
 *) exit 2;;
 esac"#);
-        let mut expected = json!({"revision":1,"agent_version":env!("CARGO_PKG_VERSION"),"mode":"read_only","missing":[],"inventory":[
+        let mut expected = json!({"revision":1,"update_status":"blocked","agent_version":env!("CARGO_PKG_VERSION"),"mode":"read_only","missing":[],"inventory":[
             {"name":"git","version":"2:1-1","source":"pacman","dependency":true},
             {"name":"private","version":"3","source":"foreign","dependency":false}
         ]});
@@ -301,13 +305,13 @@ async fn unavailable_inventory_never_sends_an_incomplete_report() {
 #[tokio::test]
 async fn apply_only_approved_items_and_back_up_mapped_files() {
     use axum::{http::StatusCode, routing::get};
-    for mode in ["read_only", "manual"] {
+    for mode in ["read_only", "manual", "legacy"] {
         let app = router()
             .route(
                 "/v1/devices/pc/plan",
                 get(move || async move {
                     Json(json!({
-                        "revision": 9, "mode":mode,
+                        "revision": 9, "protocol":if mode=="legacy" {0} else {1}, "mode":if mode=="legacy" {"manual"} else {mode},
                         "packages": ["git","aur:one","flatpak:org.app.Two"],
                         "files": {"editor":"new","ignored":"secret"}
                     }))
@@ -378,7 +382,7 @@ echo "${0##*/} $*" >> "$HOME/log"
         assert!(!result.status.success());
         return;
     }
-    if mode == "read_only" {
+    if mode != "manual" {
         assert!(!result.status.success());
         assert!(!home.0.join("log").exists());
         assert_eq!(fs::read_to_string(target).unwrap(), "old");
@@ -477,14 +481,14 @@ async fn reject_unsafe_origins_redirects_and_writable_config() {
 async fn scheduled_modes_only_auto_request_native_packages() {
     use axum::{http::StatusCode, routing::get};
     use std::{io::Read, os::unix::net::UnixListener};
-    for mode in ["read_only", "manual", "auto", "invalid"] {
+    for mode in ["read_only", "manual", "auto", "invalid", "future", "legacy"] {
         let (send, recv) = std::sync::mpsc::channel();
         let app = router()
             .route("/v1/devices/pc/claim", post(|| async { Json(42) }))
             .route(
                 "/v1/devices/pc/plan",
                 get(move || async move {
-                    Json(json!({"revision": 2, "mode":mode,
+                    Json(json!({"revision": 2, "protocol":match mode {"future"=>json!(2),"legacy"=>Value::Null,_=>json!(1)}, "mode":if matches!(mode,"future"|"legacy") {"auto"} else {mode},
                     "packages":["git","aur:one","flatpak:org.app.Two"], "files":{"editor":"new"}}))
                 }),
             )
@@ -534,6 +538,12 @@ async fn scheduled_modes_only_auto_request_native_packages() {
             }
             assert!(out.status.success(), "{out:?}");
             let report = recv.try_recv().unwrap();
+            if matches!(mode, "future" | "legacy") {
+                assert_eq!(report["update_status"], "blocked");
+                assert_eq!(report["mode"], "read_only");
+                assert!(!log.exists());
+                return;
+            }
             assert_eq!(report["mode"], mode);
             assert_eq!(report["operation_id"], 42);
             assert_eq!(report["apply_failed"], false);
@@ -588,7 +598,7 @@ async fn automatic_flatpaks_require_verified_exact_stable_refs_and_an_eligible_p
                         packages.push("flatpak");
                     }
                     Json(
-                        json!({"revision": 1, "mode":mode, "flatpak_auto":scenario!="server",
+                        json!({"revision": 1, "protocol":1, "mode":mode, "flatpak_auto":scenario!="server",
                         "packages":packages, "files":{}}),
                     )
                 }),
@@ -679,4 +689,37 @@ install) echo "$*" >> "$HOME/install";;
             assert_eq!(report["flatpak_status"], "failed");
         }
     }
+}
+#[tokio::test]
+async fn read_only_self_update_reports_running_version_until_next_sync() {
+    use std::{io::Read, os::unix::net::UnixListener};
+    let (url, recv) = reporting_plan(json!({"revision":1,"packages":[],"files":{},"protocol":1,
+        "mode":"read_only","auto_update":true,"server_version":"99.10.0"}))
+    .await;
+    tokio::task::spawn_blocking(move || {
+        let home = Home::new();
+        let path = home.0.join("pacman");
+        fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(home.agent(&["pair", &url, "pc"]).status.success());
+        let socket = UnixListener::bind(home.0.join("sock")).unwrap();
+        let listener = std::thread::spawn(move || {
+            let (mut client, _) = socket.accept().unwrap();
+            let mut request = String::new();
+            client.read_to_string(&mut request).unwrap();
+            assert_eq!(request, r#"{"update_agent":"99.10.0"}"#);
+            client.write_all(b"OK\n").unwrap();
+        });
+        for status in ["updated", "failed"] {
+            let out = home.agent(&["sync", &url, "pc"]);
+            assert!(out.status.success(), "{out:?}");
+            let report = recv.try_recv().unwrap();
+            assert_eq!(report["mode"], "read_only");
+            assert_eq!(report["update_status"], status);
+            assert_eq!(report["agent_version"], env!("CARGO_PKG_VERSION"));
+        }
+        listener.join().unwrap();
+    })
+    .await
+    .unwrap();
 }

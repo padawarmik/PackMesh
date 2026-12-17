@@ -2,6 +2,45 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as policy from "../src/profiles.ts";
 import { validate } from "../src/profiles.ts";
+test("JSON import validates independent agent updates and bulk edits preserve them", () => {
+  const profile = (auto_update) => ({ groups: {}, devices: { box: { groups: [], mode: "read_only", auto_update } } });
+  for (const value of [true, false]) {
+    const imported = validate(JSON.parse(JSON.stringify(profile(value))));
+    assert.equal(policy.bulkEdit(imported, ["box"], "auto", "", false).devices.box.auto_update, value);
+  }
+  for (const value of [null, "false", 1, []])
+    assert.throws(() => validate(profile(value)), /auto_update.*true.*false/);
+});
+test("read-only agent update opt-in warns before rollout and can be reverted", () => {
+  const data = new FormData();
+  data.set("mode", "read_only");
+  const old = { groups: [], files: { shell: "test" } };
+  assert.equal(policy.deviceFromForm(data, old).auto_update, false);
+  data.set("auto_update", "on");
+  const box = policy.deviceFromForm(data, old);
+  assert.equal(box.mode, "read_only");
+  assert.equal(box.auto_update, true);
+  assert.deepEqual(box.files, old.files);
+  const warning = policy.autoWarning({ groups: {}, devices: { box } });
+  assert.match(warning, /box/);
+  assert.match(warning, /canary.*flot/);
+  data.delete("auto_update");
+  assert.equal(policy.deviceFromForm(data, box).auto_update, false);
+});
+test("last agent report distinguishes protocol blocks, old agents and missing results", () => {
+  for (const [update_status, message] of Object.entries({
+    updated: /zaktualizowano/, failed: /nie powiodła/, blocked: /niezgodny protokół.*zablokowane/,
+    waiting: /oczekuje/, current: /aktualny/,
+  })) {
+    const report = policy.agentReport({ agent_version: "0.7.1", update_status });
+    assert.match(report, /v0\.7\.1/);
+    assert.match(report, message);
+  }
+  for (const agent_version of ["0.6.99", "0.7.0", "0.7.1-rc.1"])
+    assert.match(policy.agentReport({ agent_version }), /nie obsługuje.*ręcznie/);
+  for (const agent_version of ["0.7.1", "0.10.0", "1.0.0", null])
+    assert.match(policy.agentReport({ agent_version }), /brak wyniku/);
+});
 const profiles = {
   groups: { base: ["git"] },
   devices: { desktop: { groups: ["base"], files: { shell: "a\nb" } } },
