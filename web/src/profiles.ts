@@ -187,7 +187,7 @@ export const flatpakStatus = {
   failed: "Flatpak: instalacja nie powiodła się. Sprawdź dziennik usługi packmesh-agent na urządzeniu.",
 };
 export const autoScope =
-  "Agent może instalować brakujące pakiety z core i extra Arch Linux (instalator PackMesh i grupa wheel) oraz stabilne aplikacje Flathub Verified dla bieżącego użytkownika. Jeśli trzeba, zainstaluje też Flatpak. Grupa server lub wykluczenie flatpak blokuje tę automatyzację. AUR i pliki wymagają ręcznego zatwierdzenia.";
+  "Agent może instalować brakujące pakiety z core i extra Arch Linux (instalator PackMesh i grupa wheel) oraz stabilne aplikacje Flathub Verified dla bieżącego użytkownika. Jeśli trzeba, zainstaluje też Flatpak. Grupa server lub wykluczenie flatpak blokuje tę automatyzację. AUR i pliki wymagają ręcznego zatwierdzenia. Pełne aktualizacje systemu wymagają osobnego harmonogramu i lokalnego okna serwisowego.";
 export const legacyWarning =
   "Starsze agenty mogą nie obsługiwać trybów. Zaktualizuj je i sprawdź zgłoszony tryb.";
 

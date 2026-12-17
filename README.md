@@ -93,6 +93,7 @@ in the dashboard to allow interactive changes or automatic Arch core/extra insta
 Flathub Verified apps and the Flatpak tool may now install at the next sync.
 The `server` group or a `flatpak` exclusion blocks automatic Flatpak setup and apps.
 See [device modes](docs/agent.md#device-modes-030) for privileges and rollout.
+Full system upgrades require separate [maintenance windows and canary rollouts](docs/rollouts.md).
 
 **Update:** use `sudo pacman -Syu` with the repository enabled, or repeat the
 one-time install with a newer signed package. **Remove:** revoke the device in
@@ -165,7 +166,7 @@ Enable authorization code flow with S256 PKCE, `openid` scope and RS256-signed
 ID tokens. See [provider setup](docs/deployment.md#configure-openid-connect).
 
 Use a dedicated database. Run migrations with schema privileges. The runtime
-role needs read/insert on `profile_revisions`, sequence usage, read/insert/update on `operations` and read/write/delete on `device_access`. Do not run as a DB superuser.
+role needs read/insert on `profile_revisions`, sequence usage (including `rollout_id`), read/insert/update on `operations` and `rollout_targets` and read/write/delete on `device_access`. Do not run as a DB superuser.
 
 ```sh
 target/debug/packmesh-server migrate

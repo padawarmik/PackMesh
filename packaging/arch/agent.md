@@ -27,8 +27,19 @@ Old agents ignore modes and can still accept a local `--apply`.
 - `auto` lets the server initiate installations on ordinary syncs, including the
   first sync after pairing. Trust the server and its admins accordingly. Only exact
   missing Arch core/extra names, their dependencies and eligible Flatpaks (below)
-  are installed. No automatic AUR, file writes, database refresh or system upgrade. Explicit `--apply`
+  are installed. No automatic AUR or file writes. Explicit `--apply`
   remains interactive for all changes. Changing modes does not cancel a running transaction.
+
+### Separately scheduled system upgrades
+
+Auto alone does not refresh databases or upgrade the system. An administrator
+can schedule full upgrades for paired Auto devices. The installer also requires
+a local window in `/etc/packmesh/maintenance.json` (integer Unix seconds
+`starts` inclusive and `ends` exclusive; protect this file and directory as root).
+During this window wheel members can directly request `pacman -Syu --noconfirm`
+with `/etc/pacman.conf`, including all enabled system repositories and hooks.
+The installer takes a snapshot first when Snapper has a root configuration.
+Review `docs/rollouts.md` in the repository before enabling this capability.
 
 ### Automatic Flatpaks (0.3.2+)
 

@@ -1,6 +1,7 @@
 mod catalog;
 mod oidc;
 mod operations;
+mod rollouts;
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -261,7 +262,7 @@ async fn authorized(f: &Fleet, h: &HeaderMap, name: &str) -> Api<(i64, Profiles,
 async fn plan(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) -> Api<Json<Value>> {
     let (revision, profiles, packages) = authorized(&f, &h, &name).await?;
     Ok(Json(
-        json!({"revision":revision,"operations":true,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":profiles.flatpak_auto(&name),"files":profiles.files(&name)}),
+        json!({"revision":revision,"operations":true,"rollouts":true,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":profiles.flatpak_auto(&name),"files":profiles.files(&name)}),
     ))
 }
 async fn packages_for_device(
@@ -434,7 +435,7 @@ async fn report(
     Ok(Status::NO_CONTENT)
 }
 async fn health(State(f): State<Fleet>) -> Api<Status> {
-    sqlx::query("SELECT device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status FROM device_access, profile_revisions, operations LIMIT 0")
+    sqlx::query("SELECT device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status FROM device_access, profile_revisions, operations, rollout_targets LIMIT 0")
         .execute(&f.pool)
         .await
         .map_err(|_| DB)?;
@@ -459,6 +460,8 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
     let listener = tokio::net::TcpListener::bind((bind, metrics_port)).await?;
     tokio::spawn(operations::sweep(fleet.clone()));
     let admin = Router::new()
+        .route("/v1/admin/rollouts", post(rollouts::schedule))
+        .route("/v1/admin/rollouts/{id}", get(rollouts::report))
         .route("/v1/admin/devices/{name}/sync", post(operations::enqueue))
         .route("/v1/admin/events", get(events))
         .route("/v1/admin/state", get(state))
@@ -482,6 +485,8 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .route("/auth/callback", get(oidc::callback))
         .route("/v1/pair", post(pair))
         .route("/v1/devices/{name}/packages", get(packages_for_device))
+        .route("/v1/devices/{name}/rollouts/claim", post(rollouts::claim))
+        .route("/v1/devices/{name}/rollouts/{id}", post(rollouts::finish))
         .route("/v1/devices/{name}/plan", get(plan))
         .route(
             "/v1/devices/{name}/report",

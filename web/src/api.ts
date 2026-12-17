@@ -1,5 +1,9 @@
 import type { Report } from "./inventory";
 import type { Fleet, Profiles } from "./profiles";
+export type Rollout = {
+  id: number; starts: number; ends: number; final: boolean;
+  waves: {wave: number; final: boolean; devices: {device: string; status: string; snapshot: number | null}[]}[];
+};
 export class Conflict extends Error {}
 export function api(onUnauthorized?: () => void) {
   async function request<T>(
@@ -36,6 +40,9 @@ export function api(onUnauthorized?: () => void) {
     return response.status === 204 ? (undefined as T) : response.json();
   }
   return {
+    schedule: (body: {starts: number; ends: number; devices: string[]}) =>
+      request<{id: number}>("/v1/admin/rollouts", "POST", body),
+    rollout: (id: number) => request<Rollout>(`/v1/admin/rollouts/${id}`),
     logout: () => request<void>("/auth/logout", "POST"),
     state: () => request<Fleet>("/v1/admin/state"),
     catalog: (q: string) => request<Catalog>(`/v1/admin/catalog?q=${encodeURIComponent(q)}`),

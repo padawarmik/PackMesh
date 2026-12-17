@@ -66,6 +66,17 @@ test("inventory uses an uncached session GET and handles expiration", async (t) 
   assert.equal(opts.cache, "no-store");
   assert.equal(opts.credentials, "same-origin");
 });
+test("schedule preserves canary order and loads the matching report", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ id: 8 }));
+  const body = { starts: 11, ends: 22, devices: ["pc2", "pc1"] };
+  const { id } = await api().schedule(body);
+  await api().rollout(id);
+  const [path, opts] = fetch.mock.calls[0].arguments;
+  assert.equal(path, "/v1/admin/rollouts");
+  assert.equal(opts.method, "POST");
+  assert.deepEqual(JSON.parse(opts.body), body);
+  assert.equal(fetch.mock.calls[1].arguments[0], "/v1/admin/rollouts/8");
+});
 
 test("catalog queries stay on the admin API and cannot inject extra parameters", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 401 }));

@@ -1073,3 +1073,25 @@ dialog:has(.inventory) {
   overflow-wrap: anywhere;
   color: var(--mint);
 }
+.rollouts {
+  padding: 14px 18px;
+  overflow-wrap: anywhere;
+}
+.rollouts summary {
+  cursor: pointer;
+}
+.rollouts p {
+  margin: 12px 0;
+  color: var(--muted);
+}
+.rollouts input {
+  display: block;
+  max-width: 100%;
+  padding: 9px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.rollouts .row {
+  align-items: end;
+}
