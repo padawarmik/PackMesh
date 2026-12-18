@@ -19,7 +19,7 @@ fn allow_agent_update(apt: bool) -> io::Result<()> {
 }
 
 pub fn update_agent(version: &str) -> io::Result<()> {
-    allow_agent_update(packmesh::Platform::detect()?.is_apt())?;
+    allow_agent_update(super::platform()?.is_apt())?;
     agent_update::update_agent(version)
 }
 
@@ -45,7 +45,7 @@ pub(super) fn send(payload: &[u8], timeout: u64) -> Result<UnixStream> {
 }
 
 pub fn request(missing: &Packages) -> Result<()> {
-    let apt = packmesh::Platform::detect()?.is_apt();
+    let apt = super::platform()?.is_apt();
     let packages: Vec<_> = missing.iter().filter(|name| native(name, apt)).collect();
     if packages.is_empty() {
         return Ok(());
