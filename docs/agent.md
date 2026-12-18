@@ -15,6 +15,14 @@ Do not put it in command arguments or unit files. Pairing stores a 0600 token un
 `~/.config/packmesh/`, named by a hash of the origin and device. Re-pair with a fresh
 code after revocation. Keep this directory private; do not sync it between machines.
 
+## Profile changes and polling (0.7.2+)
+
+When a profile changes, the dashboard immediately recomputes package gaps from
+the last available inventory. This estimate does not change the reported mode,
+revision, timestamp or the actual packages. A new full report supersedes it.
+An idle poll advertises the running version. A version change triggers an early
+full sync; the claim alone cannot confirm a canary or refresh the GUI version.
+
 ## Agent updates and protocol compatibility (0.7.1+)
 
 Deploy the database migration and server first. Bootstrap existing agents once

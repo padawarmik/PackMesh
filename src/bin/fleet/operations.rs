@@ -69,6 +69,7 @@ pub(super) async fn enqueue(
 #[derive(Deserialize)]
 pub(super) struct Poll {
     scheduled: bool,
+    agent_version: Option<String>,
 }
 
 pub(super) async fn claim(
@@ -78,17 +79,54 @@ pub(super) async fn claim(
     Json(p): Json<Poll>,
 ) -> Api<Json<Option<i64>>> {
     let mut tx = f.pool.begin().await.map_err(|_| DB)?;
-    let due:bool=sqlx::query_scalar(
-        "SELECT coalesce(greatest(last_seen,last_attempt) <= now()-make_interval(secs=>$3::int),true)
+    if p.agent_version.as_ref().is_some_and(|v| {
+        v.is_empty()
+            || v.len() > 64
+            || !v
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b".-+".contains(&c))
+    }) {
+        return Err(INVALID);
+    }
+    let (due, changed): (bool, bool) = sqlx::query_as(
+        "SELECT coalesce(greatest(last_seen,last_attempt) <= now()-make_interval(secs=>$3::int),true),
+                $4::text IS NOT NULL AND agent_version IS DISTINCT FROM $4
+                AND (attempted_version IS DISTINCT FROM $4 OR coalesce(last_seen > version_attempt_at,false))
          FROM device_access WHERE name=$1 AND token_hash=$2 FOR UPDATE",
     )
-        .bind(&name).bind(bearer(&h)?.as_slice()).bind(INTERVAL).fetch_optional(&mut *tx).await.map_err(|_|DB)?.ok_or(DENIED)?;
+    .bind(&name)
+    .bind(bearer(&h)?.as_slice())
+    .bind(INTERVAL)
+    .bind(p.agent_version.as_deref())
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| DB)?
+    .ok_or(DENIED)?;
     let mut id=sqlx::query_scalar(
         "UPDATE operations SET result='running',started_at=now()
          WHERE device=$1 AND $2 AND result='queued' AND requested_at >= now()-interval '5 minutes' RETURNING id",
     )
         .bind(&name).bind(p.scheduled).fetch_optional(&mut *tx).await.map_err(|_|DB)?;
-    if id.is_none() && (due || !p.scheduled) {
+    // A rollout must not wait for the full inventory interval. Wake once per
+    // eligible target; the actual claim still rechecks mode, window and wave.
+    let wake: Option<i64> = if p.scheduled && id.is_none() && !due && !changed {
+        sqlx::query_scalar(
+            "SELECT rollout FROM rollout_targets t WHERE t.name=$1 AND t.enrollment=$2
+            AND NOT t.wake_sent AND t.state='pending' AND t.starts<=extract(epoch FROM now())
+            AND t.ends>extract(epoch FROM now()) AND NOT EXISTS (
+              SELECT FROM rollout_targets other WHERE other.rollout=t.rollout AND
+              (other.state='failed' OR (other.wave<t.wave AND other.state<>'success')))",
+        )
+        .bind(&name)
+        .bind(bearer(&h)?.as_slice())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| DB)?
+    } else {
+        None
+    };
+    let early = id.is_none() && p.scheduled && !due && (changed || wake.is_some());
+    if id.is_none() && (due || early || !p.scheduled) {
         id = sqlx::query_scalar(
             "INSERT INTO operations(device,actor,action,result,started_at)
          VALUES($1,'agent',$2,'running',now()) ON CONFLICT DO NOTHING RETURNING id",
@@ -99,13 +137,26 @@ pub(super) async fn claim(
         .await
         .map_err(|_| DB)?;
     }
-    // A failed scan must not turn every short poll into another install attempt.
+    // A failed early scan must neither repeat on every poll nor delay the normal retry.
     if id.is_some() {
-        sqlx::query("UPDATE device_access SET last_attempt=now() WHERE name=$1")
-            .bind(&name)
-            .execute(&mut *tx)
-            .await
-            .map_err(|_| DB)?;
+        if let Some(rollout) = wake {
+            sqlx::query("UPDATE rollout_targets SET wake_sent=true WHERE rollout=$1 AND name=$2")
+                .bind(rollout)
+                .bind(&name)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| DB)?;
+        }
+        sqlx::query(
+            "UPDATE device_access SET attempted_version=$2, version_attempt_at=now(),
+             last_attempt=CASE WHEN $3 THEN last_attempt ELSE now() END WHERE name=$1",
+        )
+        .bind(&name)
+        .bind(p.agent_version.as_deref())
+        .bind(early)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DB)?;
     }
     tx.commit().await.map_err(|_| DB)?;
     if id.is_some() {

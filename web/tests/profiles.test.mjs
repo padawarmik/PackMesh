@@ -155,3 +155,10 @@ test("bulk edits preserve files and unrelated profiles and never duplicate group
   assert.throws(() => policy.bulkEdit(next, [], "auto", "", false));
   assert.throws(() => policy.bulkEdit(next, names, "", "unknown", false));
 });
+test("a projected inventory answers the new profile without claiming a new sync", () => {
+  const profiles = {groups:{tools:["git", "vim"]},devices:{pc:{groups:["tools"]}}};
+  const device = {name:"pc", paired:true, revision:1, missing:["vim"], projected:true};
+  assert.deepEqual(policy.compare(profiles,[device],2).map(r=>r.states[0]),["missing","present"]);
+  assert.equal(policy.current({...device, paired:false},2),false);
+  assert.equal(policy.current({...device, projected:false},2),false);
+});

@@ -73,6 +73,27 @@ pub(super) async fn schedule(State(f): State<Fleet>, Json(s): Json<Schedule>) ->
     Ok(Json(json!({"id":id})))
 }
 
+pub(super) async fn list(State(f): State<Fleet>) -> Api<Json<Value>> {
+    // As in report(), a failure skips pending targets but not already running ones.
+    let rows: Vec<(i64, i64, i64, i64, bool)> = sqlx::query_as(
+        "SELECT rollout, starts, ends, count(*),
+            ends <= extract(epoch FROM statement_timestamp()) OR NOT (
+                bool_or(state='running') OR (bool_or(state='pending') AND NOT bool_or(state='failed'))
+            )
+         FROM rollout_targets GROUP BY rollout, starts, ends ORDER BY rollout DESC LIMIT 20",
+    )
+    .fetch_all(&f.pool)
+    .await
+    .map_err(|_| DB)?;
+    Ok(Json(Value::Array(
+        rows.into_iter()
+            .map(|(id, starts, ends, count, done)| {
+                json!({"id":id,"starts":starts,"ends":ends,"count":count,"final":done})
+            })
+            .collect(),
+    )))
+}
+
 pub(super) async fn report(State(f): State<Fleet>, Path(id): Path<i64>) -> Api<Json<Value>> {
     let text: String = sqlx::query_scalar(
         "WITH results AS (

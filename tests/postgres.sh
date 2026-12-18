@@ -67,15 +67,15 @@ read -r address <"$work/address"
 python3 tests/fleet.py "$address" "$db"
 # Exercise the starter migration twice against an existing fleet, then roll back.
 {
-    printf 'BEGIN;\n'
+    printf 'BEGIN; CREATE TEMP TABLE baseline AS SELECT count(*) AS n FROM profile_revisions;\n'
     cat migrations/0007_starter_groups.sql migrations/0007_starter_groups.sql
     cat <<'SQL'
 DO $$
 DECLARE
-    original jsonb := (SELECT profiles FROM profile_revisions WHERE revision = 8);
+    original jsonb := (SELECT profiles FROM profile_revisions ORDER BY revision DESC OFFSET 1 LIMIT 1);
     seeded jsonb := (SELECT profiles FROM profile_revisions ORDER BY revision DESC LIMIT 1);
 BEGIN
-    ASSERT (SELECT count(*) FROM profile_revisions) = 9;
+    ASSERT (SELECT count(*) FROM profile_revisions) = (SELECT n + 1 FROM baseline);
     ASSERT seeded @> original AND seeded->'devices' = original->'devices';
     ASSERT seeded->'groups'->'base' = original->'groups'->'base';
     ASSERT seeded->'groups' ?& ARRAY['base','server','desktop','development','devops','networking','media','gaming'];

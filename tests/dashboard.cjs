@@ -71,6 +71,10 @@ const [, , origin, home] = process.argv;
         await page.getByText(/Synchronizacja #\d+ · Zakończono/).waitFor();
         assert.equal(await draft.inputValue(), "nano");
       }
+      await page.getByRole("button", { name: "Zamknij", exact: true }).click();
+      await page.locator('nav [aria-label="Aktualizacje"]').click();
+      await page.getByText("Ostatnie aktualizacje").waitFor();
+      assert.equal(await page.getByText("Aktualizuj teraz", {exact: true}).count(), viewer ? 0 : 1);
       await page.close();
     }
     console.log(

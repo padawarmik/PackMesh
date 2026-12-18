@@ -175,20 +175,36 @@ async fn state(
     let operations:String=sqlx::query_scalar("SELECT coalesce(jsonb_agg(o ORDER BY id DESC),'[]')::text FROM (SELECT * FROM operations ORDER BY id DESC LIMIT 100) o")
         .fetch_one(&mut *tx).await.map_err(|_|DB)?;
     let operations: Value = serde_json::from_str(&operations).map_err(|_| DB)?;
-    let devices:Vec<String>=sqlx::query_scalar("SELECT json_build_object('name', d.name, 'paired', a.token_hash IS NOT NULL,
+    let devices:Vec<(String,Option<Vec<String>>)>=sqlx::query_as("SELECT json_build_object('name', d.name, 'paired', a.token_hash IS NOT NULL,
         'connection', CASE WHEN a.last_seen IS NULL THEN 'never' WHEN a.last_seen < now()-make_interval(secs=>2*$2::int) THEN 'offline' ELSE 'online' END,
         'operation', (SELECT to_json(o) FROM operations o WHERE device=d.name AND action IN ('sync','scheduled','cli') ORDER BY id DESC LIMIT 1),
-        'update_status', a.update_status, 'flatpak_status', a.flatpak_status, 'agent_version', a.agent_version, 'reported_mode', a.reported_mode, 'system', a.system_info, 'last_seen', extract(epoch from a.last_seen), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text
+        'maintenance', a.maintenance, 'update_status', a.update_status, 'flatpak_status', a.flatpak_status, 'agent_version', a.agent_version, 'reported_mode', a.reported_mode, 'system', a.system_info, 'last_seen', extract(epoch from a.last_seen), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text,
+        CASE WHEN a.token_hash IS NOT NULL AND a.revision <> $3 AND a.inventory IS NOT NULL THEN
+          ARRAY(SELECT CASE WHEN item->>'source'='flatpak' THEN 'flatpak:' ELSE '' END || (item->>'name')
+                FROM jsonb_array_elements(a.inventory) item) END
         FROM jsonb_object_keys($1::jsonb->'devices') AS d(name) LEFT JOIN device_access a USING(name) ORDER BY d.name")
-        .bind(profiles.to_string()).bind(operations::INTERVAL).fetch_all(&mut *tx).await.map_err(|_|DB)?;
+        .bind(profiles.to_string()).bind(operations::INTERVAL).bind(revision).fetch_all(&mut *tx).await.map_err(|_|DB)?;
     tx.commit().await.map_err(|_| DB)?;
-    let devices: Vec<Value> = devices
-        .iter()
-        .map(|s| serde_json::from_str(s))
-        .collect::<Result<_, _>>()
-        .map_err(|_| DB)?;
+    // Reconcile desired packages with the last inventory, never acknowledging
+    // a new revision or mode on behalf of an agent.
+    let desired = Profiles::parse(&profiles.to_string()).map_err(|_| DB)?;
+    let mut summaries = Vec::with_capacity(devices.len());
+    for (row, inventory) in devices {
+        let mut device: Value = serde_json::from_str(&row).map_err(|_| DB)?;
+        if let Some(items) = inventory {
+            let packages = desired
+                .desired(device["name"].as_str().ok_or(DB)?)
+                .ok_or(DB)?;
+            device["missing"] = json!(packmesh::missing_packages(
+                &packages,
+                &items.into_iter().collect()
+            ));
+            device["projected"] = json!(true);
+        }
+        summaries.push(device);
+    }
     Ok(Json(
-        json!({"server_version":env!("CARGO_PKG_VERSION"),"revision":revision,"profiles":profiles,"devices":devices,"history":history,"operations":operations,"user":user.subject,"admin":user.admin}),
+        json!({"server_version":env!("CARGO_PKG_VERSION"),"revision":revision,"profiles":profiles,"devices":summaries,"history":history,"operations":operations,"user":user.subject,"admin":user.admin}),
     ))
 }
 
@@ -238,7 +254,7 @@ struct Pair {
 async fn pair(State(f): State<Fleet>, Json(p): Json<Pair>) -> Api<Json<Value>> {
     let mut tx = f.pool.begin().await.map_err(|_| DB)?;
     let token = secret()?;
-    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,last_attempt=NULL,last_seen=NULL,revision=NULL,system_info=NULL,inventory=NULL,update_status=NULL,flatpak_status=NULL,agent_version=NULL,reported_mode=NULL,missing='{}'
+    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,last_attempt=NULL,last_seen=NULL,revision=NULL,system_info=NULL,inventory=NULL,attempted_version=NULL,version_attempt_at=NULL,maintenance=NULL,update_status=NULL,flatpak_status=NULL,agent_version=NULL,reported_mode=NULL,missing='{}'
         WHERE name=$1 AND code_hash=$2 AND expires_at>now()")
         .bind(&p.device).bind(digest(&p.code).as_slice()).bind(digest(&token).as_slice()).execute(&mut *tx).await.map_err(|_|DB)?;
     if result.rows_affected() != 1 {
@@ -362,6 +378,7 @@ struct Report {
     operation_id: Option<i64>,
     #[serde(default)]
     apply_failed: bool,
+    maintenance: Option<packmesh::MaintenanceWindow>,
     update_status: Option<String>,
     flatpak_status: Option<String>,
     agent_version: Option<String>,
@@ -381,7 +398,8 @@ async fn report(
     if revision != r.revision {
         return Err(Status::CONFLICT);
     }
-    if (r.apply_failed && r.operation_id.is_none())
+    if r.maintenance.as_ref().is_some_and(|window| !window.valid())
+        || (r.apply_failed && r.operation_id.is_none())
         || r.inventory
             .as_deref()
             .is_some_and(|items| !valid_inventory(items))
@@ -408,7 +426,7 @@ async fn report(
     }
     let mut tx = f.pool.begin().await.map_err(|_| DB)?;
     let result = sqlx::query(
-        "UPDATE device_access SET revision=$3, missing=$4, system_info=$5::jsonb, inventory=$6::jsonb, reported_mode=$7, agent_version=$8, flatpak_status=$9, update_status=$10, last_seen=now()
+        "UPDATE device_access SET revision=$3, missing=$4, system_info=$5::jsonb, inventory=$6::jsonb, reported_mode=$7, agent_version=$8, flatpak_status=$9, update_status=$10, maintenance=$11::jsonb, last_seen=now()
         WHERE name=$1 AND token_hash=$2 AND $3=(SELECT max(revision) FROM profile_revisions)",
     )
     .bind(&name)
@@ -421,6 +439,7 @@ async fn report(
     .bind(r.agent_version.as_deref())
     .bind(r.flatpak_status)
     .bind(r.update_status.as_deref())
+    .bind(r.maintenance.map(|w| json!(w).to_string()))
     .execute(&mut *tx)
     .await
     .map_err(|_| DB)?;
@@ -451,7 +470,7 @@ async fn report(
     Ok(Status::NO_CONTENT)
 }
 async fn health(State(f): State<Fleet>) -> Api<Status> {
-    sqlx::query("SELECT device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, operations.canary_version FROM device_access, profile_revisions, operations, rollout_targets LIMIT 0")
+    sqlx::query("SELECT device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, rollout_targets.wake_sent, operations.canary_version FROM device_access, profile_revisions, operations, rollout_targets LIMIT 0")
         .execute(&f.pool)
         .await
         .map_err(|_| DB)?;
@@ -476,7 +495,10 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
     let listener = tokio::net::TcpListener::bind((bind, metrics_port)).await?;
     tokio::spawn(operations::sweep(fleet.clone()));
     let admin = Router::new()
-        .route("/v1/admin/rollouts", post(rollouts::schedule))
+        .route(
+            "/v1/admin/rollouts",
+            get(rollouts::list).post(rollouts::schedule),
+        )
         .route("/v1/admin/rollouts/{id}", get(rollouts::report))
         .route("/v1/admin/devices/{name}/sync", post(operations::enqueue))
         .route("/v1/admin/events", get(events))

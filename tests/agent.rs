@@ -478,6 +478,29 @@ async fn reject_unsafe_origins_redirects_and_writable_config() {
     .unwrap();
 }
 #[tokio::test]
+async fn poll_identifies_running_version_even_when_idle() {
+    let (send, recv) = std::sync::mpsc::channel();
+    let app = router().route(
+        "/v1/devices/pc/claim",
+        post(move |Json(body): Json<Value>| async move {
+            send.send(body).unwrap();
+            Json(Value::Null)
+        }),
+    );
+    let url = server(app).await;
+    tokio::task::spawn_blocking(move || {
+        let home = Home::new();
+        assert!(home.agent(&["pair", &url, "pc"]).status.success());
+        assert!(home.agent(&["poll", &url, "pc"]).status.success());
+        let claim = recv.try_recv().unwrap();
+        assert_eq!(claim["scheduled"], true);
+        assert_eq!(claim["agent_version"], env!("CARGO_PKG_VERSION"));
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn scheduled_modes_only_auto_request_native_packages() {
     use axum::{http::StatusCode, routing::get};
     use std::{io::Read, os::unix::net::UnixListener};

@@ -32,10 +32,20 @@ this operation. No automatic reboot, rollback or transaction interruption.
 
 ## Scheduling and reviewing
 
-In the device dashboard expand **Aktualizacje systemu**. Enter paired Auto
-devices in desired order, select start and end in browser local time and review
-the waves before confirming. Save the returned number and use **Pobierz raport**
-to refresh or revisit the report. One rollout at a time, at most 256 distinct
+Open **Aktualizacje**. Select paired Auto devices in the desired order. Choose
+**Aktualizuj teraz** or schedule a common subwindow in browser local time.
+Review the waves and confirm. Use the recent history selector to revisit one of
+the last 20 rollouts. A scheduled poll wakes an eligible target once without
+waiting for its regular inventory interval; it does not bypass local approval.
+
+Agents from 0.7.2 report readable local windows. Provision the root-owned file
+once through host configuration management (readable by the agent), then manage
+individual schedules centrally inside that approved period. A missing, invalid
+or unreadable file and older agents cannot establish eligibility in the GUI.
+The report is advisory; the privileged installer still checks the current file.
+Do not extend local approval indefinitely: it also applies to wheel members.
+
+One rollout at a time, at most 256 distinct
 devices and 24 hours. Allow several timer periods plus upgrade time.
 
 Only non-interactive Auto syncs claim work. The first device must succeed before
