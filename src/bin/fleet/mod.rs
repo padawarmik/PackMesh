@@ -280,7 +280,7 @@ async fn plan(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) ->
     let (revision, profiles, packages) = authorized(&f, &h, &name).await?;
     let auto_update = updates::offer(&f.pool, &profiles, revision, &name, &bearer(&h)?).await?;
     Ok(Json(
-        json!({"protocol":1,"server_version":updates::TARGET,"auto_update":auto_update,"revision":revision,"operations":true,"rollouts":true,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":profiles.flatpak_auto(&name),"files":profiles.files(&name)}),
+        json!({"protocol":1,"server_version":updates::TARGET,"auto_update":auto_update,"revision":revision,"operations":true,"rollouts":true,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
     ))
 }
 async fn packages_for_device(
@@ -293,6 +293,8 @@ async fn packages_for_device(
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct SystemInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hostname: Option<String>,
     os: String,
     kernel: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -309,6 +311,10 @@ impl SystemInfo {
         matches!(self.kind.as_str(), "desktop" | "laptop" | "unknown")
             && self.pending_updates.is_none_or(|n| n <= 25_000)
             && self.vulnerable_packages.is_none_or(|n| n <= 25_000)
+            && self
+                .hostname
+                .as_deref()
+                .is_none_or(packmesh::valid_hostname)
             && [&self.os, &self.kernel]
                 .into_iter()
                 .chain(self.installed_kernel.as_ref())
@@ -553,5 +559,20 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
     tokio::select! {
         res=super::listen(app,bind,port)=>res,
         res=axum::serve(listener,metrics)=>Ok(res?),
+    }
+}
+
+#[test]
+fn hostname_is_optional_and_validated_before_storage() {
+    let legacy = json!({"os":"Arch Linux","kind":"desktop","kernel":"linux","packages":1});
+    let mut system: SystemInfo = serde_json::from_value(legacy.clone()).unwrap();
+    assert!(system.valid());
+    assert_eq!(json!(system), legacy);
+    system.hostname = Some("work-1.example".into());
+    assert!(system.valid());
+    assert_eq!(json!(system)["hostname"], "work-1.example");
+    for name in ["", "a/b", "line\nbreak", &"a".repeat(65)] {
+        system.hostname = Some(name.into());
+        assert!(!system.valid());
     }
 }

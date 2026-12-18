@@ -672,6 +672,7 @@ function Dashboard({
                 panel.kind === "json") && (
                 <div hidden={inventory}>
                   <ProfileForm
+                    report={selected}
                     search={client.catalog}
                     panel={panel}
                     profiles={profiles}
@@ -682,6 +683,9 @@ function Dashboard({
             {admin && panel.kind === "code" && (
               <>
                 <h2 id="title">Parowanie: {panel.name}</h2>
+                <p>Nowa maszyna: sparuj i wyślij pierwszy raport z nazwą hosta, bez instalowania pakietów.</p>
+                <code className="apply-command">packmesh-agent provision {window.location.origin} {panel.name}</code>
+                <p>Odśwież widok, sprawdź dopasowane grupy i plan. Wybierz tryb ręczny i opublikuj profil.</p>
                 <p>
                   Wpisz jednorazowy kod na urządzeniu w ciągu 10 minut. Użycie
                   kodu unieważni poprzedni token urządzenia.

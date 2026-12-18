@@ -10,6 +10,7 @@ export type Profile = {
   groups: string[];
   include?: string[];
   exclude?: string[];
+  local_files?: string[];
   files?: Record<string, string>;
 };
 export type Profiles = {
@@ -44,6 +45,7 @@ export type Device = {
   update_status?: keyof typeof updateLabels | null;
   reported_mode?: Mode | null;
   system?: {
+    hostname?: string;
     os: string;
     kernel: string;
     installed_kernel?: string;
@@ -109,8 +111,11 @@ export function validate(data: unknown): Profiles {
         `Nieprawidłowe urządzenie „${name}”. Sprawdź identyfikator i listę grup w devices.`,
       );
     for (const key of Object.keys(d))
-      if (!["groups", "include", "exclude", "files", "mode", "auto_update"].includes(key))
+      if (!["groups", "include", "exclude", "files", "mode", "auto_update", "local_files"].includes(key))
         throw Error(`${name}: nieznane pole ${key}.`);
+    if ("local_files" in d && (!strings(d.local_files) || d.local_files.some(
+      (id) => !/^[A-Za-z0-9_-]+$/.test(id) || (record(d.files) && Object.hasOwn(d.files, id)),
+    ))) throw Error(`${name}: local_files wymaga identyfikatorów bez ścieżek i bez powtórzeń w files.`);
     if ("mode" in d && (typeof d.mode !== "string" || !Object.hasOwn(modeLabels, d.mode)))
       throw Error(`${name}: pole mode musi mieć wartość read_only, manual lub auto.`);
     if ("auto_update" in d && typeof d.auto_update !== "boolean")
@@ -286,4 +291,18 @@ export function bulkEdit(profiles: Profiles, names: string[], mode: Mode | "", g
       : [...new Set([...device.groups, group])];
   }
   return draft;
+}
+
+// Only seed an unassigned, paired device. Never overwrite an existing selection.
+export function initialGroups(profiles: Profiles, name: string, report?: Device) {
+  const profile = profiles.devices[name];
+  if (profile.groups.length || !report?.paired || report.name !== name || !report.system)
+    return profile.groups;
+  const { os, kind, hostname } = report.system;
+  const matches = new Set<string>();
+  for (const [prefix, fact] of Object.entries({ distro: os, hardware: kind, host: hostname })) {
+    const value = fact?.trim().toLowerCase().replace(/\s+/g, "-");
+    if (value && value !== "unknown") matches.add(`${prefix}-${value}`);
+  }
+  return Object.keys(profiles.groups).filter((group) => matches.has(group));
 }

@@ -210,6 +210,9 @@ are missing. Existing groups, history and device assignments are preserved.
 No starter group is assigned automatically. New dashboards include the same
 groups in the first draft. Deleted groups stay deleted unless recreated.
 
+For new machines, see [provisioning and group matching](docs/agent.md#provision-a-new-machine).
+Use [local-only dotfiles](docs/agent.md#local-only-dotfiles) to keep file contents out of revision history.
+
 Devices inherit the union of their groups. `include` adds individual packages;
 `exclude` wins over both groups and includes. Local extras are never removed.
 Use bare Pacman names, `aur:paru` or `flatpak:org.videolan.VLC`. Pacman and AUR

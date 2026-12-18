@@ -2,6 +2,7 @@ import { PackageSearch } from "./Catalog";
 import type { Catalog } from "./api";
 import { useState } from "react";
 import {
+  initialGroups, managed, type Device,
   deviceFromForm,
   formPackages,
   updateGuide,
@@ -18,6 +19,7 @@ type Props = {
   search: (q: string) => Promise<Catalog>;
   panel: { kind: "group" | "device"; name?: string } | { kind: "json" };
   profiles: Profiles;
+  report?: Device;
   publish: (draft: () => Profiles) => void;
 };
 const hint = (
@@ -26,7 +28,7 @@ const hint = (
     lub <code>flatpak:org.app.Example</code>.
   </p>
 );
-export function ProfileForm({ panel, profiles, publish, search }: Props) {
+export function ProfileForm({ panel, profiles, report, publish, search }: Props) {
   const name = "name" in panel ? panel.name : undefined;
   const device =
     panel.kind === "device" && name ? profiles.devices[name] : undefined;
@@ -34,6 +36,11 @@ export function ProfileForm({ panel, profiles, publish, search }: Props) {
   const [mode, setMode] = useState<Mode>(device?.mode ?? "read_only");
   const command = applyCommand(window.location.origin, id.trim());
   const templates = availableTemplates(profiles.groups);
+  const groups = device && name ? initialGroups(profiles, name, report) : [];
+  const [plan, setPlan] = useState(() => {
+    if (!device || !name) return [];
+    return [...managed({ ...profiles, devices: { [name]: { ...device, groups } } }, name)].sort();
+  });
   function save(data: FormData): Profiles {
     const text = (key: string) => String(data.get(key) ?? "");
     if (panel.kind === "json") {
@@ -80,6 +87,9 @@ export function ProfileForm({ panel, profiles, publish, search }: Props) {
   return (
     <form
       autoComplete="off"
+      onChange={(e) => {
+        if (device && name) setPlan([...managed(save(new FormData(e.currentTarget)), name)].sort());
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         const data = new FormData(e.currentTarget);
@@ -100,6 +110,7 @@ export function ProfileForm({ panel, profiles, publish, search }: Props) {
             przypisuje identyfikatorom tekst, np.{" "}
             <code>{'{"files":{"shell":"alias ll=ls"}}'}</code>. Nie wpisuj
             poufnych danych.
+            W <code>local_files</code> podaj tylko listę identyfikatorów, np. <code>{'["prefs"]'}</code>. Treść pozostaje na urządzeniu.
           </p>
           <textarea
             name="json"
@@ -239,6 +250,9 @@ export function ProfileForm({ panel, profiles, publish, search }: Props) {
                 <p>{updateGuide}</p>
               </details>
               <strong>Przypisane grupy</strong>
+              {device && !device.groups.length && groups.length > 0 && (
+                <p>Dopasowano z raportu: {groups.join(", ")}. Sprawdź wybór przed publikacją.</p>
+              )}
               <div className="row choices">
                 {Object.keys(profiles.groups).map((g) => (
                   <label key={g}>
@@ -246,7 +260,7 @@ export function ProfileForm({ panel, profiles, publish, search }: Props) {
                       type="checkbox"
                       name="groups"
                       value={g}
-                      defaultChecked={device?.groups.includes(g)}
+                      defaultChecked={groups.includes(g)}
                     />
                     {g}
                   </label>
@@ -271,6 +285,8 @@ export function ProfileForm({ panel, profiles, publish, search }: Props) {
                   />
                 </label>
               </div>
+              {device && <p>Plan pakietów ({plan.length}): {plan.join(", ") || "brak"}</p>}
+              {device?.local_files?.length ? <p>Lokalne pliki: {device.local_files.join(", ")}</p> : null}
               {device?.files && Object.keys(device.files).length > 0 && (
                 <p>
                   Pliki: {Object.keys(device.files).join(", ") || "brak"}. Pliki

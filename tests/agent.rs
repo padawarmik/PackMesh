@@ -313,7 +313,7 @@ async fn apply_only_approved_items_and_back_up_mapped_files() {
                     Json(json!({
                         "revision": 9, "protocol":if mode=="legacy" {0} else {1}, "mode":if mode=="legacy" {"manual"} else {mode},
                         "packages": ["git","aur:one","flatpak:org.app.Two"],
-                        "files": {"editor":"new","ignored":"secret"}
+                        "files": {"editor":"new","ignored":"secret"}, "local_files":["prefs"]
                     }))
                 }),
             )
@@ -333,6 +333,17 @@ fn exercise_apply(url: String, mode: &str) {
     assert!(home.agent(&["pair", &url, "pc"]).status.success());
     let config = home.0.join(".config");
     let target = config.join("editor.conf");
+    let prefs = config.join("prefs.conf");
+    fs::write(&prefs, "original").unwrap();
+    fs::create_dir(config.join("packmesh/dotfiles")).unwrap();
+    let source = config.join("packmesh/dotfiles/prefs");
+    fs::write(&source, "local-only-content").unwrap();
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(
+        config.join("packmesh/dotfiles.json"),
+        r#"{"prefs":"prefs.conf"}"#,
+    )
+    .unwrap();
     fs::write(&target, "old").unwrap();
     fs::write(
         config.join("packmesh/files.json"),
@@ -373,11 +384,12 @@ echo "${0##*/} $*" >> "$HOME/log"
             .stdin
             .take()
             .unwrap()
-            .write_all(b"yes\nno\nyes\nyes\n")
+            .write_all(b"yes\nno\nyes\nyes\nyes\n")
             .unwrap();
         child.wait_with_output().unwrap()
     };
     let result = apply();
+    assert!(!String::from_utf8_lossy(&result.stdout).contains("local-only-content"));
     if fs::metadata("/proc/self").unwrap().uid() == 0 {
         assert!(!result.status.success());
         return;
@@ -386,6 +398,7 @@ echo "${0##*/} $*" >> "$HOME/log"
         assert!(!result.status.success());
         assert!(!home.0.join("log").exists());
         assert_eq!(fs::read_to_string(target).unwrap(), "old");
+        assert_eq!(fs::read_to_string(prefs).unwrap(), "original");
         return;
     }
     assert!(result.status.success(), "{result:?}");
@@ -394,6 +407,7 @@ echo "${0##*/} $*" >> "$HOME/log"
         "paru -S --aur --needed -- one\nsudo pacman -S --needed -- git\n"
     );
     assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+    assert_eq!(fs::read_to_string(&prefs).unwrap(), "local-only-content");
     assert!(fs::read_dir(&config).unwrap().flatten().any(|e| {
         e.file_name()
             .to_string_lossy()
@@ -742,6 +756,58 @@ async fn read_only_self_update_reports_running_version_until_next_sync() {
             assert_eq!(report["agent_version"], env!("CARGO_PKG_VERSION"));
         }
         listener.join().unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn provision_pairs_and_previews_even_auto_without_installing() {
+    use axum::{http::StatusCode, routing::get};
+    let (send, recv) = std::sync::mpsc::channel();
+    let app = router()
+        .route(
+            "/v1/devices/pc/plan",
+            get(|| async {
+                Json(json!({"revision": 7, "protocol":1, "rollouts":true, "auto_update":true, "server_version":"0.9.0", "mode":"auto", "packages":["git"], "files":{}}))
+            }),
+        )
+        .route(
+            "/v1/devices/pc/report",
+            post(move |Json(body): Json<Value>| async move {
+                send.send(body).unwrap();
+                StatusCode::NO_CONTENT
+            }),
+        );
+    let url = server(app).await;
+    tokio::task::spawn_blocking(move || {
+        let home = Home::new();
+        let path = home.0.join("pacman");
+        fs::write(
+            &path,
+            "#!/bin/sh\ncase $1 in -Qq|-Q|-Qmq|-Qdq) exit 0;; *) exit 2;; esac\n",
+        )
+        .unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        for setting in [None, Some("0")] {
+            let out = home.agent_with_system(&["provision", &url, "pc"], setting);
+            assert!(out.status.success(), "{out:?}");
+            assert!(String::from_utf8_lossy(&out.stderr).contains("Revision 7: missing [\"git\"]"));
+            let report = recv.try_recv().unwrap();
+            assert_eq!(report["missing"], json!(["git"]));
+            assert!(report.get("update_status").is_none());
+            assert!(report.get("mode").is_none());
+            if setting.is_none() {
+                assert_eq!(
+                    report["system"]["hostname"],
+                    fs::read_to_string("/proc/sys/kernel/hostname")
+                        .unwrap()
+                        .trim()
+                );
+            } else {
+                assert!(report.get("system").is_none());
+            }
+        }
     })
     .await
     .unwrap();

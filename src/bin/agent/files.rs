@@ -1,6 +1,6 @@
 use super::Result;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env,
     fs::{self, DirBuilder, File, OpenOptions},
     io::Write,
@@ -99,19 +99,46 @@ fn checked_open(path: &Path, dir: bool) -> Result<File> {
 }
 
 impl Dir {
-    pub fn sync_files(&self, files: &BTreeMap<String, String>, apply: bool) -> Result<()> {
-        if files.is_empty() {
-            return Ok(());
+    fn mapping(&self, filename: &str) -> Result<BTreeMap<String, String>> {
+        let path = self.path().join(filename);
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            _ => Ok(serde_json::from_reader(checked_open(&path, false)?)?),
         }
-        let path = self.path().join("files.json");
-        let allowed: BTreeMap<String, String> = match fs::symlink_metadata(&path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
-            _ => serde_json::from_reader(checked_open(&path, false)?)?,
-        };
-        for (id, text) in files {
+    }
+
+    pub fn sync_files(
+        &self,
+        files: &BTreeMap<String, String>,
+        local: &BTreeSet<String>,
+        apply: bool,
+    ) -> Result<()> {
+        let mut remote_map = BTreeMap::new();
+        let mut local_map = BTreeMap::new();
+        if !files.is_empty() {
+            remote_map = self.mapping("files.json")?;
+        }
+        if !local.is_empty() {
+            local_map = self.mapping("dotfiles.json")?;
+        }
+        for id in files.keys().chain(local) {
+            let is_local = local.contains(id);
+            let allowed = if is_local { &local_map } else { &remote_map };
             let Some(relative) = allowed.get(id) else {
                 eprintln!("File {id}: not enabled");
                 continue;
+            };
+            let source;
+            let text = if is_local {
+                let dir = self.child("dotfiles", false)?;
+                let f = checked_open(&dir.path().join(id), false)?;
+                if f.metadata()?.mode() & 0o777 != 0o600 || f.metadata()?.len() > 65536 {
+                    return Err("expected a private dotfile up to 64 KiB".into());
+                }
+                source = std::io::read_to_string(f)?;
+                &source
+            } else {
+                &files[id]
             };
             let mut parts = relative.split('/').collect::<Vec<_>>();
             if parts.first() == Some(&"packmesh")
@@ -139,7 +166,15 @@ impl Dir {
                 continue;
             }
             eprintln!("File {id}: change ~/.config/{relative:?}");
-            if !apply || !super::approve(&format!("Replace with {text:?}?"))? {
+            if !apply {
+                continue;
+            }
+            let prompt = if is_local {
+                format!("Replace with local ~/.config/packmesh/dotfiles/{id}?")
+            } else {
+                format!("Replace with {text:?}?")
+            };
+            if !super::approve(&prompt)? {
                 continue;
             }
             if read()? != old {
