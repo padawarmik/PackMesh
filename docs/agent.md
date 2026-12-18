@@ -23,6 +23,19 @@ revision, timestamp or the actual packages. A new full report supersedes it.
 An idle poll advertises the running version. A version change triggers an early
 full sync; the claim alone cannot confirm a canary or refresh the GUI version.
 
+With 0.7.3 on both ends, scheduled claims include `since`: the global profile
+revision, server version and update generation from the last granted poll.
+A change starts a full sync on the next timer tick with 0–3 seconds of jitter.
+This includes unrelated profile edits. The generation reflects updater readiness
+and confirmed canary completion. First opt-in may need a second tick after the
+agent reports updater support. No poll can authorize an update by itself.
+
+The agent atomically stores this non-secret stamp beside its credential before
+fetching the plan. A failed early scan falls back to the regular retry interval;
+missing or unreadable state triggers a fresh scan. Keep the directory writable
+to avoid repeated scans. Older clients and servers retain the original claim
+response and periodic behavior. Deploy the server first; no migration is needed.
+
 ## Agent updates and protocol compatibility (0.7.1+)
 
 Deploy the database migration and server first. Bootstrap existing agents once
@@ -185,9 +198,9 @@ systemctl --user enable --now packmesh-agent.timer
 journalctl --user -u packmesh-agent.service
 ```
 
-Starting with 0.4.0 the timer polls the server every 30 seconds. It only scans
-when the last report is at least 15 minutes old, there is no report, or an admin
-requests a sync. Upgrade the server first. Reload the user manager and restart
+Starting with 0.4.0 the timer polls the server every 30 seconds. The regular scan
+interval is 15 minutes. First reports, admin requests, eligible rollouts and the
+changes described above can trigger earlier scans. Upgrade the server first. Reload the user manager and restart
 the timer after upgrading existing units. A request expires after five minutes
 if not collected. Polls never enable `--apply`; only Auto installs unattended.
 Stop with `systemctl --user disable --now packmesh-agent.timer`.
