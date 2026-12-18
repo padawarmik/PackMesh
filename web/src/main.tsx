@@ -105,7 +105,9 @@ function Modal({
   close,
   children,
   busy,
+  dismissOnBackdrop,
 }: {
+  dismissOnBackdrop: boolean;
   close: () => void;
   children: ReactNode;
   busy: boolean;
@@ -120,6 +122,7 @@ function Modal({
     <dialog
       ref={ref}
       aria-labelledby="title"
+      closedby={dismissOnBackdrop && !busy ? "any" : "closerequest"}
       onCancel={(e) => {
         e.preventDefault();
         if (!busy) close();
@@ -568,7 +571,12 @@ function Dashboard({
         )}
       </main>
       {panel && (
-        <Modal key={panel.kind} busy={busy} close={() => open()}>
+        <Modal
+          key={panel.kind}
+          busy={busy}
+          dismissOnBackdrop={!!selected}
+          close={() => open()}
+        >
           <fieldset disabled={busy}>
             {selected && (
               <>

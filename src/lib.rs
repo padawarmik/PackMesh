@@ -7,6 +7,30 @@ pub struct MaintenanceWindow {
     pub starts: u64,
     pub ends: u64,
 }
+#[derive(Deserialize, serde::Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum MaintenancePolicy {
+    Local(MaintenanceWindow),
+    Central { device: String, public_key: String },
+}
+
+impl MaintenancePolicy {
+    pub fn valid(&self) -> bool {
+        match self {
+            Self::Local(w) => w.valid(),
+            Self::Central { device, public_key } => {
+                valid_device(device)
+                    && public_key.len() == 64
+                    && public_key.bytes().all(|b| b.is_ascii_hexdigit())
+            }
+        }
+    }
+}
+
+pub fn rollout_message(device: &str, id: i64, starts: u64, ends: u64) -> Vec<u8> {
+    format!("packmesh:system-upgrade:v1:{device}:{id}:{starts}:{ends}").into_bytes()
+}
+
 impl MaintenanceWindow {
     pub fn valid(&self) -> bool {
         self.starts < self.ends && self.ends <= 253_402_300_799

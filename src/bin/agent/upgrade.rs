@@ -13,6 +13,8 @@ struct Job {
     id: i64,
     starts: u64,
     ends: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signature: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -25,6 +27,7 @@ pub async fn poll(client: &reqwest::Client, endpoint: &str, token: &str) -> Resu
     let claim: Option<Job> = response(
         client
             .post(format!("{endpoint}/rollouts/claim"))
+            .header("X-PackMesh-Signed-Rollout", "1")
             .bearer_auth(token)
             .send()
             .await?,
@@ -64,18 +67,151 @@ fn run(job: &Job) -> Result<Outcome> {
 }
 
 // The socket is accessible to wheel. Never let a caller expand the local window.
-use packmesh::MaintenanceWindow as Window;
+use packmesh::{MaintenancePolicy as Policy, MaintenanceWindow as Window};
 
-fn read_window(path: &std::path::Path) -> Result<Window> {
-    let window: Window = serde_json::from_slice(&fs::read(path)?)?;
+fn read_window(path: &std::path::Path) -> Result<Policy> {
+    let data = fs::read(path)?;
+    if data.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+        return Err("invalid maintenance policy".into());
+    }
+    let window: Policy = serde_json::from_slice(&data)?;
     if !window.valid() {
         return Err("invalid maintenance window".into());
     }
     Ok(window)
 }
 
-pub fn local_window() -> Result<Window> {
-    read_window(std::path::Path::new("/etc/packmesh/maintenance.json"))
+fn authorize_central(
+    job: &Job,
+    device: &str,
+    pin: &str,
+    state: &std::path::Path,
+    time: u64,
+) -> Result<Window> {
+    use ed25519_dalek::{Signature, VerifyingKey};
+    if job.id <= 0 || !(job.starts..job.ends).contains(&time) || job.ends - job.starts > 86400 {
+        return Err("invalid central window".into());
+    }
+    let mut bytes = [0; 32];
+    hex::decode_to_slice(pin, &mut bytes)?;
+    let key = VerifyingKey::from_bytes(&bytes)?;
+    let signature = Signature::from_slice(&hex::decode(
+        job.signature.as_ref().ok_or("unsigned upgrade")?,
+    )?)?;
+    key.verify_strict(
+        &packmesh::rollout_message(device, job.id, job.starts, job.ends),
+        &signature,
+    )?;
+    // Reserve before snapshotting. Duplicate deliveries must never start a second transaction.
+    fs::create_dir_all(state)?;
+    fs::File::create_new(state.join(format!("{}-{}", hex::encode(bytes), job.id)))?.sync_all()?;
+    fs::File::open(state)?.sync_all()?;
+    Ok(Window {
+        starts: job.starts,
+        ends: job.ends,
+    })
+}
+
+const POLICY: &str = "/etc/packmesh/maintenance.json";
+
+fn check_pin(device: &str, pin: &str) -> Result<()> {
+    let mut bytes = [0; 32];
+    hex::decode_to_slice(pin, &mut bytes)?;
+    if !packmesh::valid_device(device) || ed25519_dalek::VerifyingKey::from_bytes(&bytes)?.is_weak()
+    {
+        return Err("invalid rollout identity".into());
+    }
+    Ok(())
+}
+
+fn pin_policy(path: &std::path::Path, device: &str, pin: &str) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    check_pin(device, pin)?;
+    let dir = path.parent().ok_or("missing policy directory")?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(
+        &mut tmp,
+        &Policy::Central {
+            device: device.into(),
+            public_key: pin.into(),
+        },
+    )?;
+    tmp.as_file()
+        .set_permissions(fs::Permissions::from_mode(0o644))?;
+    tmp.as_file().sync_all()?;
+    tmp.persist_noclobber(path)?;
+    fs::File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
+// Only the explicitly elevated CLI can enroll. Never accept pins on the wheel socket.
+pub fn enroll(device: &str, pin: &str) -> Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    if fs::metadata("/proc/self")?.uid() != 0 {
+        return Err("root required".into());
+    }
+    let path = std::path::Path::new(POLICY);
+    let dir = path.parent().unwrap();
+    if !dir.try_exists()? {
+        fs::create_dir(dir)?;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o755))?;
+    }
+    let meta = fs::symlink_metadata(dir)?;
+    if !meta.is_dir() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+        return Err("unsafe policy directory".into());
+    }
+    pin_policy(path, device, pin)
+}
+
+pub fn offer_enrollment(base: &str, device: &str, pin: &str) -> Result<()> {
+    use std::io::{self, IsTerminal};
+    if !base.starts_with("https://") || !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+        return Err("central upgrades require interactive HTTPS enrollment".into());
+    }
+    check_pin(device, pin)?;
+    match local_window() {
+        Ok(Policy::Central {
+            device: name,
+            public_key,
+        }) if name == device && public_key.eq_ignore_ascii_case(pin) => return Ok(()),
+        _ if fs::symlink_metadata(POLICY).is_ok() => {
+            return Err("existing maintenance policy preserved; review it locally".into());
+        }
+        _ => {}
+    }
+    eprintln!("Server: {base}  Device: {device}\nVerify the public key in the dashboard: {pin}");
+    eprint!("Allow this server's administrators to schedule full system upgrades as root? [y/N] ");
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    if !answer.trim().eq_ignore_ascii_case("y") {
+        return Err("central upgrades not enabled".into());
+    }
+    if !Command::new("/usr/bin/sudo")
+        .args(["--", "/usr/bin/packmesh-agent", "pin-rollouts", device, pin])
+        .status()?
+        .success()
+    {
+        return Err("could not install rollout trust".into());
+    }
+    match local_window()? {
+        Policy::Central {
+            device: name,
+            public_key,
+        } if name == device && public_key.eq_ignore_ascii_case(pin) => Ok(()),
+        _ => Err("cannot verify rollout trust".into()),
+    }
+}
+
+pub fn local_window() -> Result<Policy> {
+    use std::os::unix::fs::MetadataExt;
+    let path = std::path::Path::new(POLICY);
+    for component in [path.parent().unwrap(), path] {
+        let meta = fs::symlink_metadata(component)?;
+        if meta.uid() != 0 || meta.mode() & 0o022 != 0 || meta.is_symlink() {
+            return Err("untrusted maintenance policy".into());
+        }
+    }
+    read_window(path)
 }
 
 fn transaction(
@@ -133,7 +269,16 @@ fn pacman() -> Command {
 
 pub fn serve(data: &[u8], mut socket: impl Write) -> Result<()> {
     let job: Job = serde_json::from_slice(data)?;
-    let local = local_window()?;
+    let local = match local_window()? {
+        Policy::Local(w) => w,
+        Policy::Central { device, public_key } => authorize_central(
+            &job,
+            &device,
+            &public_key,
+            std::path::Path::new("/var/lib/packmesh/rollouts"),
+            now()?,
+        )?,
+    };
     let result = transaction(job, local, now, snapshot, || {
         Ok(pacman().status()?.success())
     })?;
@@ -155,9 +300,65 @@ mod tests {
             assert_eq!(read_window(file.path()).is_ok(), valid);
         }
     }
+    #[test]
+    fn enrollment_never_replaces_existing_trust() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("maintenance.json");
+        let key = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
+        let pin = hex::encode(key.verifying_key().as_bytes());
+        assert!(pin_policy(&path, "pc", "broken").is_err());
+        assert!(pin_policy(&path, "pc", &"00".repeat(32)).is_err());
+        assert!(pin_policy(&path, "../pc", &pin).is_err());
+        pin_policy(&path, "pc", &pin).unwrap();
+        assert!(pin_policy(&path, "another", &pin).is_err());
+        assert!(
+            matches!(read_window(&path).unwrap(), Policy::Central {device,public_key} if device=="pc" && public_key==pin)
+        );
+        fs::write(&path, r#"{"starts":1,"ends":2}"#).unwrap();
+        assert!(pin_policy(&path, "pc", &pin).is_err());
+        assert!(matches!(read_window(&path).unwrap(), Policy::Local(_)));
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink("missing", &path).unwrap();
+        assert!(pin_policy(&path, "pc", &pin).is_err());
+        assert!(!dir.path().join("missing").exists());
+    }
+    #[test]
+    fn rejects_ambiguous_policy() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        for data in [
+            "[1,2]",
+            r#"{"starts":1,"starts":3,"ends":4}"#,
+            r#"{"starts":1,"ends":2,"device":"pc"}"#,
+        ] {
+            fs::write(file.path(), data).unwrap();
+            assert!(read_window(file.path()).is_err());
+        }
+    }
+    #[test]
+    fn central_upgrade_is_bound_to_host_window_and_single_use() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let dir = tempfile::tempdir().unwrap();
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let pin = hex::encode(key.verifying_key().as_bytes());
+        let mut j = job();
+        let authorize = |j: &Job, device| authorize_central(j, device, &pin, dir.path(), 15);
+        assert!(authorize(&j, "pc").is_err());
+        j.signature = Some(hex::encode(
+            key.sign(&packmesh::rollout_message("pc", 1, 10, 30))
+                .to_bytes(),
+        ));
+        assert!(authorize(&j, "other").is_err());
+        j.ends += 1;
+        assert!(authorize(&j, "pc").is_err());
+        j.ends -= 1;
+        assert!(authorize_central(&j, "pc", &pin, dir.path(), 30).is_err());
+        assert!(authorize(&j, "pc").is_ok());
+        assert!(authorize(&j, "pc").is_err());
+    }
     fn job() -> Job {
         Job {
             id: 1,
+            signature: None,
             starts: 10,
             ends: 30,
         }

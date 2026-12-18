@@ -144,11 +144,21 @@ pub(super) async fn claim(
           (other.state='failed' OR (other.wave<t.wave AND other.state<>'success')))
         RETURNING t.rollout,t.starts,t.ends",
     )
-        .bind(name).bind(hash.as_slice()).fetch_optional(&mut *tx).await.map_err(|_|DB)?;
+        .bind(&name).bind(hash.as_slice()).fetch_optional(&mut *tx).await.map_err(|_|DB)?;
     tx.commit().await.map_err(|_| DB)?;
     Ok(Json(
-        job.map(|(id, starts, ends)| json!({"id":id,"starts":starts,"ends":ends}))
-            .unwrap_or(Value::Null),
+        job.map(|(id, starts, ends)| {
+            let mut job = json!({"id":id,"starts":starts,"ends":ends});
+            if h.contains_key("x-packmesh-signed-rollout")
+                && let Some(key) = &f.rollout_key
+            {
+                use ed25519_dalek::Signer;
+                let message = packmesh::rollout_message(&name, id, starts as u64, ends as u64);
+                job["signature"] = json!(hex::encode(key.sign(&message).to_bytes()));
+            }
+            job
+        })
+        .unwrap_or(Value::Null),
     ))
 }
 

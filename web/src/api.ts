@@ -74,12 +74,17 @@ export type CatalogItem = { id: string; source: string; version: string | null; 
 export type Catalog = { arch: CatalogItem[] | null; flathub: CatalogItem[] | null };
 type Period = { starts: number; ends: number };
 
-export function rolloutBlock(d: Device, profiles: Profiles, now: number) {
+export function rolloutBlock(d: Device, profiles: Profiles, now: number, key?: string | null) {
   if (!d.paired) return "Urządzenie niesparowane";
   if (profiles.devices[d.name]?.mode !== "auto") return "Wymagany tryb Auto";
   const w = d.maintenance;
   if (w === undefined) return "Nieznane okno — sprawdź wersję i raport agenta";
-  if (!w) return "Brak zatwierdzonego okna na urządzeniu";
+  if (!w) return "Na urządzeniu włącz zarządzanie centralne lub zatwierdź termin na pełną aktualizację systemu";
+  if ("public_key" in w) {
+    if (!key || key.toLowerCase() !== w.public_key.toLowerCase() || w.device !== d.name)
+      return "Sprawdź klucz serwera i identyfikator urządzenia";
+    return;
+  }
   if (!Number.isSafeInteger(w.starts) || !Number.isSafeInteger(w.ends) ||
       w.starts < 0 || w.ends <= w.starts || w.ends > 8640000000000)
     return "Nieprawidłowe okno";
@@ -98,9 +103,10 @@ export function rolloutPlan(fleet: Fleet, devices: string[], now: number, period
   for (const name of devices) {
     const d = fleet.devices.find((item) => item.name === name);
     if (!d) throw Error(`Nie znaleziono urządzenia: ${name}`);
-    const reason = rolloutBlock(d, fleet.profiles, now);
+    const reason = rolloutBlock(d, fleet.profiles, now, fleet.rollout_key);
     const w = d.maintenance;
     if (reason || !w) throw Error(`${name}: ${reason}`);
+    if ("public_key" in w) continue;
     if (starts < w.starts || (period && ends > w.ends))
       throw Error(`${name}: termin poza lokalnym oknem serwisowym.`);
     ends = Math.min(ends, w.ends);

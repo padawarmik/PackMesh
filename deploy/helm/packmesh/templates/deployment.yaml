@@ -55,6 +55,12 @@ spec:
                   name: {{ .Values.existingSecret | quote }}
                   key: PACKMESH_OIDC_VIEWER_GROUP
             {{- end }}
+            - name: PACKMESH_ROLLOUT_SIGNING_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret | quote }}
+                  key: PACKMESH_ROLLOUT_SIGNING_KEY
+                  optional: true
             - name: PACKMESH_BIND
               value: "0.0.0.0"
             - name: PACKMESH_WEB_DIR

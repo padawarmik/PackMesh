@@ -56,12 +56,13 @@ export type Device = {
   } | null;
   last_seen: number | null;
   projected?: boolean;
-  maintenance?: { starts: number; ends: number } | null;
+  maintenance?: { starts: number; ends: number } | { device: string; public_key: string } | null;
   missing: string[];
   revision: number | null;
 };
 export type Fleet = {
   server_version: string;
+  rollout_key?: string | null;
   user: string;
   admin: boolean;
   operations: Operation[];

@@ -84,6 +84,7 @@ async fn response<T: serde::de::DeserializeOwned>(mut r: reqwest::Response) -> R
 #[derive(Deserialize)]
 struct Credential {
     token: String,
+    rollout_key: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -117,14 +118,42 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
             return Err("invalid token".into());
         }
         dir.replace(&key, pair.token.as_bytes())?;
+        if base.starts_with("https://")
+            && let Some(pin) = pair.rollout_key
+            && let Err(error) = upgrade::offer_enrollment(&base, device, &pin)
+        {
+            eprintln!("Paired. {error}. To retry: packmesh-agent trust-rollouts {base} {device}");
+        }
         if !provision {
             return Ok(());
         }
         eprintln!("Paired. Running a preview only.");
     }
     let dir = files::Dir::config(false).map_err(|_| "not paired or unsafe config directory")?;
-    dir.lock()?;
+    if action != "trust-rollouts" {
+        dir.lock()?;
+    }
     let token = dir.token(&key)?;
+    if action == "trust-rollouts" {
+        if !base.starts_with("https://") {
+            return Err("HTTPS required".into());
+        }
+        let pin: Option<String> = response(
+            client
+                .get(format!("{base}/v1/devices/{device}/rollout-key"))
+                .bearer_auth(&token)
+                .send()
+                .await?,
+        )
+        .await?;
+        upgrade::offer_enrollment(
+            &base,
+            device,
+            &pin.ok_or("server signing is not configured")?,
+        )?;
+        eprintln!("Central upgrade trust verified. Wait for the next report.");
+        return Ok(());
+    }
     let apply = !flags.is_empty();
     if apply {
         use std::os::unix::fs::MetadataExt;
@@ -318,6 +347,7 @@ async fn sync(
     }
     if plan.protocol == Some(1)
         && let Ok(window) = upgrade::local_window()
+        && (plan.central_rollouts || matches!(window, packmesh::MaintenancePolicy::Local(_)))
     {
         report["maintenance"] = json!(window);
     }
@@ -374,6 +404,8 @@ struct Plan {
     auto_update: Option<bool>,
     #[serde(default)]
     rollouts: bool,
+    #[serde(default)]
+    central_rollouts: bool,
     #[serde(default)]
     operations: bool,
     #[serde(default)]
@@ -478,10 +510,15 @@ fn scan_packages(desired: &Packages, file: Option<&String>) -> Result<Scan> {
     })
 }
 
-const USAGE: &str = "usage: packmesh-agent IP:PORT DEVICE [INVENTORY] | pair URL DEVICE | provision URL DEVICE | sync URL DEVICE [--apply] | poll URL DEVICE";
+const USAGE: &str = "usage: packmesh-agent IP:PORT DEVICE [INVENTORY] | pair URL DEVICE | provision URL DEVICE | trust-rollouts URL DEVICE | sync URL DEVICE [--apply] | poll URL DEVICE";
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if let [action, device, pin] = args.as_slice()
+        && action == "pin-rollouts"
+    {
+        return upgrade::enroll(device, pin);
+    }
     if args == ["install-request"] {
         return installer::serve();
     }
@@ -490,10 +527,12 @@ async fn main() -> Result<()> {
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
         .build()?;
-    if args
-        .first()
-        .is_some_and(|s| matches!(s.as_str(), "pair" | "provision" | "sync" | "poll"))
-    {
+    if args.first().is_some_and(|s| {
+        matches!(
+            s.as_str(),
+            "pair" | "provision" | "trust-rollouts" | "sync" | "poll"
+        )
+    }) {
         return remote(&client, &args).await;
     }
     if !(2..=3).contains(&args.len()) {

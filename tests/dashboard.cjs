@@ -19,7 +19,14 @@ const [, , origin, home] = process.argv;
         await page.goto(origin);
         await page.locator(`a[href="/auth/login"]`).click();
       }
-      await page.locator(".card").filter({ hasText: "laptop" }).click();
+      const laptop = page.locator(".card").filter({ hasText: "laptop" });
+      await laptop.click();
+      const dialog = page.locator("dialog[open]");
+      await dialog.locator("h2").click();
+      assert(await dialog.isVisible());
+      await page.mouse.click(2, 2);
+      await dialog.waitFor({ state: "detached" });
+      await laptop.click();
       const sync = page.getByText("Synchronizuj teraz", { exact: true });
       for (const control of [
         sync,

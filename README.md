@@ -80,6 +80,12 @@ systemctl --user status packmesh-agent.timer
 journalctl --user -u packmesh-agent.service -n 20 --no-pager
 ```
 
+With 0.8.0+ and server signing enabled, interactive HTTPS pairing also offers
+[central system upgrades](docs/rollouts.md). Compare the public key in
+**Aktualizacje** and approve once with sudo. For a paired device, run
+`packmesh-agent trust-rollouts https://mesh.example.org laptop` with your own
+server and device ID as the paired user. No new code is needed.
+
 In 0.4.0 upgrade the server first. The timer polls every 30 seconds for a sync
 request and reports every 15 minutes. Admins can choose **Synchronizuj teraz**
 on a paired device. Repeated clicks reuse the pending operation. Uncollected
@@ -93,7 +99,7 @@ in the dashboard to allow interactive changes or automatic Arch core/extra insta
 Flathub Verified apps and the Flatpak tool may now install at the next sync.
 The `server` group or a `flatpak` exclusion blocks automatic Flatpak setup and apps.
 See [device modes](docs/agent.md#device-modes-030) for privileges and rollout.
-Full system upgrades require separate [maintenance windows and canary rollouts](docs/rollouts.md).
+Full system upgrades use [signed dashboard schedules or local maintenance windows](docs/rollouts.md).
 
 **Update:** use `sudo pacman -Syu` with the repository enabled, or repeat the
 one-time install with a newer signed package. **Remove:** revoke the device in

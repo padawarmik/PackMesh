@@ -154,8 +154,13 @@ api("/v1/pair", body={"device": "laptop", "code": expired}, status=401)
 api("/v1/pair", body={"device": "desktop", "code": code}, status=401)
 credentials = {"device": "laptop", "code": code}
 with subscribe() as stream:
-    token = api("/v1/pair", body=credentials)["token"]
+    paired = api("/v1/pair", body=credentials)
+    token = paired["token"]
     changed(stream)
+assert paired["rollout_key"] == api(state, admin)["rollout_key"]
+assert api(device + "/rollout-key", token) == paired["rollout_key"]
+api(device + "/rollout-key", status=401)
+api("/v1/devices/desktop/rollout-key", token, status=401)
 api("/v1/pair", body=credentials, status=401)
 api(state, token, status=401)
 api("/v1/devices/desktop/plan", token, status=401)
@@ -257,6 +262,11 @@ assert api(inventory, admin)["inventory"] == items
 maintenance = {"starts": 1893456000, "ends": 1893463200}
 api(device + "/report", token, snapshot | {"maintenance": maintenance}, 204)
 assert laptop_state()["maintenance"] == maintenance
+central = {"device": "laptop", "public_key": api(state, admin)["rollout_key"]}
+assert len(central["public_key"]) == 64
+api(device + "/report", token, snapshot | {"maintenance": central}, 204)
+assert laptop_state()["maintenance"] == central
+api(device + "/report", token, snapshot | {"maintenance": central | maintenance}, 422)
 api(device + "/report", token, snapshot | {"maintenance": {"starts": 2, "ends": 1}}, 400)
 assert api(inventory, admin)["last_seen"]
 assert reported_mode() == "read_only"
@@ -518,7 +528,16 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as list
         with subprocess.Popen([agent, 'sync', origin, 'pc5'], env=env, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE) as proc:
             with listener.accept()[0] as conn:
-                assert json.load(conn.makefile()) == {'id': rid, **window}
+                job = json.load(conn.makefile())
+                signature = Path(tmp) / 'signature'
+                signature.write_bytes(bytes.fromhex(job.pop('signature')))
+                public = Path(tmp) / 'public.der'
+                public.write_bytes(bytes.fromhex('302a300506032b6570032100' + central['public_key']))
+                message = Path(tmp) / 'message'
+                message.write_text(f"packmesh:system-upgrade:v1:pc5:{rid}:{window['starts']}:{window['ends']}")
+                subprocess.run(['openssl', 'pkeyutl', '-verify', '-pubin', '-keyform', 'DER', '-inkey', public,
+                                '-rawin', '-in', message, '-sigfile', signature], check=True)
+                assert job == {'id': rid, **window}
                 conn.sendall(json.dumps({'success': success, 'snapshot': 12}).encode())
             proc.communicate(timeout=10)
             assert (proc.returncode == 0) == success

@@ -34,7 +34,7 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
       const order = selected.map((name, i) => `${i + 1}. ${name} · fala ${wave(i)}`);
       if (!window.confirm([
         "Pełna aktualizacja systemu (pacman -Syu)", range(plan), ...order,
-        "Agent sprawdzi lokalną zgodę. Potwierdzasz zlecenie?",
+        "Instalator sprawdzi uprawnienia i termin. Potwierdzasz zlecenie?",
       ].join("\n"))) return;
       if (clock() >= plan.ends || (period && clock() > plan.starts))
         throw Error("Termin minął. Wybierz nowe okno.");
@@ -55,14 +55,28 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
         <h2>Pełna aktualizacja systemu · pacman -Syu</h2>
         <p>Wybierz urządzenia w kolejności aktualizacji. Najpierw ruszy jedno, potem trzy,
           następnie pozostałe. Błąd zatrzyma kolejne uruchomienia.</p>
-        <p>Każdy host wymaga lokalnej zgody w <code>/etc/packmesh/maintenance.json</code>.
-          Panel pokazuje ostatni raport i nie nadaje zgody. Instalator ponownie sprawdzi okno.</p>
+        <p>W trybie centralnym termin ustalasz tutaj. Urządzenia z lokalnym oknem można
+          aktualizować tylko w jego granicach.</p>
+        <details>
+          <summary>Jak włączyć zarządzanie centralne?</summary>
+          {fleet.rollout_key ? <>
+            <p>Podczas parowania agent pobierze klucz publiczny. Porównaj go z poniższym
+              i potwierdź zgodę na pełne aktualizacje systemu przez administratorów serwera.</p>
+            <code className="apply-command">{fleet.rollout_key}</code>
+            <p>Na już sparowanym urządzeniu uruchom poniższe polecenie jako zwykły użytkownik.
+              Agent 0.8.0 lub nowszy poprosi o sudo. Nie zastąpi istniejącego klucza ani lokalnego okna.</p>
+            {fleet.devices.filter(d => d.paired).map(d => (
+              <code className="apply-command" key={d.name}>packmesh-agent trust-rollouts {window.location.origin} {d.name}</code>
+            ))}
+            <p>Po zatwierdzeniu włącz tryb Auto i poczekaj na kolejny raport agenta.</p>
+          </> : <p>Administrator musi skonfigurować na serwerze PACKMESH_ROLLOUT_SIGNING_KEY.</p>}
+        </details>
         <fieldset disabled={busy}>
-          <legend>Urządzenia i lokalne okna serwisowe</legend>
+          <legend>Urządzenia i sposób planowania</legend>
           {!fleet.devices.length && <p>Brak urządzeń.</p>}
           {fleet.devices.map((d) => {
             const index = selected.indexOf(d.name);
-            const block = rolloutBlock(d, fleet.profiles, now);
+            const block = rolloutBlock(d, fleet.profiles, now, fleet.rollout_key);
             const mode = fleet.profiles.devices[d.name]?.mode;
             const w = d.maintenance;
             return (
@@ -77,7 +91,7 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
                 </span>
                 <span>
                   {block && <strong className="amber">{block}</strong>}
-                  {w && <small>{w.ends <= now ? "Minione" : w.starts > now ? "Przyszłe" : "Aktywne"} · {range(w)}</small>}
+                  {w && ("public_key" in w ? <small>Termin z panelu</small> : <small>{w.ends <= now ? "Minione" : w.starts > now ? "Przyszłe" : "Aktywne"} · {range(w)}</small>)}
                 </span>
               </label>
             );
@@ -88,13 +102,13 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
               Wyczyść wybór
             </button>
           </div>}
-          <p>„Teraz” oznacza start przy najbliższym odpytaniu przez agenta, tylko w aktywnym oknie.
+          <p>„Teraz” oznacza start przy najbliższym odpytaniu przez agenta, jeśli pozwala na to konfiguracja urządzenia.
             Zlecenie wygaśnie przy pierwszym zamknięciu okna lub po 24 godzinach.</p>
           <button type="button" className="primary" disabled={!selected.length} onClick={() => void submit()}>
             Aktualizuj teraz
           </button>
           <h3>Zaplanuj centralnie</h3>
-          <p>Wybierz do 24 godzin w granicach wszystkich wybranych okien. Daty w czasie lokalnym przeglądarki.</p>
+          <p>Wybierz okres do 24 godzin. Uwzględnij lokalne ograniczenia wybranych urządzeń. Daty w czasie lokalnym przeglądarki.</p>
           <form className="row" onSubmit={(e) => {
             e.preventDefault();
             const data = new FormData(e.currentTarget);
