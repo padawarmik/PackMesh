@@ -1,11 +1,11 @@
 pkgname=packmesh-agent
-pkgver=0.7.0
+pkgver=0.7.1
 pkgrel=1
 pkgdesc='PackMesh Linux agent, pairing wizard and per-user sync timer'
 arch=('x86_64')
 url='https://github.com/padawarmik/PackMesh'
 license=('LicenseRef-PackMesh')
-depends=('bash' 'coreutils' 'glibc' 'libgcc' 'pacman' 'systemd' 'ca-certificates')
+depends=('bash' 'coreutils' 'glibc' 'libgcc' 'pacman' 'systemd' 'ca-certificates' 'curl' 'gnupg')
 optdepends=('pacman-contrib: isolated update checks' 'fakeroot: checkupdates database sync' 'arch-audit: Arch Security Tracker reports'
             'paru: AUR support' 'flatpak: user Flatpak support' 'sudo: interactive manual Pacman installation')
 options=('!debug' '!lto')

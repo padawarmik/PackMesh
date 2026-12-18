@@ -69,3 +69,15 @@ fn server_membership_and_exclusion_override_flatpak_auto() {
         assert!(!profiles.flatpak_auto(id));
     }
 }
+#[test]
+fn agent_updates_are_separate_from_mode() {
+    let input = r#"{"groups":{},"devices":{
+        "old":{"groups":[],"mode":"auto"},"pc":{"groups":[],"auto_update":true}
+    }}"#;
+    let profiles = Profiles::parse(input).unwrap();
+    assert!(profiles.auto_update("pc"));
+    assert_eq!(profiles.mode("pc"), Some(Mode::ReadOnly));
+    assert!(!profiles.auto_update("old"));
+    assert!(!profiles.auto_update("absent"));
+    assert!(Profiles::parse(&input.replace("true", "1")).is_err());
+}

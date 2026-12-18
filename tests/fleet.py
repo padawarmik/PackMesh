@@ -161,6 +161,7 @@ api(state, token, status=401)
 api("/v1/devices/desktop/plan", token, status=401)
 assert api(device + "/packages", token) == ["firefox", "git", "mpv"]
 plan = api(device + "/plan", token)
+assert plan["protocol"] == 1 and plan["server_version"] == version and plan.get("auto_update") is None
 assert plan["revision"] == 1 and not plan["files"]
 assert plan["mode"] == "read_only" and plan["flatpak_auto"] is False
 
@@ -233,6 +234,11 @@ assert laptop["connection"] == "online"
 assert laptop["system"] == system
 assert laptop["agent_version"] is None
 assert laptop["flatpak_status"] is None
+assert laptop["update_status"] is None
+for status in ("updated", "failed", "blocked", "waiting", "current"):
+    api(device + "/report", token, {"revision": 1, "missing": [], "update_status": status}, 204)
+    assert laptop_state()["update_status"] == status
+api(device + "/report", token, {"revision": 1, "missing": [], "update_status": "bad"}, 400)
 api(device + "/report", token, {"revision": 1, "missing": [], "flatpak_status": "bad"}, 400)
 api(device + "/report", token, {"revision": 1, "missing": [], "flatpak_status": "blocked"}, 204)
 assert next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")["flatpak_status"] == "blocked"
@@ -391,7 +397,7 @@ names = ['pc5', 'pc4', 'pc3', 'pc2', 'pc1', 'pc0']
 window = {'starts': int(time.time()) - 10, 'ends': int(time.time()) + 600}
 schedule = window | {'devices': names}
 api(rollouts, admin, window | {'devices': ['laptop']}, 400)
-fleet = {'groups': {}, 'devices': {n: {'mode': 'auto', 'groups': []} for n in names}}
+fleet: dict[str, dict[str, dict[str, object]]] = {'groups': {}, 'devices': {n: {'mode': 'auto', 'groups': []} for n in names}}
 api(profiles, admin, {'revision': 5, 'profiles': fleet}, method='PUT')
 api(rollouts, admin, schedule, 400)
 
@@ -477,7 +483,74 @@ time.sleep(2)
 assert waves()["final"] and waves()["waves"][0]["devices"][0]["status"] == "expired"
 rid = api(rollouts, admin, schedule | {"devices": [names[1]], "starts": window["ends"] - 10})["id"]
 assert claim(1) is None
-api(profiles, admin, {'revision': 6, 'profiles': json.loads(Path('profiles.example.json').read_text())}, method='PUT')
+# Agent updates are independent of package rollout mode. A legacy report without
+# update_status is not evidence that the agent understands self-updates.
+for name in names:
+    fleet['devices'][name]['auto_update'] = name != 'pc5'
+fleet['devices']['pc1']['mode'] = 'read_only'
+fleet['devices']['pc2']['mode'] = 'manual'
+fleet['devices']['absent'] = {'groups': [], 'auto_update': True}
+api(profiles, admin, {'revision': 6, 'profiles': fleet}, method='PUT')
+keys = {name: enroll(name) for name in names}
+
+
+def update_report(name, installed='0.0.1', status='waiting'):
+    body = {'revision': 7, 'missing': [], 'agent_version': installed}
+    if status:
+        body['update_status'] = status
+    api(f'/v1/devices/{name}/report', keys[name], body, 204)
+
+
+def offered(name):
+    return api(f'/v1/devices/{name}/plan', keys[name])['auto_update']
+
+
+assert not any(map(offered, names))
+update_report('pc0', status=None)
+update_report('pc1')
+update_report('pc2')
+update_report('pc3', '9999.0.0')
+update_report('pc4', version, 'current')
+update_report('pc5')
+with ThreadPoolExecutor(6) as pool:
+    assert list(pool.map(offered, names)) == [None, False, False, False, True, False]
+update_report('pc0')  # Late arrival sorts before the chosen canary.
+update_report('pc1', status='updated')  # Installer success is not a new binary's sync.
+assert not offered('pc0') and not offered('pc2')
+api('/v1/devices/pc1/report', keys['pc1'], {'revision': 7, 'missing': [],
+    'operation_id': api('/v1/devices/pc1/claim', keys['pc1'], {'scheduled': False}),
+    'agent_version': version, 'update_status': 'current', 'apply_failed': True}, 204)
+assert not any(map(offered, names))
+update_report('pc1', version, 'current')
+assert not offered('pc2')  # A failed release stays halted.
+
+# Move the failed gate to another release, as if we had deployed a new binary.
+sql("UPDATE operations SET canary_version='0.0.0' WHERE canary_version IS NOT NULL")
+assert not offered('pc2') and offered('pc0')
+keys['pc0'] = enroll('pc0')
+assert next(d for d in api(state, admin)['devices'] if d['name'] == 'pc0')['update_status'] is None
+update_report('pc0', version, 'current')
+assert not offered('pc2')  # A replacement device cannot confirm its predecessor's offer.
+
+sql("UPDATE operations SET canary_version='0.0.1' WHERE canary_version NOT IN ('0.0.0')")
+update_report('pc0')
+assert offered('pc0')
+failure = {'operation_id': api('/v1/devices/pc0/claim', keys['pc0'], {'scheduled': False}),
+           'reason': 'inventory_failed'}
+api('/v1/devices/pc0/failure', keys['pc0'], failure, 204)
+assert not offered('pc0')
+update_report('pc0', version, 'current')
+assert not offered('pc2')
+
+sql("UPDATE operations SET canary_version='0.0.2' WHERE canary_version NOT IN ('0.0.0','0.0.1')")
+update_report('pc0')
+assert offered('pc0')
+api('/v1/devices/pc0/failure', keys['pc0'], failure, 204)  # Duplicate from the prior release.
+assert not offered('pc2') and offered('pc0')
+update_report('pc0', version, 'current')
+assert offered('pc2') and not offered('pc0') and not offered('pc3') and not offered('pc5')
+print('Agent updates: sticky canary, failure gate and release confirmation passed')
+api(profiles, admin, {'revision': 7, 'profiles': json.loads(Path('profiles.example.json').read_text())}, method='PUT')
 print('Rollouts: windows, concurrent claims, waves, failure barrier, reports and agent socket passed')
 auth(origin + "/auth/logout", session, 403, "POST")
 with subscribe() as stream:

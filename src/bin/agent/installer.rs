@@ -7,6 +7,10 @@ use std::{
     time::Duration,
 };
 
+#[path = "agent_update.rs"]
+mod agent_update;
+pub use agent_update::update_agent;
+
 const CONFIG: &str = "/usr/share/packmesh/pacman.conf";
 const PACMAN: &str = "/usr/bin/pacman";
 const LIMIT: usize = 65536;
@@ -80,6 +84,11 @@ pub fn serve() -> Result<()> {
         .take((LIMIT + 1) as u64)
         .read_to_end(&mut data)?;
     if data.first() == Some(&b'{') && data.len() <= LIMIT {
+        if let Ok(request) = serde_json::from_slice::<agent_update::Request>(&data) {
+            agent_update::install(request.update_agent)?;
+            socket.write_all(b"OK\n")?;
+            return Ok(());
+        }
         return super::upgrade::serve(&data, socket);
     }
     let requested = parse(&data)?;

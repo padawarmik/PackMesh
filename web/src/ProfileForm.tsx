@@ -1,7 +1,7 @@
 import { PackageSearch } from "./Catalog";
 import type { Catalog } from "./api";
 import { useState } from "react";
-import { bulkEdit, applyCommand, autoScope, availableTemplates, modeLabels, type Mode, type Profiles } from "./profiles";
+import { deviceFromForm, formPackages, updateGuide, bulkEdit, applyCommand, autoScope, availableTemplates, modeLabels, type Mode, type Profiles } from "./profiles";
 
 type Props = {
   search: (q: string) => Promise<Catalog>;
@@ -25,13 +25,6 @@ export function ProfileForm({ panel, profiles, publish, search }: Props) {
   const templates = availableTemplates(profiles.groups);
   function save(data: FormData): Profiles {
     const text = (key: string) => String(data.get(key) ?? "");
-    const packages = (key: string) => [
-      ...new Set(
-        text(key)
-          .split(/[\s,]+/)
-          .filter(Boolean),
-      ),
-    ];
     if (panel.kind === "json") {
       try {
         return JSON.parse(text("json"));
@@ -46,15 +39,9 @@ export function ProfileForm({ panel, profiles, publish, search }: Props) {
     if (panel.kind === "group")
       return {
         ...profiles,
-        groups: { ...profiles.groups, [id]: packages("packages") },
+        groups: { ...profiles.groups, [id]: formPackages(data, "packages") },
       };
-    const updated = {
-      ...device,
-      mode: text("mode") as Mode,
-      groups: data.getAll("groups").map(String),
-      include: packages("include"),
-      exclude: packages("exclude"),
-    };
+    const updated = deviceFromForm(data, device);
     return { ...profiles, devices: { ...profiles.devices, [id]: updated } };
   }
   function remove() {
@@ -192,6 +179,11 @@ export function ProfileForm({ panel, profiles, publish, search }: Props) {
                   <p>Wpisz <code>yes</code>, aby zatwierdzić pojedynczą zmianę. Enter ją pominie.</p>
                 </>
               ) : <p>Wpisz identyfikator urządzenia, aby zobaczyć polecenie.</p>)}
+              <label>
+                <input type="checkbox" name="auto_update" defaultChecked={device?.auto_update ?? false} />
+                Automatycznie aktualizuj agenta PackMesh
+              </label>
+              <p>Ta opcja działa także w trybie „Tylko odczyt”. Nie zmienia uprawnień do instalacji pakietów. {updateGuide}</p>
               <strong>Grupy</strong>
               <div className="row choices">
                 {Object.keys(profiles.groups).map((g) => (

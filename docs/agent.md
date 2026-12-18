@@ -15,6 +15,36 @@ Do not put it in command arguments or unit files. Pairing stores a 0600 token un
 `~/.config/packmesh/`, named by a hash of the origin and device. Re-pair with a fresh
 code after revocation. Keep this directory private; do not sync it between machines.
 
+## Agent updates and protocol compatibility (0.7.1+)
+
+Deploy the database migration and server first. Bootstrap existing agents once
+through a normal full system upgrade to 0.7.1 or later. No re-pairing is needed.
+Enable `auto_update` per device in the dashboard (off by default). This grants
+permission to replace the agent itself even in Read Only; it does not authorize
+other package installs or override the system maintenance window for full upgrades.
+
+Only protocol 1 permits changes. Missing or unsupported protocols force preview
+and inventory reporting where the old endpoints are compatible, block `--apply`,
+and disable all automatic installs, including system upgrades and agent updates.
+Compatibility is independent of release ordering. A newer agent never downgrades.
+
+Ordinary syncs (not interactive `--apply`) target the server's exact stable
+release. The first eligible device is the canary. `updated` means the installer
+finished; the running process still reports its old version. The next sync must
+confirm the new agent before the rest of the fleet proceeds. If the canary stops
+reporting, check the device before proceeding. Check the user service journal,
+installer socket permissions (wheel), release artifacts and signing key on failure.
+Missing dependencies require a normal full system upgrade, not `pacman -Sy`.
+The gate controls PackMesh-initiated agent updates only: a normal `pacman -Syu`
+can still upgrade the agent independently of the server.
+
+An unsuccessful canary (including an apply failure) or a change to its pairing
+halts that release. A new release gets its own canary. The socket is a local
+trust boundary: any wheel member can directly request a newer signed agent
+from an existing stable release, regardless of pairing or dashboard policy.
+The installer checks both signatures against the pinned primary key and local
+trust, then installs only the verified local package without sync repositories.
+
 ## Device modes (0.3.0+)
 
 Upgrade the server and agent package before publishing a mode in the dashboard.

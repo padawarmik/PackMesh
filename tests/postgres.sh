@@ -72,10 +72,10 @@ python3 tests/fleet.py "$address" "$db"
     cat <<'SQL'
 DO $$
 DECLARE
-    original jsonb := (SELECT profiles FROM profile_revisions WHERE revision = 7);
+    original jsonb := (SELECT profiles FROM profile_revisions WHERE revision = 8);
     seeded jsonb := (SELECT profiles FROM profile_revisions ORDER BY revision DESC LIMIT 1);
 BEGIN
-    ASSERT (SELECT count(*) FROM profile_revisions) = 8;
+    ASSERT (SELECT count(*) FROM profile_revisions) = 9;
     ASSERT seeded @> original AND seeded->'devices' = original->'devices';
     ASSERT seeded->'groups'->'base' = original->'groups'->'base';
     ASSERT seeded->'groups' ?& ARRAY['base','server','desktop','development','devops','networking','media','gaming'];
