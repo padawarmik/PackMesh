@@ -86,6 +86,13 @@ struct Credential {
     token: String,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Claim {
+    Poll(packmesh::PollReply),
+    Legacy(Option<i64>),
+}
+
 async fn remote(client: &Client, args: &[String]) -> Result<()> {
     let [action, url, device, flags @ ..] = args else {
         return Err(USAGE.into());
@@ -124,16 +131,37 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
         }
     }
     let endpoint = format!("{base}/v1/devices/{device}");
-    let claim = |scheduled: bool| {
-        let request = client
-            .post(format!("{endpoint}/claim"))
+    let claim = |scheduled: bool, since: Option<&packmesh::PollStamp>| {
+        client.post(format!("{endpoint}/claim"))
             .bearer_auth(&token)
-            .json(&json!({"scheduled":scheduled,"agent_version":env!("CARGO_PKG_VERSION")}));
-        async move { response::<Option<i64>>(request.send().await?).await }
+            .json(&json!({"scheduled":scheduled,"agent_version":env!("CARGO_PKG_VERSION"),"since":since}))
     };
     let mut operation = None;
     if action == "poll" {
-        operation = claim(true).await?;
+        let cursor = format!("{key}.poll");
+        let since: packmesh::PollStamp = dir
+            .token(&cursor)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        operation = match response::<Claim>(claim(true, Some(&since)).send().await?).await? {
+            Claim::Legacy(id) => id,
+            Claim::Poll(reply) => {
+                // Record attempts before fetching the plan, not on idle polls or
+                // manual syncs (their plan predates the claim). Never infer success.
+                if reply.operation_id.is_some() && reply.stamp != since {
+                    if dir
+                        .replace(&cursor, &serde_json::to_vec(&reply.stamp)?)
+                        .is_err()
+                    {
+                        eprintln!("cannot persist poll stamp");
+                    }
+                    let jitter = getrandom::u64().unwrap_or_default() % 3001;
+                    tokio::time::sleep(Duration::from_millis(jitter)).await;
+                }
+                reply.operation_id
+            }
+        };
         if operation.is_none() {
             return Ok(());
         }
@@ -153,7 +181,11 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
         )
         .await?;
         if action == "sync" && plan.operations {
-            run.id = Some(claim(false).await?.ok_or("sync already running")?);
+            run.id = Some(
+                response::<Option<i64>>(claim(false, None).send().await?)
+                    .await?
+                    .ok_or("sync already running")?,
+            );
         }
         sync(client, &endpoint, &token, &dir, plan, apply, &mut run).await
     }

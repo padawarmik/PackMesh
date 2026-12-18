@@ -70,6 +70,7 @@ pub(super) async fn enqueue(
 pub(super) struct Poll {
     scheduled: bool,
     agent_version: Option<String>,
+    since: Option<packmesh::PollStamp>,
 }
 
 pub(super) async fn claim(
@@ -77,7 +78,7 @@ pub(super) async fn claim(
     Path(name): Path<String>,
     h: HeaderMap,
     Json(p): Json<Poll>,
-) -> Api<Json<Option<i64>>> {
+) -> Api<Json<Value>> {
     let mut tx = f.pool.begin().await.map_err(|_| DB)?;
     if p.agent_version.as_ref().is_some_and(|v| {
         v.is_empty()
@@ -88,20 +89,32 @@ pub(super) async fn claim(
     }) {
         return Err(INVALID);
     }
-    let (due, changed): (bool, bool) = sqlx::query_as(
+    let (due, changed, revision, generation): (bool, bool, i64, i32) = sqlx::query_as(
         "SELECT coalesce(greatest(last_seen,last_attempt) <= now()-make_interval(secs=>$3::int),true),
                 $4::text IS NOT NULL AND agent_version IS DISTINCT FROM $4
-                AND (attempted_version IS DISTINCT FROM $4 OR coalesce(last_seen > version_attempt_at,false))
+                AND (attempted_version IS DISTINCT FROM $4 OR coalesce(last_seen > version_attempt_at,false)),
+                coalesce((SELECT max(revision) FROM profile_revisions),0),
+                (update_status IS NOT NULL)::int + 2 * EXISTS(
+                    SELECT FROM operations WHERE canary_version=$5 AND result='confirmed')::int
          FROM device_access WHERE name=$1 AND token_hash=$2 FOR UPDATE",
     )
     .bind(&name)
     .bind(bearer(&h)?.as_slice())
     .bind(INTERVAL)
     .bind(p.agent_version.as_deref())
+    .bind(updates::TARGET)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|_| DB)?
     .ok_or(DENIED)?;
+    // Bit 0 wakes a newly opted-in agent once its first waiting report makes
+    // it eligible. Bit 1 releases waiting peers only after canary confirmation.
+    let stamp = packmesh::PollStamp {
+        revision,
+        server_version: updates::TARGET.into(),
+        update_generation: generation,
+    };
+    let refresh = p.since.as_ref().is_some_and(|last| last != &stamp);
     let mut id=sqlx::query_scalar(
         "UPDATE operations SET result='running',started_at=now()
          WHERE device=$1 AND $2 AND result='queued' AND requested_at >= now()-interval '5 minutes' RETURNING id",
@@ -125,7 +138,7 @@ pub(super) async fn claim(
     } else {
         None
     };
-    let early = id.is_none() && p.scheduled && !due && (changed || wake.is_some());
+    let early = id.is_none() && p.scheduled && !due && (changed || refresh || wake.is_some());
     if id.is_none() && (due || early || !p.scheduled) {
         id = sqlx::query_scalar(
             "INSERT INTO operations(device,actor,action,result,started_at)
@@ -162,7 +175,15 @@ pub(super) async fn claim(
     if id.is_some() {
         f.changes.send_replace(());
     }
-    Ok(Json(id))
+    // Older agents expect a bare number or null.
+    Ok(Json(if p.since.is_some() {
+        json!(packmesh::PollReply {
+            operation_id: id,
+            stamp
+        })
+    } else {
+        json!(id)
+    }))
 }
 
 // Only the first completion can update the snapshot or contribute a failure.

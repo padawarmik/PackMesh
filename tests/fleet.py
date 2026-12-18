@@ -362,7 +362,8 @@ esac
     code = api(pair, admin, {})["code"]
     subprocess.run([agent, "pair", origin, "laptop"], input=code.encode(), env=env, check=True)
     sync = [agent, "sync", origin, "laptop"]
-    assert json.loads(subprocess.check_output(sync, env=env)) == ["firefox", "mpv"]
+    poll = [agent, "poll", origin, "laptop"]
+    assert json.loads(subprocess.check_output(poll, env=env)) == ["firefox", "mpv"]
     report = next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")
     assert report["revision"] == 5 and report["missing"] == ["firefox", "mpv"]
     assert report["reported_mode"] == "read_only"
@@ -370,8 +371,19 @@ esac
     if os.environ.get("BROWSER_TEST") == "1":
         browser_env = {k: v for k, v in os.environ.items() if not k.startswith("PACKMESH_") and k != "DATABASE_URL"}
         subprocess.run(["node", "tests/dashboard.cjs", origin, tmp], check=True, env=browser_env)
-    poll = [agent, "poll", origin, "laptop"]
     assert not subprocess.check_output(poll, env=env)
+    # Exercise the real client across separate timer invocations.
+    cursor = next((Path(tmp) / '.config/packmesh').glob('*.poll'))
+    stamp = json.loads(cursor.read_text())
+    assert stamp['revision'] == 5 and stamp['server_version'] == version
+    for field, stale in [('revision', 4), ('server_version', '0.0.1'), ('update_generation', 99)]:
+        cursor.write_text(json.dumps(stamp | {field: stale}))
+        assert json.loads(subprocess.check_output(poll, env=env)) == ['firefox', 'mpv']
+        assert not subprocess.check_output(poll, env=env)
+    cursor.write_text(json.dumps(stamp | {'revision': 4}))
+    subprocess.check_output(sync, env=env)
+    assert json.loads(cursor.read_text())['revision'] == 4
+    assert json.loads(subprocess.check_output(poll, env=env)) == ['firefox', 'mpv']
     sql("UPDATE device_access SET agent_version='0.7.1' WHERE name='laptop'")
     assert json.loads(subprocess.check_output(poll, env=env)) == ["firefox", "mpv"]
     assert laptop_state()["agent_version"] == version
@@ -396,6 +408,11 @@ esac
     assert not list(Path(tmp).glob("packmesh-*"))
     for metric in ("pending_updates", "vulnerable_packages"):
         assert "packmesh_device_" + metric + '{device="laptop"} 1\n' in metrics()
+    cursor.write_text(json.dumps(stamp | {'revision': 4}))
+    pacman.rename(Path(tmp) / 'hidden')
+    assert subprocess.run(poll, env=env, capture_output=True).returncode != 0
+    assert not subprocess.check_output(poll, env=env)
+    (Path(tmp) / 'hidden').rename(pacman)
     sql("UPDATE device_access SET last_seen=now()-interval '31 minutes', last_attempt=NULL")
     pacman.unlink()
     assert subprocess.run(poll, env=env, capture_output=True).returncode != 0
@@ -578,8 +595,21 @@ update_report('pc0')
 assert offered('pc0')
 api('/v1/devices/pc0/failure', keys['pc0'], failure, 204)  # Duplicate from the prior release.
 assert not offered('pc2') and offered('pc0')
+
+
+def generation_poll(since):
+    return api('/v1/devices/pc2/claim', keys['pc2'],
+               {'scheduled': True, 'agent_version': '0.0.1', 'since': since})
+
+
+before = {'revision': 7, 'server_version': version, 'update_generation': 1}
+# No early wake before confirmation.
+assert generation_poll(before) == before | {'operation_id': None}
 update_report('pc0', version, 'current')
 assert offered('pc2') and not offered('pc0') and not offered('pc3') and not offered('pc5')
+after = generation_poll(before)
+assert after['update_generation'] != before['update_generation'] and after['operation_id']
+assert generation_poll(before)['operation_id'] is None
 print('Agent updates: sticky canary, failure gate and release confirmation passed')
 api(profiles, admin, {'revision': 7, 'profiles': json.loads(Path('profiles.example.json').read_text())}, method='PUT')
 if os.environ.get("BROWSER_TEST") == "1":

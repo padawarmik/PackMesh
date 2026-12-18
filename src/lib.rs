@@ -13,6 +13,20 @@ impl MaintenanceWindow {
     }
 }
 
+#[derive(Default, Deserialize, serde::Serialize, PartialEq)]
+pub struct PollStamp {
+    pub revision: i64,
+    pub server_version: String,
+    pub update_generation: i32,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+pub struct PollReply {
+    pub operation_id: Option<i64>,
+    #[serde(flatten)]
+    pub stamp: PollStamp,
+}
+
 pub type Packages = BTreeSet<String>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
