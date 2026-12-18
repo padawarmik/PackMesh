@@ -254,6 +254,10 @@ items = [entry, entry | {"name": "custom-lib", "source": "foreign", "dependency"
 snapshot = {"revision": 1, "missing": ["git"], "inventory": items, "mode": "read_only"}
 api(device + "/report", token, snapshot, 204)
 assert api(inventory, admin)["inventory"] == items
+maintenance = {"starts": 1893456000, "ends": 1893463200}
+api(device + "/report", token, snapshot | {"maintenance": maintenance}, 204)
+assert laptop_state()["maintenance"] == maintenance
+api(device + "/report", token, snapshot | {"maintenance": {"starts": 2, "ends": 1}}, 400)
 assert api(inventory, admin)["last_seen"]
 assert reported_mode() == "read_only"
 api(device + "/report", token, snapshot | {"mode": "auto", "inventory": []}, 400)
@@ -283,13 +287,23 @@ assert reported_mode() == "read_only"
 credentials["code"] = api(pair, admin, {})["code"]
 token = api("/v1/pair", body=credentials)["token"]
 assert api(inventory, admin) == {"inventory": None, "last_seen": None}
+assert laptop_state()["maintenance"] is None
 updated = api(state, admin)["profiles"]
 assert reported_mode() is None
+api(device + "/report", token, snapshot, 204)
+before_change = laptop_state()
+updated["groups"]["tools"] = ["vim", "aur:custom-lib", "flatpak:org.example.App", "rustup", "nano"]
+updated["devices"]["laptop"]["groups"].append("tools")
 updated["devices"]["laptop"].update(include=["vim"], files={"editor": "set number"}, mode="manual")
 change = {"revision": 1, "profiles": updated}
 with subscribe() as stream:
     assert api(profiles, admin, change, method="PUT")["revision"] == 2
     changed(stream)
+projected = laptop_state()
+assert projected["missing"] == ["firefox", "git", "nano"] and projected["projected"]
+assert projected["revision"] == 1 and projected["last_seen"] == before_change["last_seen"]
+assert projected["reported_mode"] == "read_only" and "inventory" not in projected
+assert not next(d for d in api(state, admin)["devices"] if d["name"] == "desktop").get("projected")
 api(profiles, admin, change, 409, "PUT")
 api(device + "/report", token, {"revision": 1, "missing": []}, 409)
 assert api(device + "/plan", token)["files"] == {"editor": "set number"}
@@ -297,7 +311,7 @@ assert api(device + "/plan", token)["mode"] == "manual"
 api(device + "/report", token, snapshot | {"revision": 2}, 400)
 api(device + "/report", token, snapshot | {"revision": 2, "mode": "manual"}, 204)
 assert reported_mode() == "manual"
-assert api(device + "/packages", token) == ["firefox", "git", "vim"]
+assert api(device + "/packages", token) == ["aur:custom-lib", "firefox", "flatpak:org.example.App", "git", "nano", "vim"]
 assert api("/v1/admin/revisions/1", admin) == original
 assert api(state, admin)["history"] == [2, 1]
 updated["groups"].pop("base")
@@ -358,6 +372,10 @@ esac
         subprocess.run(["node", "tests/dashboard.cjs", origin, tmp], check=True, env=browser_env)
     poll = [agent, "poll", origin, "laptop"]
     assert not subprocess.check_output(poll, env=env)
+    sql("UPDATE device_access SET agent_version='0.7.1' WHERE name='laptop'")
+    assert json.loads(subprocess.check_output(poll, env=env)) == ["firefox", "mpv"]
+    assert laptop_state()["agent_version"] == version
+    assert not subprocess.check_output(poll, env=env)
     op = api(sync_request, admin, {})
     assert json.loads(subprocess.check_output(poll, env=env)) == ["firefox", "mpv"]
     assert laptop_state()["operation"]["id"] == op and laptop_state()["operation"]["result"] == "ok"
@@ -393,6 +411,8 @@ print("Fleet API and agent: auth, pairing, reporting, revocation, validation and
 
 rollouts = '/v1/admin/rollouts'
 api(rollouts, body={}, status=401)
+api(rollouts, status=401)
+assert api(rollouts, admin) == []
 names = ['pc5', 'pc4', 'pc3', 'pc2', 'pc1', 'pc0']
 window = {'starts': int(time.time()) - 10, 'ends': int(time.time()) + 600}
 schedule = window | {'devices': names}
@@ -424,7 +444,18 @@ def waves():
     return api(f'{rollouts}/{rid}', admin)
 
 
+api(f'/v1/devices/{names[0]}/report', tokens[0], {'revision': 6, 'missing': []}, 204)
+def scheduled_poll(i):
+    return api(f'/v1/devices/{names[i]}/claim', tokens[i], {'scheduled': True})
+
+
+assert scheduled_poll(0) is None
 rid = api(rollouts, admin, schedule)['id']
+started = scheduled_poll(0)
+assert started is not None, 'eligible rollout should wake an idle agent'
+api(f'/v1/devices/{names[0]}/report', tokens[0], {'revision': 6, 'missing': [], 'operation_id': started}, 204)
+assert scheduled_poll(0) is None
+assert api(rollouts, admin) == [window | {'id': rid, 'count': len(names), 'final': False}]
 api(rollouts, admin, schedule, 409)
 api("/v1/devices/pc5/rollouts/claim", tokens[1], {}, 401)
 api(f"{rollouts}/{rid}", status=401)
@@ -551,6 +582,12 @@ update_report('pc0', version, 'current')
 assert offered('pc2') and not offered('pc0') and not offered('pc3') and not offered('pc5')
 print('Agent updates: sticky canary, failure gate and release confirmation passed')
 api(profiles, admin, {'revision': 7, 'profiles': json.loads(Path('profiles.example.json').read_text())}, method='PUT')
+if os.environ.get("BROWSER_TEST") == "1":
+    key = enroll("laptop")
+    api(device + "/report", key, {"revision": 8, "missing": ["firefox", "mpv"],
+        "inventory": [entry | {"name": "git"}, entry | {"name": "vlc"}]}, 204)
+    subprocess.run(["node", "tests/projection.cjs", origin], check=True, env=browser_env)
+    assert laptop_state()["revision"] == 8 and laptop_state()["projected"]
 print('Rollouts: windows, concurrent claims, waves, failure barrier, reports and agent socket passed')
 auth(origin + "/auth/logout", session, 403, "POST")
 with subscribe() as stream:

@@ -128,7 +128,7 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
         let request = client
             .post(format!("{endpoint}/claim"))
             .bearer_auth(&token)
-            .json(&json!({"scheduled":scheduled}));
+            .json(&json!({"scheduled":scheduled,"agent_version":env!("CARGO_PKG_VERSION")}));
         async move { response::<Option<i64>>(request.send().await?).await }
     };
     let mut operation = None;
@@ -254,6 +254,11 @@ async fn sync(
     if let Some(id) = run.id {
         report["operation_id"] = json!(id);
         report["apply_failed"] = json!(run.apply_failed);
+    }
+    if plan.protocol == Some(1)
+        && let Ok(window) = upgrade::local_window()
+    {
+        report["maintenance"] = json!(window);
     }
     if let Some(status) = flatpak_status {
         report["flatpak_status"] = json!(status);
@@ -396,14 +401,7 @@ fn scan_packages(desired: &Packages, file: Option<&String>) -> Result<Scan> {
             );
         }
     }
-    let missing = desired
-        .difference(&installed)
-        .filter(|p| {
-            !p.strip_prefix("aur:")
-                .is_some_and(|n| installed.contains(n))
-        })
-        .cloned()
-        .collect();
+    let missing = packmesh::missing_packages(desired, &installed);
     Ok(Scan {
         flatpak_absent,
         missing,

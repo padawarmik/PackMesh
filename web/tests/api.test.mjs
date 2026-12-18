@@ -85,3 +85,42 @@ test("catalog queries stay on the admin API and cannot inject extra parameters",
   assert.equal(url, "/v1/admin/catalog?q=a%2Bb%26c");
   assert.equal(opts.mode, "same-origin");
 });
+test("recent rollouts use an uncached admin GET", async (t) => {
+  const history = [{id: 7, starts: 30, ends: 90, final: false, count: 2}];
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json(history));
+  assert.deepEqual(await api().rollouts(), history);
+  const [url, opts] = fetch.mock.calls[0].arguments;
+  assert.equal(url, "/v1/admin/rollouts");
+  assert.equal(opts.method, "GET");
+  assert.equal(opts.credentials, "same-origin");
+  assert.equal(opts.cache, "no-store");
+});
+test("central windows require paired Auto devices and local approval in selection order", async () => {
+  const { rolloutPlan } = await import("../src/api.ts");
+  const host = { name: "a", paired: true, maintenance: { starts: 10, ends: 100 } };
+  const fleet = {
+    devices: [host, { ...host, name: "b", maintenance: { starts: 20, ends: 80 } }],
+    profiles: { devices: { a: { mode: "auto" }, b: { mode: "auto" } } },
+  };
+  const plan = (now, period) => rolloutPlan(fleet, ["b", "a"], now, period);
+  assert.deepEqual(plan(20), { devices: ["b", "a"], starts: 20, ends: 80 });
+  assert.throws(() => plan(19), /okn/i);
+  assert.throws(() => plan(80), /wygas/i);
+  const period = { starts: 20, ends: 80 };
+  assert.deepEqual(plan(15, period), { devices: ["b", "a"], ...period });
+  assert.throws(() => plan(15, { starts: 19, ends: 80 }), /okn/i);
+  assert.throws(() => plan(15, { starts: 20, ends: 81 }), /okn/i);
+  assert.throws(() => plan(21, period), /przysz/i);
+  assert.throws(() => rolloutPlan(fleet, ["a", "a"], 20));
+  assert.throws(() => rolloutPlan(fleet, [], 20));
+  host.paired = false;
+  assert.throws(() => plan(20), /sparow/i);
+  host.paired = true;
+  fleet.profiles.devices.a.mode = "manual";
+  assert.throws(() => plan(20), /Auto/);
+  fleet.profiles.devices.a.mode = "auto";
+  host.maintenance = null;
+  assert.throws(() => plan(20), /brak/i);
+  delete host.maintenance;
+  assert.throws(() => plan(20), /nieznan/i);
+});

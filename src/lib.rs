@@ -1,6 +1,18 @@
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MaintenanceWindow {
+    pub starts: u64,
+    pub ends: u64,
+}
+impl MaintenanceWindow {
+    pub fn valid(&self) -> bool {
+        self.starts < self.ends && self.ends <= 253_402_300_799
+    }
+}
+
 pub type Packages = BTreeSet<String>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
@@ -93,6 +105,17 @@ impl Profiles {
         Some(packages)
     }
 }
+pub fn missing_packages(desired: &Packages, installed: &Packages) -> Packages {
+    desired
+        .difference(installed)
+        .filter(|p| {
+            !p.strip_prefix("aur:")
+                .is_some_and(|n| installed.contains(n))
+        })
+        .cloned()
+        .collect()
+}
+
 pub fn valid_device(name: &str) -> bool {
     !name.is_empty()
         && name

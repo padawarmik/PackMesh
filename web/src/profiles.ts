@@ -53,6 +53,8 @@ export type Device = {
     packages: number | null;
   } | null;
   last_seen: number | null;
+  projected?: boolean;
+  maintenance?: { starts: number; ends: number } | null;
   missing: string[];
   revision: number | null;
 };
@@ -146,7 +148,7 @@ export function managed(profiles: Profiles, name: string) {
   return packages;
 }
 export function current(device: Device, revision: number) {
-  return device.paired && device.revision === revision;
+  return device.paired && (device.revision === revision || device.projected === true);
 }
 export type PackageState = "present" | "missing" | "unknown" | "outside";
 export function compare(

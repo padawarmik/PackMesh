@@ -1,7 +1,18 @@
 import { PackageSearch } from "./Catalog";
 import type { Catalog } from "./api";
 import { useState } from "react";
-import { deviceFromForm, formPackages, updateGuide, bulkEdit, applyCommand, autoScope, availableTemplates, modeLabels, type Mode, type Profiles } from "./profiles";
+import {
+  deviceFromForm,
+  formPackages,
+  updateGuide,
+  bulkEdit,
+  applyCommand,
+  autoScope,
+  availableTemplates,
+  modeLabels,
+  type Mode,
+  type Profiles,
+} from "./profiles";
 
 type Props = {
   search: (q: string) => Promise<Catalog>;
@@ -11,8 +22,8 @@ type Props = {
 };
 const hint = (
   <p>
-    Oddziel pakiety spacjami lub nowymi wierszami. Przykłady: <code>git</code>,{" "}
-    <code>aur:nazwa</code> lub <code>flatpak:org.app.Example</code>.
+    Oddziel spacją lub nowym wierszem: <code>git</code>, <code>aur:nazwa</code>{" "}
+    lub <code>flatpak:org.app.Example</code>.
   </p>
 );
 export function ProfileForm({ panel, profiles, publish, search }: Props) {
@@ -109,20 +120,33 @@ export function ProfileForm({ panel, profiles, publish, search }: Props) {
               {panel.kind === "group" && Object.keys(templates).length > 0 && (
                 <label>
                   Szablon grupy
-                  <select name="template" defaultValue="" onChange={(event) => {
-                    const { form, value } = event.currentTarget;
-                    if (!form) return;
-                    const id = form.elements.namedItem("id") as HTMLInputElement;
-                    const packages = form.elements.namedItem("packages") as HTMLTextAreaElement;
-                    if ((id.value || packages.value) && !confirm("Zastąpić wpisaną nazwę i pakiety?")) {
-                      event.currentTarget.value = "";
-                      return;
-                    }
-                    id.value = value;
-                    packages.value = templates[value]?.join("\n") ?? "";
-                  }}>
+                  <select
+                    name="template"
+                    defaultValue=""
+                    onChange={(event) => {
+                      const { form, value } = event.currentTarget;
+                      if (!form) return;
+                      const id = form.elements.namedItem(
+                        "id",
+                      ) as HTMLInputElement;
+                      const packages = form.elements.namedItem(
+                        "packages",
+                      ) as HTMLTextAreaElement;
+                      if (
+                        (id.value || packages.value) &&
+                        !confirm("Zastąpić wpisaną nazwę i pakiety?")
+                      ) {
+                        event.currentTarget.value = "";
+                        return;
+                      }
+                      id.value = value;
+                      packages.value = templates[value]?.join("\n") ?? "";
+                    }}
+                  >
                     <option value="">Pusta grupa</option>
-                    {Object.keys(templates).map((id) => <option key={id}>{id}</option>)}
+                    {Object.keys(templates).map((id) => (
+                      <option key={id}>{id}</option>
+                    ))}
                   </select>
                 </label>
               )}
@@ -146,10 +170,11 @@ export function ProfileForm({ panel, profiles, publish, search }: Props) {
               </label>
             </>
           )}
-          <PackageSearch search={search} field={panel.kind === "group" ? "packages" : "include"} />
+
           {panel.kind === "group" ? (
             <>
               {name && <h2 id="title">Edytuj: {name}</h2>}
+              <PackageSearch search={search} field="packages" />
               {hint}
               <label>
                 Pakiety
@@ -162,29 +187,58 @@ export function ProfileForm({ panel, profiles, publish, search }: Props) {
             </>
           ) : (
             <>
-              <label>
+              <label className="mode">
                 Tryb pracy
-                <select name="mode" value={mode} onChange={(e) => setMode(e.target.value as Mode)}>
+                <select
+                  name="mode"
+                  value={mode}
+                  onChange={(e) => setMode(e.target.value as Mode)}
+                >
                   {Object.entries(modeLabels).map(([id, label]) => (
-                    <option key={id} value={id}>{label}</option>
+                    <option key={id} value={id}>
+                      {label}
+                    </option>
                   ))}
                 </select>
               </label>
-              {mode === "read_only" && <p>Agent raportuje stan. Nie instaluje pakietów ani nie zmienia plików.</p>}
+              {mode === "read_only" && (
+                <p>Agent tylko raportuje stan pakietów i plików.</p>
+              )}
               {mode === "auto" && <p>{autoScope}</p>}
-              {mode === "manual" && (command ? (
-                <>
-                  <p>Po opublikowaniu profilu uruchom na urządzeniu <strong>{id.trim()}</strong> jako użytkownik, który sparował agenta, bez <code>sudo</code>:</p>
-                  <code className="apply-command">{command}</code>
-                  <p>Wpisz <code>yes</code>, aby zatwierdzić pojedynczą zmianę. Enter ją pominie.</p>
-                </>
-              ) : <p>Wpisz identyfikator urządzenia, aby zobaczyć polecenie.</p>)}
+              {mode === "manual" &&
+                (command ? (
+                  <>
+                    <p>
+                      Po opublikowaniu profilu uruchom na urządzeniu{" "}
+                      <strong>{id.trim()}</strong> jako użytkownik, który
+                      sparował agenta, bez <code>sudo</code>:
+                    </p>
+                    <code className="apply-command">{command}</code>
+                    <p>
+                      Wpisz <code>yes</code>, aby zatwierdzić pojedynczą zmianę.
+                      Enter ją pominie.
+                    </p>
+                  </>
+                ) : (
+                  <p>Wpisz identyfikator urządzenia, aby zobaczyć polecenie.</p>
+                ))}
               <label>
-                <input type="checkbox" name="auto_update" defaultChecked={device?.auto_update ?? false} />
+                <input
+                  type="checkbox"
+                  name="auto_update"
+                  defaultChecked={device?.auto_update ?? false}
+                />
                 Automatycznie aktualizuj agenta PackMesh
               </label>
-              <p>Ta opcja działa także w trybie „Tylko odczyt”. Nie zmienia uprawnień do instalacji pakietów. {updateGuide}</p>
-              <strong>Grupy</strong>
+              <p>
+                Także w trybie „Tylko odczyt”. Nie zmienia uprawnień do
+                instalacji pakietów.
+              </p>
+              <details>
+                <summary>Jak przebiega aktualizacja agenta?</summary>
+                <p>{updateGuide}</p>
+              </details>
+              <strong>Przypisane grupy</strong>
               <div className="row choices">
                 {Object.keys(profiles.groups).map((g) => (
                   <label key={g}>
@@ -199,22 +253,25 @@ export function ProfileForm({ panel, profiles, publish, search }: Props) {
                 ))}
                 {Object.keys(profiles.groups).length === 0 && "Brak grup"}
               </div>
+              <PackageSearch search={search} field="include" />
               {hint}
-              <label>
-                Dodatkowe pakiety
-                <textarea
-                  name="include"
-                  defaultValue={device?.include?.join("\n")}
-                />
-              </label>
-              <label>
-                Wykluczenia (mają pierwszeństwo)
-                <textarea
-                  name="exclude"
-                  defaultValue={device?.exclude?.join("\n")}
-                />
-              </label>
-              {device?.files && (
+              <div className="extra-packages">
+                <label>
+                  Dodatkowe pakiety
+                  <textarea
+                    name="include"
+                    defaultValue={device?.include?.join("\n")}
+                  />
+                </label>
+                <label>
+                  Wykluczenia (mają pierwszeństwo)
+                  <textarea
+                    name="exclude"
+                    defaultValue={device?.exclude?.join("\n")}
+                  />
+                </label>
+              </div>
+              {device?.files && Object.keys(device.files).length > 0 && (
                 <p>
                   Pliki: {Object.keys(device.files).join(", ") || "brak"}. Pliki
                   zmienisz w edytorze JSON.
@@ -236,33 +293,59 @@ export function ProfileForm({ panel, profiles, publish, search }: Props) {
   );
 }
 
-export function BulkForm({ profiles, publish }: Pick<Props, "profiles" | "publish">) {
+export function BulkForm({
+  profiles,
+  publish,
+}: Pick<Props, "profiles" | "publish">) {
   return (
-    <form onSubmit={(event) => {
-      event.preventDefault();
-      const data = new FormData(event.currentTarget);
-      publish(() => bulkEdit(profiles, data.getAll("devices").map(String),
-        data.get("mode") as Mode | "", String(data.get("group")), data.has("remove")));
-    }}>
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        publish(() =>
+          bulkEdit(
+            profiles,
+            data.getAll("devices").map(String),
+            data.get("mode") as Mode | "",
+            String(data.get("group")),
+            data.has("remove"),
+          ),
+        );
+      }}
+    >
       <h2 id="title">Zmień wiele urządzeń</h2>
       <div className="row choices">
         {Object.keys(profiles.devices).map((id) => (
-          <label key={id}><input type="checkbox" name="devices" value={id} /> {id}</label>
+          <label key={id}>
+            <input type="checkbox" name="devices" value={id} /> {id}
+          </label>
         ))}
       </div>
-      <label>Tryb pracy
+      <label>
+        Tryb pracy
         <select name="mode">
           <option value="">Bez zmian</option>
-          {Object.entries(modeLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          {Object.entries(modeLabels).map(([id, label]) => (
+            <option key={id} value={id}>
+              {label}
+            </option>
+          ))}
         </select>
       </label>
-      <label>Grupa do dodania lub odłączenia
+      <label>
+        Grupa do dodania lub odłączenia
         <select name="group">
           <option value="">Bez zmian</option>
-          {Object.keys(profiles.groups).map((id) => <option key={id} value={id}>{id}</option>)}
+          {Object.keys(profiles.groups).map((id) => (
+            <option key={id} value={id}>
+              {id}
+            </option>
+          ))}
         </select>
       </label>
-      <label><input type="checkbox" name="remove" /> Odłącz zamiast dodawać</label>
+      <label>
+        <input type="checkbox" name="remove" /> Odłącz zamiast dodawać
+      </label>
       <button className="primary">Opublikuj</button>
     </form>
   );

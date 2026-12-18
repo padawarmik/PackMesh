@@ -64,11 +64,18 @@ fn run(job: &Job) -> Result<Outcome> {
 }
 
 // The socket is accessible to wheel. Never let a caller expand the local window.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Window {
-    starts: u64,
-    ends: u64,
+use packmesh::MaintenanceWindow as Window;
+
+fn read_window(path: &std::path::Path) -> Result<Window> {
+    let window: Window = serde_json::from_slice(&fs::read(path)?)?;
+    if !window.valid() {
+        return Err("invalid maintenance window".into());
+    }
+    Ok(window)
+}
+
+pub fn local_window() -> Result<Window> {
+    read_window(std::path::Path::new("/etc/packmesh/maintenance.json"))
 }
 
 fn transaction(
@@ -126,7 +133,7 @@ fn pacman() -> Command {
 
 pub fn serve(data: &[u8], mut socket: impl Write) -> Result<()> {
     let job: Job = serde_json::from_slice(data)?;
-    let local = serde_json::from_slice(&fs::read("/etc/packmesh/maintenance.json")?)?;
+    let local = local_window()?;
     let result = transaction(job, local, now, snapshot, || {
         Ok(pacman().status()?.success())
     })?;
@@ -140,6 +147,14 @@ pub fn serve(data: &[u8], mut socket: impl Write) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn report_only_a_valid_local_window() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        for (start, end, valid) in [(1, 2, true), (4, 2, false), (1, 1, false)] {
+            fs::write(file.path(), format!(r#"{{"starts":{start},"ends":{end}}}"#)).unwrap();
+            assert_eq!(read_window(file.path()).is_ok(), valid);
+        }
+    }
     fn job() -> Job {
         Job {
             id: 1,
