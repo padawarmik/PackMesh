@@ -35,6 +35,14 @@ struct Fleet {
     changes: tokio::sync::watch::Sender<()>,
 }
 
+impl Fleet {
+    fn rollout_public_key(&self) -> Option<String> {
+        self.rollout_key
+            .as_ref()
+            .map(|key| hex::encode(key.verifying_key().as_bytes()))
+    }
+}
+
 fn digest(text: &str) -> [u8; 32] {
     Sha256::digest(text.as_bytes()).into()
 }
@@ -205,7 +213,7 @@ async fn state(
         summaries.push(device);
     }
     Ok(Json(
-        json!({"server_version":env!("CARGO_PKG_VERSION"),"revision":revision,"profiles":profiles,"devices":summaries,"history":history,"operations":operations,"user":user.subject,"admin":user.admin,"rollout_key":f.rollout_key.as_ref().map(|key| hex::encode(key.verifying_key().as_bytes()))}),
+        json!({"server_version":env!("CARGO_PKG_VERSION"),"revision":revision,"profiles":profiles,"devices":summaries,"history":history,"operations":operations,"user":user.subject,"admin":user.admin,"rollout_key":f.rollout_public_key()}),
     ))
 }
 
@@ -264,7 +272,18 @@ async fn pair(State(f): State<Fleet>, Json(p): Json<Pair>) -> Api<Json<Value>> {
     operations::record(&mut tx, "agent", "pair", Some(&p.device)).await?;
     tx.commit().await.map_err(|_| DB)?;
     f.changes.send_replace(());
-    Ok(Json(json!({"token":token})))
+    Ok(Json(
+        json!({"token":token, "rollout_key":f.rollout_public_key()}),
+    ))
+}
+
+async fn device_rollout_key(
+    State(f): State<Fleet>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+) -> Api<Json<Option<String>>> {
+    authorized(&f, &h, &name).await?;
+    Ok(Json(f.rollout_public_key()))
 }
 
 async fn authorized(f: &Fleet, h: &HeaderMap, name: &str) -> Api<(i64, Profiles, Packages)> {
@@ -540,6 +559,7 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .route("/auth/login", get(oidc::login))
         .route("/auth/callback", get(oidc::callback))
         .route("/v1/pair", post(pair))
+        .route("/v1/devices/{name}/rollout-key", get(device_rollout_key))
         .route("/v1/devices/{name}/packages", get(packages_for_device))
         .route("/v1/devices/{name}/rollouts/claim", post(rollouts::claim))
         .route("/v1/devices/{name}/rollouts/{id}", post(rollouts::finish))

@@ -154,8 +154,13 @@ api("/v1/pair", body={"device": "laptop", "code": expired}, status=401)
 api("/v1/pair", body={"device": "desktop", "code": code}, status=401)
 credentials = {"device": "laptop", "code": code}
 with subscribe() as stream:
-    token = api("/v1/pair", body=credentials)["token"]
+    paired = api("/v1/pair", body=credentials)
+    token = paired["token"]
     changed(stream)
+assert paired["rollout_key"] == api(state, admin)["rollout_key"]
+assert api(device + "/rollout-key", token) == paired["rollout_key"]
+api(device + "/rollout-key", status=401)
+api("/v1/devices/desktop/rollout-key", token, status=401)
 api("/v1/pair", body=credentials, status=401)
 api(state, token, status=401)
 api("/v1/devices/desktop/plan", token, status=401)

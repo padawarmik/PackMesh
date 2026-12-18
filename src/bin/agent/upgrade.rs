@@ -112,9 +112,99 @@ fn authorize_central(
     })
 }
 
+const POLICY: &str = "/etc/packmesh/maintenance.json";
+
+fn check_pin(device: &str, pin: &str) -> Result<()> {
+    let mut bytes = [0; 32];
+    hex::decode_to_slice(pin, &mut bytes)?;
+    if !packmesh::valid_device(device) || ed25519_dalek::VerifyingKey::from_bytes(&bytes)?.is_weak()
+    {
+        return Err("invalid rollout identity".into());
+    }
+    Ok(())
+}
+
+fn pin_policy(path: &std::path::Path, device: &str, pin: &str) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    check_pin(device, pin)?;
+    let dir = path.parent().ok_or("missing policy directory")?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(
+        &mut tmp,
+        &Policy::Central {
+            device: device.into(),
+            public_key: pin.into(),
+        },
+    )?;
+    tmp.as_file()
+        .set_permissions(fs::Permissions::from_mode(0o644))?;
+    tmp.as_file().sync_all()?;
+    tmp.persist_noclobber(path)?;
+    fs::File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
+// Only the explicitly elevated CLI can enroll. Never accept pins on the wheel socket.
+pub fn enroll(device: &str, pin: &str) -> Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    if fs::metadata("/proc/self")?.uid() != 0 {
+        return Err("root required".into());
+    }
+    let path = std::path::Path::new(POLICY);
+    let dir = path.parent().unwrap();
+    if !dir.try_exists()? {
+        fs::create_dir(dir)?;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o755))?;
+    }
+    let meta = fs::symlink_metadata(dir)?;
+    if !meta.is_dir() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+        return Err("unsafe policy directory".into());
+    }
+    pin_policy(path, device, pin)
+}
+
+pub fn offer_enrollment(base: &str, device: &str, pin: &str) -> Result<()> {
+    use std::io::{self, IsTerminal};
+    if !base.starts_with("https://") || !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+        return Err("central upgrades require interactive HTTPS enrollment".into());
+    }
+    check_pin(device, pin)?;
+    match local_window() {
+        Ok(Policy::Central {
+            device: name,
+            public_key,
+        }) if name == device && public_key.eq_ignore_ascii_case(pin) => return Ok(()),
+        _ if fs::symlink_metadata(POLICY).is_ok() => {
+            return Err("existing maintenance policy preserved; review it locally".into());
+        }
+        _ => {}
+    }
+    eprintln!("Server: {base}  Device: {device}\nVerify the public key in the dashboard: {pin}");
+    eprint!("Allow this server's administrators to schedule full system upgrades as root? [y/N] ");
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    if !answer.trim().eq_ignore_ascii_case("y") {
+        return Err("central upgrades not enabled".into());
+    }
+    if !Command::new("/usr/bin/sudo")
+        .args(["--", "/usr/bin/packmesh-agent", "pin-rollouts", device, pin])
+        .status()?
+        .success()
+    {
+        return Err("could not install rollout trust".into());
+    }
+    match local_window()? {
+        Policy::Central {
+            device: name,
+            public_key,
+        } if name == device && public_key.eq_ignore_ascii_case(pin) => Ok(()),
+        _ => Err("cannot verify rollout trust".into()),
+    }
+}
+
 pub fn local_window() -> Result<Policy> {
     use std::os::unix::fs::MetadataExt;
-    let path = std::path::Path::new("/etc/packmesh/maintenance.json");
+    let path = std::path::Path::new(POLICY);
     for component in [path.parent().unwrap(), path] {
         let meta = fs::symlink_metadata(component)?;
         if meta.uid() != 0 || meta.mode() & 0o022 != 0 || meta.is_symlink() {
@@ -209,6 +299,28 @@ mod tests {
             fs::write(file.path(), format!(r#"{{"starts":{start},"ends":{end}}}"#)).unwrap();
             assert_eq!(read_window(file.path()).is_ok(), valid);
         }
+    }
+    #[test]
+    fn enrollment_never_replaces_existing_trust() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("maintenance.json");
+        let key = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
+        let pin = hex::encode(key.verifying_key().as_bytes());
+        assert!(pin_policy(&path, "pc", "broken").is_err());
+        assert!(pin_policy(&path, "pc", &"00".repeat(32)).is_err());
+        assert!(pin_policy(&path, "../pc", &pin).is_err());
+        pin_policy(&path, "pc", &pin).unwrap();
+        assert!(pin_policy(&path, "another", &pin).is_err());
+        assert!(
+            matches!(read_window(&path).unwrap(), Policy::Central {device,public_key} if device=="pc" && public_key==pin)
+        );
+        fs::write(&path, r#"{"starts":1,"ends":2}"#).unwrap();
+        assert!(pin_policy(&path, "pc", &pin).is_err());
+        assert!(matches!(read_window(&path).unwrap(), Policy::Local(_)));
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink("missing", &path).unwrap();
+        assert!(pin_policy(&path, "pc", &pin).is_err());
+        assert!(!dir.path().join("missing").exists());
     }
     #[test]
     fn rejects_ambiguous_policy() {

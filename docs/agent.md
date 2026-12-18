@@ -109,9 +109,11 @@ can schedule full upgrades for paired Auto devices. Manual system upgrades
 remain independent. Protect `/etc/packmesh/maintenance.json` and its directory
 as root. Choose one policy:
 
-- Central (0.8.0+): pin the device ID and verified Ed25519 public key once
-  using the JSON in **Aktualizacje**. This trusts server administrators to
-  schedule signed one-off upgrades at any time. Never copy a private key.
+- Central (0.8.0+): interactive HTTPS pairing offers to pin the server key.
+  For an existing pairing run `packmesh-agent trust-rollouts https://mesh.example.org laptop`
+  with your URL and ID. Verify the key in **Aktualizacje** and approve with sudo
+  to let administrators schedule full upgrades. Existing policies are preserved.
+  Declining does not undo pairing. Never copy a private key.
 - Local: specify a window in the file (integer Unix seconds
 `starts` inclusive and `ends` exclusive; protect this file and directory as root).
 During this window wheel members can directly request `pacman -Syu --noconfirm`

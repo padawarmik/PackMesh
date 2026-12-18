@@ -60,12 +60,15 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
         <details>
           <summary>Jak włączyć zarządzanie centralne?</summary>
           {fleet.rollout_key ? <>
-            <p>Jednorazowo sprawdź klucz publiczny u administratora i zapisz poniższą konfigurację
-              dla właściwego urządzenia jako <code>/etc/packmesh/maintenance.json</code>.
-              Plik i katalog może zmieniać tylko root. Agent musi móc odczytać plik.</p>
-            <p>Zastąpienie lokalnego okna pozwoli administratorom tego serwera zlecać pełne
-              aktualizacje w dowolnym terminie. Włącz tryb Auto i poczekaj na raport agenta 0.8.0 lub nowszego.</p>
-            {fleet.devices.map(d => <pre key={d.name}>{JSON.stringify({ device: d.name, public_key: fleet.rollout_key })}</pre>)}
+            <p>Podczas parowania agent pobierze klucz publiczny. Porównaj go z poniższym
+              i potwierdź zgodę na pełne aktualizacje systemu przez administratorów serwera.</p>
+            <code className="apply-command">{fleet.rollout_key}</code>
+            <p>Na już sparowanym urządzeniu uruchom poniższe polecenie jako zwykły użytkownik.
+              Agent 0.8.0 lub nowszy poprosi o sudo. Nie zastąpi istniejącego klucza ani lokalnego okna.</p>
+            {fleet.devices.filter(d => d.paired).map(d => (
+              <code className="apply-command" key={d.name}>packmesh-agent trust-rollouts {window.location.origin} {d.name}</code>
+            ))}
+            <p>Po zatwierdzeniu włącz tryb Auto i poczekaj na kolejny raport agenta.</p>
           </> : <p>Administrator musi skonfigurować na serwerze PACKMESH_ROLLOUT_SIGNING_KEY.</p>}
         </details>
         <fieldset disabled={busy}>

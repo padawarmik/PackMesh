@@ -16,15 +16,20 @@ A schedule is a one-off job, not a recurring upgrade. Auto alone is not consent.
    once in your secret manager). Helm reads the optional key of the same name
    from `existingSecret`. Never reuse a release key or share seeds across fleets.
    If unset, local windows still work. Restart replicas after changing the secret.
-2. In **Aktualizacje → Jak włączyć zarządzanie centralne?**, select the JSON
-   for this device. Verify the device ID and public key independently against
-   the server operator's Ed25519 public key. Install that object **once** as
-   `/etc/packmesh/maintenance.json` (root-owned directory and file, writable
-   only by root, readable by the agent, no symlinks). It contains `device` and `public_key`
-   instead of dates. Never put the seed on an agent. Replacing local dates
-   delegates all future scheduling to this server's administrators. Trust all
-   system repositories, hooks and administrators before doing so.
-3. Pair, select Auto, wait for a fresh report and use the controls below.
+2. Run `packmesh-setup`, `pair` or `provision` interactively over HTTPS. For
+   existing devices use `packmesh-agent trust-rollouts https://mesh.example.org laptop`
+   as the paired user with the original URL and device ID. This uses the existing
+   device credential, not a new pairing code. Verify the public key against
+   **Aktualizacje → Jak włączyć zarządzanie centralne?** or the server operator.
+   Approve only if you trust the administrators, repositories and system hooks.
+   The packaged agent uses sudo once to create `/etc/packmesh/maintenance.json`
+   with the device ID and public key. The private key never leaves the server.
+   Declining, missing sudo or noninteractive pairing leaves pairing intact.
+   Existing local windows and other pins are never replaced: have a host admin
+   review and move the old policy aside before explicitly enrolling again.
+   Keep the file and directory root-owned, writable only by root, readable by
+   the agent and free of symlinks. Polls never grant or rotate trust.
+3. Select Auto, wait for a fresh report and use the controls below.
    Only signed jobs for the pinned device and time interval are accepted in
    central mode. The installer records used job IDs under
    `/var/lib/packmesh/rollouts` before taking a snapshot. Preserve this
