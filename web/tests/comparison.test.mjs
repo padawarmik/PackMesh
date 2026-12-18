@@ -49,3 +49,16 @@ test("obsolete, absent and unpaired reports never imply installation or absence"
     ]);
   }
 });
+test("platform projections map once, keep group provenance and apply both exclusions", () => {
+  const data = {
+    groups: { base: ["firefox", "aur:yay", "Upper", "flatpak:org.app.Example", "git", "libc6:i386"] },
+    devices: { a: { groups: ["base"], include: ["extra"], exclude: ["git", "other"] } },
+    mappings: { firefox: { debian: "firefox-esr", arch: "aur:browser" }, "firefox-esr": { debian: "never" },
+      git: { debian: "ignored" }, extra: { debian: "other" } },
+  };
+  assert.deepEqual([...model.managed(data, "a")], ["aur:browser", "aur:yay", "Upper", "flatpak:org.app.Example", "extra"]);
+  assert.deepEqual([...model.managed(data, "a", "ubuntu")], ["firefox", "flatpak:org.app.Example", "libc6:i386", "extra"]);
+  const rows = model.compare(data, [{ ...a, platform: "debian", projected: true, missing: ["firefox-esr"] }], 8);
+  assert.deepEqual(rows[0], { name: "firefox-esr", groups: ["base"], states: ["missing"] });
+  assert.deepEqual(rows.map(row => row.name), ["firefox-esr", "flatpak:org.app.Example", "libc6:i386"]);
+});

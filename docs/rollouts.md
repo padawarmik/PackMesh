@@ -64,6 +64,15 @@ creation errors stop the upgrade. Otherwise it proceeds without a snapshot.
 It runs only `/usr/bin/pacman -Syu --config /etc/pacman.conf --noconfirm` for
 this operation. No automatic reboot, rollback or transaction interruption.
 
+## Debian and Ubuntu (0.9.0+)
+
+The same local or signed windows apply to APT hosts. The privileged helper
+refreshes APT metadata and rechecks authorization before `apt-get upgrade`.
+It does not run `dist-upgrade`, remove packages or reboot. Held packages and
+updates requiring dependency changes may remain pending. The local trust
+boundary is the `sudo` group and all configured APT repositories and hooks,
+rather than `wheel` and Pacman. Review pending manual steps before scheduling.
+
 ## Scheduling and reviewing
 
 Open **Aktualizacje**. Select paired Auto devices in the desired order. Choose
@@ -89,7 +98,7 @@ skips all unclaimed devices, including peers in that wave. Already running
 transactions can finish. Re-pairing never transfers a pending claim. Lost
 acknowledgements are not retried. When the window ends, outstanding devices
 show `expired` (outcome unknown, not proof of failure); check their journals
-before scheduling again. Success means Pacman exited successfully, not that
+before scheduling again. Success means the package manager exited successfully, not that
 the host rebooted or passed a health check.
 
 Admin API (same OIDC session, Origin and `X-PackMesh: 1` as profile edits):

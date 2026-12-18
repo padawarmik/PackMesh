@@ -28,8 +28,10 @@ session = ""
 server = "target/debug/packmesh-server"
 
 
-def api(path, token=None, body=None, status=200, method=None):
+def api(path, token=None, body=None, status=200, method=None, platform=None):
     headers = {"Content-Type": "application/json"}
+    if platform:
+        headers["X-PackMesh-Platform"] = platform
     if token is admin:
         headers.update({"Cookie": session, "X-PackMesh": "1", "Origin": origin})
     elif token:
@@ -304,7 +306,14 @@ assert laptop_state()["maintenance"] is None
 updated = api(state, admin)["profiles"]
 assert reported_mode() is None
 api(device + "/report", token, snapshot, 204)
+api(device + "/plan", token, status=400, platform="unknown")
+apt_snapshot = snapshot | {"inventory": [entry | {"source": "apt"}, entry | {"source": "apt", "name": "libc6:i386"}, items[2]]}
+api(device + "/report", token, apt_snapshot, 400)
+api(device + "/report", token, snapshot, 400, platform="debian")
+api(device + "/report", token, apt_snapshot, 204, platform="debian")
 before_change = laptop_state()
+assert before_change["platform"] == "debian"
+updated["mappings"] = {"firefox": {"debian": "firefox-esr", "ubuntu": "firefox"}}
 updated["groups"]["tools"] = ["vim", "aur:custom-lib", "flatpak:org.example.App", "rustup", "nano"]
 updated["devices"]["laptop"]["groups"].append("tools")
 updated["devices"]["laptop"].update(include=["vim"], files={"editor": "set number"}, mode="manual")
@@ -313,7 +322,12 @@ with subscribe() as stream:
     assert api(profiles, admin, change, method="PUT")["revision"] == 2
     changed(stream)
 projected = laptop_state()
-assert projected["missing"] == ["firefox", "git", "nano"] and projected["projected"]
+assert projected["missing"] == ["firefox-esr", "git", "nano"] and projected["projected"]
+for family, browser in [("debian", "firefox-esr"), ("ubuntu", "firefox")]:
+    apt_plan = api(device + "/plan", token, platform=family)
+    assert apt_plan["platform"] == family and apt_plan["auto_update"] is None
+    assert apt_plan["packages"] == [browser, "flatpak:org.example.App", "git", "nano", "vim"]
+    assert api(device + "/packages", token, platform=family) == apt_plan["packages"]
 assert projected["revision"] == 1 and projected["last_seen"] == before_change["last_seen"]
 assert projected["reported_mode"] == "read_only" and "inventory" not in projected
 assert not next(d for d in api(state, admin)["devices"] if d["name"] == "desktop").get("projected")
@@ -370,7 +384,7 @@ case "$1" in
 esac
 ''')
     pacman.chmod(0o700)
-    env = {"HOME": tmp, "PATH": tmp}
+    env = {"HOME": tmp, "PATH": tmp, "PACKMESH_TEST_PLATFORM": "arch"}
     agent = "target/debug/packmesh-agent"
     code = api(pair, admin, {})["code"]
     subprocess.run([agent, "pair", origin, "laptop"], input=code.encode(), env=env, check=True)
@@ -450,6 +464,15 @@ print('active')
         assert next(d for d in api(state, admin)['devices'] if d['name']=='laptop')['revision'] is None
         print('Terminal: authenticated read-only status, edits, cancellation and timer passed')
     sync = [agent, "sync", origin, "laptop"]
+    for exe, output in [("dpkg", "amd64"), ("dpkg-query", "install ok installed\tgit\tamd64\t1.0\ninstall ok installed\tlibc6\ti386\t2.0"), ("apt-mark", "libc6:i386")]:
+        stub = Path(tmp) / exe
+        stub.write_text(f"#!/bin/sh\necho '{output}'\n")
+        stub.chmod(0o700)
+    for family in ["debian", "ubuntu"]:
+        subprocess.run(sync, env=env | {"PACKMESH_TEST_PLATFORM": family, "PACKMESH_REPORT_SYSTEM": "0"}, check=True)
+        assert laptop_state()["platform"] == family and laptop_state()["system"] is None
+        assert [(i["source"], i["name"], i["dependency"]) for i in api(inventory, admin)["inventory"]] == [
+            ("apt", "git", False), ("apt", "libc6:i386", True)]
     poll = [agent, "poll", origin, "laptop"]
     assert json.loads(subprocess.check_output(poll, env=env)) == ["firefox", "mpv"]
     report = next(d for d in api(state, admin)["devices"] if d["name"] == "laptop")
@@ -595,7 +618,7 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as list
     listener.bind(sock)
     listener.listen()
     listener.settimeout(5)
-    env = {'HOME': tmp, 'PATH': tmp, 'PACKMESH_INSTALL_SOCKET': sock}
+    env = {'HOME': tmp, 'PATH': tmp, 'PACKMESH_TEST_PLATFORM': 'arch', 'PACKMESH_INSTALL_SOCKET': sock}
     pacman = Path(tmp) / 'pacman'
     pacman.write_text('#!/bin/sh\ncase "$1" in -Q) echo "git 1";; -Qq) echo git;; *) exit 1;; esac\n')
     pacman.chmod(0o700)
@@ -700,6 +723,10 @@ def generation_poll(since):
 
 
 before = {'revision': 7, 'server_version': version, 'update_generation': 1}
+# A Debian report cannot confirm an outstanding Arch installer offer.
+api('/v1/devices/pc0/report', keys['pc0'], {'revision': 7, 'missing': [],
+    'agent_version': version}, 204, platform='debian')
+assert not offered('pc2')
 # No early wake before confirmation.
 assert generation_poll(before) == before | {'operation_id': None}
 update_report('pc0', version, 'current')

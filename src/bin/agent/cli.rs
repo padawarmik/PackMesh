@@ -83,6 +83,10 @@ impl Settings {
         Err(
             match client
                 .get(format!("{}/v1/devices/{}/packages", self.base, self.device))
+                .header(
+                    "X-PackMesh-Platform",
+                    super::platform().map_err(|_| "Nieznany system")?.as_str(),
+                )
                 .bearer_auth(token)
                 .send()
                 .await
@@ -158,7 +162,11 @@ pub async fn session(client: &Client) -> Result<()> {
             "\x1b[2J\x1b[H\x1b[1;36mPackMesh  {}  /  Agent\x1b[0m\n\n",
             env!("CARGO_PKG_VERSION")
         );
-        println!("  Połączenie   {status}\n  Timer        {}", timer());
+        println!(
+            "  Platforma    {}\n  Połączenie   {status}\n  Timer        {}",
+            super::platform()?.as_str(),
+            timer()
+        );
         println!("  Serwer       {}\n  Urządzenie   {}", cfg.base, cfg.device);
         println!("\n  [1] Serwer i urządzenie / parowanie");
         if !cfg.device.is_empty() {

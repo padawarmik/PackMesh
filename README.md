@@ -7,30 +7,35 @@ or remote shell commands are needed.
 
 ## Quick Start
 
-Install the agent on **Arch Linux or CachyOS (x86_64)**.
+Install the agent on **Arch Linux, CachyOS, Debian or Ubuntu (x86_64)**.
+For Debian-family hosts, migrate and upgrade the server to 0.9.0 or later first.
+The `.deb` requires glibc 2.36 or newer (Debian 12+, Ubuntu 24.04+;
+not Ubuntu 22.04). Install `curl`, `gnupg` and `sudo` before running the wizard.
 
 You need a running [PackMesh server](#run-a-private-fleet) and a user session
 with systemd. The [prebuilt agent](https://github.com/padawarmik/PackMesh/releases/latest)
 requires neither Rust nor a local checkout.
 
-**Local permissions since 0.3.0:** installing the agent gives all local `wheel`
-members access to a socket for installing missing Arch core/extra packages,
-even without pairing. Only deploy where `wheel` is trusted for this. The timer
+**Local permissions:** the installer socket allows `wheel` members on Arch
+(core/extra) or `sudo` members on Debian/Ubuntu (configured APT sources) to
+install missing packages even without pairing. Only deploy where those groups
+and repositories are trusted. The timer
 itself runs without privilege escalation; Auto does not use sudo.
 
 ### Install and pair with one command
 
-Run as your regular user in a terminal. The [installer](packaging/arch/install.sh)
-verifies the signing key, uses sudo to trust it and add the repository, then
-asks Pacman to **upgrade the system** and install the agent. Review the transaction
+Run as your regular user in a terminal. The [installer](packaging/install.sh)
+detects the distribution. On Arch it verifies the signing key, adds the repository
+and asks Pacman to **upgrade the system** and install the agent. On Debian/Ubuntu
+it verifies the signed `.deb` and uses APT to install it. Review the transaction
 before confirming. Have your dashboard URL, device ID and pairing code ready.
 
 ```sh
-installer=$(mktemp) && curl -fsSLo "$installer" https://raw.githubusercontent.com/padawarmik/PackMesh/main/packaging/arch/install.sh && bash "$installer" && rm -- "$installer"
+installer=$(mktemp) && curl -fsSLo "$installer" https://raw.githubusercontent.com/padawarmik/PackMesh/main/packaging/install.sh && bash "$installer" && rm -- "$installer"
 ```
 
 The wizard runs automatically unless `agent.env` already exists. If you skip
-pairing, run `packmesh-setup` later. For manual installation, follow steps 1–3 below.
+pairing, run `packmesh-setup` later. For manual **Arch** installation, follow steps 1–3 below.
 
 ### 1. Trust the package signing key once
 
@@ -98,14 +103,18 @@ requests expire after five minutes, and runs time out after an hour. Check
 when its last report is older than two intervals; no report is a separate state.
 See [deployment](docs/deployment.md) for Pocket ID roles and internal metrics.
 Devices default to read-only. Publish `manual` or `auto`
-in the dashboard to allow interactive changes or automatic Arch core/extra installs.
+in the dashboard to allow interactive changes or automatic native package installs.
 **Before upgrading to 0.3.2** review existing Auto profiles: user-scoped stable
 Flathub Verified apps and the Flatpak tool may now install at the next sync.
 The `server` group or a `flatpak` exclusion blocks automatic Flatpak setup and apps.
 See [device modes](docs/agent.md#device-modes-030) for privileges and rollout.
 Full system upgrades use [signed dashboard schedules or local maintenance windows](docs/rollouts.md).
 
-**Update:** use `sudo pacman -Syu` with the repository enabled, or repeat the
+**Debian/Ubuntu:** rerun the installer for agent updates. The Arch agent canary
+does not distribute `.deb` files. To remove, revoke access, disable the user
+timer as below and use `sudo apt remove packmesh-agent`.
+
+**Arch update:** use `sudo pacman -Syu` with the repository enabled, or repeat the
 one-time install with a newer signed package. **Remove:** revoke the device in
 the dashboard, then run the following. Private files in `~/.config/packmesh/`
 remain on disk. Remove the `[packmesh]` block if you no longer want the repository.
@@ -115,11 +124,40 @@ systemctl --user disable --now packmesh-agent.timer
 sudo pacman -R packmesh-agent
 ```
 
+## Shared package names (0.9.0+)
+
+In the dashboard profile JSON, define aliases once and use them in groups or
+`include`. For example, assign `common` to a Debian laptop and an Arch desktop:
+
+```json
+{
+  "groups": {"common": ["firefox", "ssh", "docker", "git"]},
+  "mappings": {
+    "firefox": {"debian": "firefox-esr", "ubuntu": "firefox"},
+    "ssh": {"arch": "openssh", "debian": "openssh-client", "ubuntu": "openssh-client"},
+    "docker": {"debian": "docker.io", "ubuntu": "docker.io"}
+  },
+  "devices": {
+    "laptop": {"groups": ["common"], "exclude": ["docker.io"]},
+    "desktop": {"groups": ["common"]}
+  }
+}
+```
+
+The agent reports its family from `ID` and `ID_LIKE` in `os-release`, even
+with system details disabled. Ubuntu derivatives use `ubuntu`; other Debian
+derivatives use `debian`. Older agents default to `arch`. Resolution is one
+pass: unspecified targets retain their original name if valid for that family.
+Exclude either the alias or the resolved name. `aur:` entries are Arch-only,
+foreign architecture suffixes such as `:i386` are APT-only, and `flatpak:` IDs
+are shared. Mappings are explicit, not a built-in translation catalog. Verify
+names against your repositories; Ubuntu's Firefox package may install a Snap.
+
 ## Installed packages
 
 Requires server and agent 0.2.0 or newer. Run the server migrations and
 upgrade the server before upgrading agents. Every sync automatically reports
-all Pacman packages (including dependencies and foreign packages) and user
+all Pacman or dpkg packages (including dependencies and foreign packages) and user
 Flatpak apps to server admins and viewers, even for already paired devices. No configuration
 or re-pairing is needed. A failed scan or oversized report leaves the last
 successful snapshot unchanged. Re-pairing or revoking the device clears it.
@@ -194,7 +232,7 @@ is public and checks database schema access.
 
 The dashboard can still compare managed packages for older agents.
 Agents can also report OS, kernel, machine kind
-and the installed Pacman package count. Set `PACKMESH_REPORT_SYSTEM=0` on the
+and the installed native package count. Set `PACKMESH_REPORT_SYSTEM=0` on the
 agent to omit that summary. Device pairing is independent of admin sign-in.
 
 1. Assign groups to a device and publish. Changes take effect on its next pull.
@@ -225,7 +263,7 @@ Use [local-only dotfiles](docs/agent.md#local-only-dotfiles) to keep file conten
 
 Devices inherit the union of their groups. `include` adds individual packages;
 `exclude` wins over both groups and includes. Local extras are never removed.
-Use bare Pacman names, `aur:paru` or `flatpak:org.videolan.VLC`. Pacman and AUR
+Use bare Pacman or APT names, `aur:paru` or `flatpak:org.videolan.VLC`. Pacman and AUR
 share the installed package database. Comparison is by name, not version.
 
 ```json

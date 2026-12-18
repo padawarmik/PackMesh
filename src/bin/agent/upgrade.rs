@@ -219,15 +219,26 @@ fn transaction(
     local: Window,
     mut clock: impl FnMut() -> Result<u64>,
     snapshot: impl FnOnce() -> Result<Option<i64>>,
-    upgrade: impl FnOnce() -> Result<bool>,
+    commands: Vec<Command>,
+    mut execute: impl FnMut(&mut Command) -> Result<bool>,
 ) -> Result<Outcome> {
     let allowed = job.starts.max(local.starts)..job.ends.min(local.ends);
     if !allowed.contains(&clock()?) {
         return Err("outside maintenance window".into());
     }
     let snapshot = snapshot()?;
-    let success = allowed.contains(&clock()?) && upgrade()?;
-    Ok(Outcome { success, snapshot })
+    for mut cmd in commands {
+        if !allowed.contains(&clock()?) || !execute(&mut cmd)? {
+            return Ok(Outcome {
+                success: false,
+                snapshot,
+            });
+        }
+    }
+    Ok(Outcome {
+        success: true,
+        snapshot,
+    })
 }
 
 fn snapshot() -> Result<Option<i64>> {
@@ -260,6 +271,14 @@ fn snapshot() -> Result<Option<i64>> {
     Ok(Some(id))
 }
 
+fn commands(apt: bool) -> Vec<Command> {
+    if apt {
+        installer::apt_upgrade()
+    } else {
+        vec![pacman()]
+    }
+}
+
 fn pacman() -> Command {
     let mut cmd = Command::new("/usr/bin/pacman");
     cmd.args(["-Syu", "--config", "/etc/pacman.conf", "--noconfirm"])
@@ -279,9 +298,14 @@ pub fn serve(data: &[u8], mut socket: impl Write) -> Result<()> {
             now()?,
         )?,
     };
-    let result = transaction(job, local, now, snapshot, || {
-        Ok(pacman().status()?.success())
-    })?;
+    let result = transaction(
+        job,
+        local,
+        now,
+        snapshot,
+        commands(packmesh::Platform::detect()?.is_apt()),
+        |cmd| Ok(cmd.status()?.success()),
+    )?;
     socket.write_all(&serde_json::to_vec(&result)?)?;
     if !result.success {
         return Err("system upgrade failed or window closed".into());
@@ -372,7 +396,17 @@ mod tests {
     #[test]
     fn requires_both_windows_even_after_snapshot() {
         for time in [9, 10, 19, 30, 40] {
-            assert!(transaction(job(), local(), || Ok(time), || panic!(), || panic!()).is_err());
+            assert!(
+                transaction(
+                    job(),
+                    local(),
+                    || Ok(time),
+                    || panic!(),
+                    commands(false),
+                    |_| panic!()
+                )
+                .is_err()
+            );
         }
         let mut times = [20, 30].into_iter();
         let result = transaction(
@@ -380,7 +414,8 @@ mod tests {
             local(),
             || Ok(times.next().unwrap()),
             || Ok(Some(7)),
-            || panic!(),
+            commands(false),
+            |_| panic!(),
         )
         .unwrap();
         assert!(!result.success);
@@ -391,11 +426,47 @@ mod tests {
                 local(),
                 || Ok(20),
                 || Err("snapper".into()),
-                || panic!()
+                commands(false),
+                |_| panic!()
             )
             .is_err()
         );
     }
+    #[test]
+    fn apt_rechecks_window_after_refresh_and_keeps_snapshot() {
+        for (end, refreshed, expected) in [(30, true, false), (29, false, false), (29, true, true)]
+        {
+            let mut times = [20, 21, end].into_iter();
+            let mut actions = Vec::new();
+            let result = transaction(
+                job(),
+                local(),
+                || Ok(times.next().unwrap()),
+                || Ok(Some(7)),
+                commands(true),
+                |cmd| {
+                    assert_eq!(cmd.get_program(), "/usr/bin/apt-get");
+                    let args = cmd.get_args().collect::<Vec<_>>();
+                    assert!(args.iter().any(|a| *a == "--no-remove"));
+                    let action = args.last().unwrap().to_str().unwrap();
+                    if action == "update" {
+                        assert!(args.iter().any(|a| *a == "--error-on=any"));
+                    }
+                    actions.push(action.to_owned());
+                    Ok(refreshed)
+                },
+            )
+            .unwrap();
+            assert_eq!(result.snapshot, Some(7));
+            assert_eq!(result.success, expected);
+            if expected {
+                assert_eq!(actions, ["update", "upgrade"]);
+            } else {
+                assert_eq!(actions, ["update"]);
+            }
+        }
+    }
+
     #[test]
     fn full_upgrade_only_with_fixed_system_config() {
         assert_eq!(pacman().get_program(), "/usr/bin/pacman");
@@ -406,8 +477,15 @@ mod tests {
         assert!(serde_json::from_str::<Job>(r#"{"id":1,"starts":0,"ends":30,"args":[]}"#).is_err());
         for snapshot in [Some(7), None] {
             for ok in [true, false] {
-                let result =
-                    transaction(job(), local(), || Ok(20), || Ok(snapshot), || Ok(ok)).unwrap();
+                let result = transaction(
+                    job(),
+                    local(),
+                    || Ok(20),
+                    || Ok(snapshot),
+                    commands(false),
+                    |_| Ok(ok),
+                )
+                .unwrap();
                 assert_eq!((result.snapshot, result.success), (snapshot, ok));
             }
         }

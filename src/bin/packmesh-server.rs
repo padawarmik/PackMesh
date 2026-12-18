@@ -28,10 +28,11 @@ async fn database() -> Result<PgPool> {
 async fn file_preview(profiles: Profiles, port: u16) -> Result<()> {
     async fn desired(
         State(profiles): State<Arc<Profiles>>,
+        h: axum::http::HeaderMap,
         Path(name): Path<String>,
     ) -> std::result::Result<Json<Packages>, StatusCode> {
         profiles
-            .desired(&name)
+            .desired_for(&name, fleet::requested_platform(&h)?)
             .map(Json)
             .ok_or(StatusCode::NOT_FOUND)
     }

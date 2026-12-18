@@ -274,7 +274,7 @@ function Dashboard({
     if (!admin) return;
     void run(async () => {
       const draft = validate(getDraft());
-      const warning = autoWarning(draft);
+      const warning = autoWarning(draft, fleet.devices);
       if (warning && !confirm(warning)) return;
       try {
         const result = await client.publish(revision, draft);

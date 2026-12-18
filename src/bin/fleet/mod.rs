@@ -10,7 +10,7 @@ use axum::{
     response::{IntoResponse, Sse, sse::Event},
     routing::{delete, get, post, put},
 };
-use packmesh::{Mode, Packages, Profiles};
+use packmesh::{Mode, Packages, Platform, Profiles};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -187,7 +187,7 @@ async fn state(
     let devices:Vec<(String,Option<Vec<String>>)>=sqlx::query_as("SELECT json_build_object('name', d.name, 'paired', a.token_hash IS NOT NULL,
         'connection', CASE WHEN a.last_seen IS NULL THEN 'never' WHEN a.last_seen < now()-make_interval(secs=>2*$2::int) THEN 'offline' ELSE 'online' END,
         'operation', (SELECT to_json(o) FROM operations o WHERE device=d.name AND action IN ('sync','scheduled','cli') ORDER BY id DESC LIMIT 1),
-        'maintenance', a.maintenance, 'update_status', a.update_status, 'flatpak_status', a.flatpak_status, 'agent_version', a.agent_version, 'reported_mode', a.reported_mode, 'system', a.system_info, 'last_seen', extract(epoch from a.last_seen), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text,
+        'platform', a.platform, 'maintenance', a.maintenance, 'update_status', a.update_status, 'flatpak_status', a.flatpak_status, 'agent_version', a.agent_version, 'reported_mode', a.reported_mode, 'system', a.system_info, 'last_seen', extract(epoch from a.last_seen), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text,
         CASE WHEN a.token_hash IS NOT NULL AND a.revision <> $3 AND a.inventory IS NOT NULL THEN
           ARRAY(SELECT CASE WHEN item->>'source'='flatpak' THEN 'flatpak:' ELSE '' END || (item->>'name')
                 FROM jsonb_array_elements(a.inventory) item) END
@@ -202,7 +202,12 @@ async fn state(
         let mut device: Value = serde_json::from_str(&row).map_err(|_| DB)?;
         if let Some(items) = inventory {
             let packages = desired
-                .desired(device["name"].as_str().ok_or(DB)?)
+                .desired_for(
+                    device["name"].as_str().ok_or(DB)?,
+                    serde_json::from_value::<Option<Platform>>(device["platform"].clone())
+                        .map_err(|_| DB)?
+                        .unwrap_or_default(),
+                )
                 .ok_or(DB)?;
             device["missing"] = json!(packmesh::missing_packages(
                 &packages,
@@ -263,7 +268,7 @@ struct Pair {
 async fn pair(State(f): State<Fleet>, Json(p): Json<Pair>) -> Api<Json<Value>> {
     let mut tx = f.pool.begin().await.map_err(|_| DB)?;
     let token = secret()?;
-    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,last_attempt=NULL,last_seen=NULL,revision=NULL,system_info=NULL,inventory=NULL,attempted_version=NULL,version_attempt_at=NULL,maintenance=NULL,update_status=NULL,flatpak_status=NULL,agent_version=NULL,reported_mode=NULL,missing='{}'
+    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,last_attempt=NULL,last_seen=NULL,platform=NULL,revision=NULL,system_info=NULL,inventory=NULL,attempted_version=NULL,version_attempt_at=NULL,maintenance=NULL,update_status=NULL,flatpak_status=NULL,agent_version=NULL,reported_mode=NULL,missing='{}'
         WHERE name=$1 AND code_hash=$2 AND expires_at>now()")
         .bind(&p.device).bind(digest(&p.code).as_slice()).bind(digest(&token).as_slice()).execute(&mut *tx).await.map_err(|_|DB)?;
     if result.rows_affected() != 1 {
@@ -286,6 +291,15 @@ async fn device_rollout_key(
     Ok(Json(f.rollout_public_key()))
 }
 
+pub(super) fn requested_platform(h: &HeaderMap) -> Api<Platform> {
+    match h.get("x-packmesh-platform").map(|v| v.as_bytes()) {
+        None | Some(b"arch") => Ok(Platform::Arch),
+        Some(b"debian") => Ok(Platform::Debian),
+        Some(b"ubuntu") => Ok(Platform::Ubuntu),
+        _ => Err(INVALID),
+    }
+}
+
 async fn authorized(f: &Fleet, h: &HeaderMap, name: &str) -> Api<(i64, Profiles, Packages)> {
     let hash = bearer(h)?;
     // Check access and take the snapshot in one statement, including during removal and re-enrollment.
@@ -293,14 +307,21 @@ async fn authorized(f: &Fleet, h: &HeaderMap, name: &str) -> Api<(i64, Profiles,
         WHERE EXISTS(SELECT 1 FROM device_access WHERE name=$1 AND token_hash=$2) ORDER BY revision DESC LIMIT 1")
         .bind(name).bind(hash.as_slice()).fetch_optional(&f.pool).await.map_err(|_|DB)?.ok_or(DENIED)?;
     let profiles = Profiles::parse(&text).map_err(|_| DB)?;
-    let packages = profiles.desired(name).ok_or(Status::NOT_FOUND)?;
+    let packages = profiles
+        .desired_for(name, requested_platform(h)?)
+        .ok_or(Status::NOT_FOUND)?;
     Ok((revision, profiles, packages))
 }
 async fn plan(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) -> Api<Json<Value>> {
     let (revision, profiles, packages) = authorized(&f, &h, &name).await?;
-    let auto_update = updates::offer(&f.pool, &profiles, revision, &name, &bearer(&h)?).await?;
+    let platform = requested_platform(&h)?;
+    let auto_update = if platform.is_apt() {
+        None
+    } else {
+        updates::offer(&f.pool, &profiles, revision, &name, &bearer(&h)?).await?
+    };
     Ok(Json(
-        json!({"protocol":1,"server_version":updates::TARGET,"auto_update":auto_update,"revision":revision,"operations":true,"rollouts":true,"central_rollouts":true,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
+        json!({"platform":platform,"protocol":1,"server_version":updates::TARGET,"auto_update":auto_update,"revision":revision,"operations":true,"rollouts":true,"central_rollouts":true,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
     ))
 }
 async fn packages_for_device(
@@ -354,7 +375,7 @@ struct InstalledPackage {
     vulnerable: Option<bool>,
 }
 
-fn valid_inventory(items: &[InstalledPackage]) -> bool {
+fn valid_inventory(items: &[InstalledPackage], platform: Platform) -> bool {
     if items.len() > 25_000 {
         return false;
     }
@@ -366,7 +387,7 @@ fn valid_inventory(items: &[InstalledPackage]) -> bool {
             .is_some_and(|s| s.is_empty() || s.len() > 256 || s.contains(char::is_control))
             || (item.source == "flatpak" && (item.update.is_some() || item.vulnerable.is_some()))
             || item.name.len() > 255
-            || item.name.contains(':')
+            || (item.source != "apt" && item.name.contains(':'))
             || item.version.len() > 256
             || item.version.chars().any(char::is_control)
         {
@@ -374,7 +395,8 @@ fn valid_inventory(items: &[InstalledPackage]) -> bool {
         }
         // Foreign packages share Pacman's namespace, not Flatpak's.
         let name = match item.source.as_str() {
-            "pacman" | "foreign" => item.name.clone(),
+            "pacman" | "foreign" if !platform.is_apt() => item.name.clone(),
+            "apt" if platform.is_apt() && packmesh::valid_apt_name(&item.name) => item.name.clone(),
             "flatpak" => format!("flatpak:{}", item.name),
             _ => return false,
         };
@@ -424,11 +446,13 @@ async fn report(
     if revision != r.revision {
         return Err(Status::CONFLICT);
     }
-    if r.maintenance.as_ref().is_some_and(|window| !window.valid())
+    let platform = requested_platform(&h)?;
+    if (platform.is_apt() && r.update_status.is_some())
+        || r.maintenance.as_ref().is_some_and(|window| !window.valid())
         || (r.apply_failed && r.operation_id.is_none())
         || r.inventory
             .as_deref()
-            .is_some_and(|items| !valid_inventory(items))
+            .is_some_and(|items| !valid_inventory(items, platform))
         || !matches!(
             r.flatpak_status.as_deref(),
             None | Some("blocked" | "not_verified" | "failed")
@@ -452,7 +476,7 @@ async fn report(
     }
     let mut tx = f.pool.begin().await.map_err(|_| DB)?;
     let result = sqlx::query(
-        "UPDATE device_access SET revision=$3, missing=$4, system_info=$5::jsonb, inventory=$6::jsonb, reported_mode=$7, agent_version=$8, flatpak_status=$9, update_status=$10, maintenance=$11::jsonb, last_seen=now()
+        "UPDATE device_access SET revision=$3, missing=$4, system_info=$5::jsonb, inventory=$6::jsonb, reported_mode=$7, agent_version=$8, flatpak_status=$9, update_status=$10, maintenance=$11::jsonb, platform=$12, last_seen=now()
         WHERE name=$1 AND token_hash=$2 AND $3=(SELECT max(revision) FROM profile_revisions)",
     )
     .bind(&name)
@@ -466,6 +490,7 @@ async fn report(
     .bind(r.flatpak_status)
     .bind(r.update_status.as_deref())
     .bind(r.maintenance.map(|w| json!(w).to_string()))
+    .bind(platform.as_str())
     .execute(&mut *tx)
     .await
     .map_err(|_| DB)?;
@@ -483,20 +508,22 @@ async fn report(
     {
         return Ok(Status::NO_CONTENT); // Roll back a duplicate snapshot.
     }
-    updates::observe(
-        &mut tx,
-        &name,
-        r.agent_version.as_deref(),
-        r.update_status.as_deref(),
-        r.apply_failed,
-    )
-    .await?;
+    if !platform.is_apt() {
+        updates::observe(
+            &mut tx,
+            &name,
+            r.agent_version.as_deref(),
+            r.update_status.as_deref(),
+            r.apply_failed,
+        )
+        .await?;
+    }
     tx.commit().await.map_err(|_| DB)?;
     f.changes.send_replace(());
     Ok(Status::NO_CONTENT)
 }
 async fn health(State(f): State<Fleet>) -> Api<Status> {
-    sqlx::query("SELECT device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, rollout_targets.wake_sent, operations.canary_version FROM device_access, profile_revisions, operations, rollout_targets LIMIT 0")
+    sqlx::query("SELECT device_access.platform, device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, rollout_targets.wake_sent, operations.canary_version FROM device_access, profile_revisions, operations, rollout_targets LIMIT 0")
         .execute(&f.pool)
         .await
         .map_err(|_| DB)?;

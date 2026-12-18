@@ -1,8 +1,8 @@
-import type { Profiles } from "./profiles";
+import { aptName, resolvePackage, type Device, type Profiles } from "./profiles.ts";
 export type Installed = {
   name: string;
   version: string;
-  source: "pacman" | "foreign" | "flatpak";
+  source: "apt" | "pacman" | "foreign" | "flatpak";
   dependency: boolean;
   update?: string;
   vulnerable?: boolean;
@@ -39,7 +39,13 @@ export function compareInstalled(
     })
     .sort((a, b) => a.item.name.localeCompare(b.item.name));
 }
+export function matchesFilter(row: { left?: Installed; right?: Installed }, source: string, reason: string) {
+  return [row.left, row.right].some(item => item &&
+    (!source || source === item.source) &&
+    (!reason || item.dependency === (reason === "dependency")));
+}
 function identifier({ name, source }: Installed, allowAur: boolean) {
+  if (source === "apt" && aptName(name)) return name;
   if (
     !name ||
     name.includes(":") ||
@@ -60,6 +66,7 @@ export function stage(
   target: Target,
   items: Installed[],
   allowAur: boolean,
+  devices: Pick<Device, "name" | "platform">[] = [],
 ) {
   const { name } = target;
   const ids = [...new Set(items.map((item) => identifier(item, allowAur)))];
@@ -80,12 +87,17 @@ export function stage(
   const affected = Object.keys(draft.devices).filter((id) =>
     isDevice ? id === name : draft.devices[id].groups.includes(name),
   );
-  const exceptions = affected.flatMap((id) => {
+  const changes: string[] = [], exceptions: string[] = [];
+  const platforms = new Map(devices.map(d => [d.name, d.platform]));
+  for (const id of affected) {
     const excluded = new Set(draft.devices[id].exclude);
-    return added
-      .filter((pkg) => excluded.has(pkg))
-      .map((pkg) => `${id}: ${pkg}`);
-  });
+    for (const pkg of added) {
+      const resolved = resolvePackage(draft, pkg, platforms.get(id));
+      if (excluded.has(pkg)) exceptions.push(`${id}: ${pkg}`);
+      else if (resolved && excluded.has(resolved)) exceptions.push(`${id}: ${pkg} → ${resolved}`);
+      else if (resolved !== pkg) changes.push(`${id}: ${pkg} → ${resolved ?? "pominięto"}`);
+    }
+  }
   if (isDevice && exceptions.length)
     throw Error(
       `Wykluczenia: ${exceptions.join(", ")}. Zmień wybór lub edytuj profil.`,
@@ -93,7 +105,7 @@ export function stage(
   const updated = [...previous, ...added];
   if (isDevice) draft.devices[name].include = updated;
   else draft.groups = { ...draft.groups, [name]: updated };
-  return { draft, added, affected, exceptions };
+  return { draft, added, affected, changes, exceptions };
 }
 
 export function explicitSelection(items: Installed[], peer?: Installed[]) {

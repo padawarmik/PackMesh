@@ -94,3 +94,25 @@ test("explicit import skips dependencies and group suggestions require matching 
   const peer = [{ ...git, version: "2" }, { ...app, dependency: true }, { ...foreign, source: "pacman" }];
   assert.deepEqual([...inventory.explicitSelection(installed, peer).values()], [git]);
 });
+test("APT imports use native names, retain multiarch and respect mapped exclusions", () => {
+  const apt = { ...git, source: "apt", update: "2" };
+  const lib = { ...apt, name: "libc6:i386", dependency: true };
+  assert.deepEqual([...inventory.explicitSelection([apt, lib]).keys()], ["git"]);
+  const target = { kind: "device", name: "desk" };
+  const mappings = { git: { ubuntu: "blocked", debian: "git-core" } };
+  const staged = platform => inventory.stage({ ...profiles, mappings }, target, [apt, lib], false, [{name:"desk", platform}]);
+  assert.deepEqual(staged("debian").draft.devices.desk.include, ["vim", "git", "libc6:i386"]);
+  assert.deepEqual(staged("debian").draft.mappings, mappings);
+  assert.deepEqual(staged("debian").changes, ["desk: git → git-core"]);
+  assert.throws(() => staged("ubuntu"), /blocked/);
+  for (const name of ["Git", "aur:yay", "lib:-", "git:bad:arch"])
+    assert.throws(() => inventory.stage(profiles, target, [{ ...apt, name }], false));
+});
+test("source and dependency filters match the same side of an installed comparison", () => {
+  const apt = { ...git, source: "apt", dependency: true, update: "2" };
+  const [row] = inventory.compareInstalled([git], [apt]);
+  assert.equal(row.difference, "source");
+  assert.equal(row.right.update, "2");
+  assert.ok(inventory.matchesFilter(row, "apt", "dependency"));
+  assert.ok(!inventory.matchesFilter(row, "apt", "direct"));
+});

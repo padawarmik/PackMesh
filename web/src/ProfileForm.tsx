@@ -8,7 +8,7 @@ import {
   updateGuide,
   bulkEdit,
   applyCommand,
-  autoScope,
+  autoScope, aptScope, isApt,
   availableTemplates,
   modeLabels,
   type Mode,
@@ -29,6 +29,7 @@ const hint = (
   </p>
 );
 export function ProfileForm({ panel, profiles, report, publish, search }: Props) {
+  const apt = isApt(report?.platform);
   const name = "name" in panel ? panel.name : undefined;
   const device =
     panel.kind === "device" && name ? profiles.devices[name] : undefined;
@@ -37,10 +38,10 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
   const command = applyCommand(window.location.origin, id.trim());
   const templates = availableTemplates(profiles.groups);
   const groups = device && name ? initialGroups(profiles, name, report) : [];
-  const [plan, setPlan] = useState(() => {
-    if (!device || !name) return [];
-    return [...managed({ ...profiles, devices: { [name]: { ...device, groups } } }, name)].sort();
-  });
+  const [preview, setPreview] = useState<Profiles>();
+  const plan = device && name ? [...managed(preview ?? {
+    ...profiles, devices: { [name]: { ...device, groups } },
+  }, name, report?.platform)].sort() : [];
   function save(data: FormData): Profiles {
     const text = (key: string) => String(data.get(key) ?? "");
     if (panel.kind === "json") {
@@ -88,7 +89,7 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
     <form
       autoComplete="off"
       onChange={(e) => {
-        if (device && name) setPlan([...managed(save(new FormData(e.currentTarget)), name)].sort());
+        if (device && name) setPreview(save(new FormData(e.currentTarget)));
       }}
       onSubmit={(e) => {
         e.preventDefault();
@@ -112,6 +113,17 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
             poufnych danych.
             W <code>local_files</code> podaj tylko listę identyfikatorów, np. <code>{'["prefs"]'}</code>. Treść pozostaje na urządzeniu.
           </p>
+          <details>
+            <summary>Mapowanie nazw pakietów · Arch, Debian i Ubuntu</summary>
+            <p>Obok <code>groups</code> i <code>devices</code> dodaj np.:</p>
+            <pre>{'"mappings": {\n  "firefox": { "debian": "firefox-esr", "ubuntu": "firefox" }\n}'}</pre>
+            <p>Klucz to nazwa bez prefiksu. Podaj co najmniej jedną platformę.
+              Dla <code>arch</code> możesz użyć też <code>aur:nazwa</code>.
+              Dla APT wpisz nazwę małymi literami, np. <code>libc6:i386</code>, bez <code>apt:</code>.</p>
+            <p>Mapowanie działa raz dla grup i pakietów dodatkowych. Bez wpisu nazwa pozostaje bez zmian.
+              Wykluczenia dotyczą obu nazw. APT pomija AUR i nieprawidłowe nazwy, Arch pomija nazwy z architekturą.
+              Flatpak nie podlega mapowaniu. Dostępność w APT nie jest sprawdzana.</p>
+          </details>
           <textarea
             name="json"
             aria-label="Profile JSON"
@@ -215,7 +227,7 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
               {mode === "read_only" && (
                 <p>Agent tylko raportuje stan pakietów i plików.</p>
               )}
-              {mode === "auto" && <p>{autoScope}</p>}
+              {mode === "auto" && <p>{apt ? aptScope : autoScope}</p>}
               {mode === "manual" &&
                 (command ? (
                   <>
@@ -233,22 +245,26 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                 ) : (
                   <p>Wpisz identyfikator urządzenia, aby zobaczyć polecenie.</p>
                 ))}
-              <label>
-                <input
-                  type="checkbox"
-                  name="auto_update"
-                  defaultChecked={device?.auto_update ?? false}
-                />
-                Automatycznie aktualizuj agenta PackMesh
-              </label>
-              <p>
-                Także w trybie „Tylko odczyt”. Nie zmienia uprawnień do
-                instalacji pakietów.
-              </p>
-              <details>
-                <summary>Jak przebiega aktualizacja agenta?</summary>
-                <p>{updateGuide}</p>
-              </details>
+              {apt ? (
+                <p>Na Debianie i Ubuntu agenta PackMesh aktualizuj ręcznie.</p>
+              ) : <>
+                <label>
+                  <input
+                    type="checkbox"
+                    name="auto_update"
+                    defaultChecked={device?.auto_update ?? false}
+                  />
+                  Automatycznie aktualizuj agenta PackMesh
+                </label>
+                <p>
+                  Także w trybie „Tylko odczyt”. Nie zmienia uprawnień do
+                  instalacji pakietów.
+                </p>
+                <details>
+                  <summary>Jak przebiega aktualizacja agenta?</summary>
+                  <p>{updateGuide}</p>
+                </details>
+              </>}
               <strong>Przypisane grupy</strong>
               {device && !device.groups.length && groups.length > 0 && (
                 <p>Dopasowano z raportu: {groups.join(", ")}. Sprawdź wybór przed publikacją.</p>
@@ -267,6 +283,8 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                 ))}
                 {Object.keys(profiles.groups).length === 0 && "Brak grup"}
               </div>
+              {apt && <p>Wpisz nazwy APT bez prefiksu, np. <code>libc6:i386</code>.
+                Katalog nie przeszukuje APT. Mapowania ustawisz w edytorze JSON.</p>}
               <PackageSearch search={search} field="include" />
               {hint}
               <div className="extra-packages">

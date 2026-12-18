@@ -21,6 +21,8 @@ import {
   compare,
   current,
   managed,
+  isApt,
+  upgradeLabel,
   modeLabels,
   flatpakStatus,
   legacyWarning,
@@ -110,7 +112,7 @@ export function DeviceSummary({
       {d.paired && !d.reported_mode && <p className="amber">{legacyWarning}</p>}
       <div className="package-state">
         <strong className={tone(d, fleet.revision)}>
-          Pakiety · {status(d, fleet.revision)}
+          Pakiety · {isApt(d.platform) && `${upgradeLabel(d.platform)} · `}{status(d, fleet.revision)}
         </strong>
         {d.projected && (
           <div>
@@ -155,7 +157,7 @@ export function DeviceSummary({
               {system.packages ?? "—"}
             </div>
             <div>
-              <small>Aktualizacje</small>
+              <small>Aktualizacje{isApt(d.platform) && " APT"}</small>
               {system.pending_updates ?? "—"}
             </div>
             <div>
@@ -185,7 +187,7 @@ export function Card({
 }) {
   const { revision, profiles } = fleet;
   const profile = profiles.devices[d.name];
-  const wanted = managed(profiles, d.name);
+  const wanted = managed(profiles, d.name, d.platform);
   const fresh = current(d, revision);
   const missing = new Set(d.missing.filter((name) => wanted.has(name))).size;
   const Badge = !fresh ? CircleHelp : missing ? CircleAlert : CircleCheck;
@@ -198,7 +200,7 @@ export function Card({
         <span>
           <strong>{d.name}</strong>
           <small>
-            {d.system?.os || "—"}
+            {d.system?.os || (isApt(d.platform) ? upgradeLabel(d.platform) : "—")}
             {d.agent_version && ` · v${d.agent_version.replace(/^v/, "")}`}
           </small>
         </span>

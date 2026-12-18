@@ -3,6 +3,7 @@ import { Search } from "lucide-react";
 import { validate, type Fleet, type Profiles } from "./profiles";
 import {
   compareInstalled,
+  matchesFilter,
   explicitSelection,
   stage,
   type Report,
@@ -17,6 +18,7 @@ type Props = {
   publish: (draft: () => Profiles) => void;
 };
 const sources = {
+  apt: "APT · Debian / Ubuntu",
   pacman: "Pacman",
   foreign: "Obce (AUR lub lokalne)",
   flatpak: "Flatpak użytkownika",
@@ -147,11 +149,9 @@ function Packages({
   const comparable =
     !!second && second.inventory !== null && first.inventory !== null;
   const hits = rows.filter(
-    ({ item, difference }) =>
-      (!source || source === item.source) &&
-      (!reason || item.dependency === (reason === "dependency")) &&
-      item.name.toLowerCase().includes(needle) &&
-      (!comparable || !diff || difference !== "same"),
+    row => matchesFilter(row, source, reason) &&
+      row.item.name.toLowerCase().includes(needle) &&
+      (!comparable || !diff || row.difference !== "same"),
   );
   return (
     <>
@@ -312,7 +312,7 @@ function Destination({
   function preview() {
     try {
       if (!target) throw Error("Wybierz cel.");
-      const result = stage(profiles, destination, items, allowAur);
+      const result = stage(profiles, destination, items, allowAur, fleet.devices);
       validate(result.draft);
       setReview(result);
       setError("");
@@ -350,6 +350,10 @@ function Destination({
               "brak — przypisz grupę w profilu urządzenia"}
             .
           </p>
+          {!!review.changes.length && <details open>
+            <summary>Mapowania i pominięcia według platformy</summary>
+            <pre>{review.changes.join("\n")}</pre>
+          </details>}
           {!!review.exceptions.length && (
             <p className="amber">
               Wykluczenia zachowują pierwszeństwo:{" "}

@@ -62,6 +62,22 @@ missing or unreadable state triggers a fresh scan. Keep the directory writable
 to avoid repeated scans. Older clients and servers retain the original claim
 response and periodic behavior. Deploy the server first; no migration is needed.
 
+## Debian and Ubuntu (0.9.0+)
+
+Use the [unified installer](../packaging/install.sh) and the same user timer.
+Upgrade the database and server first. APT agents reject a plan that does not
+confirm their platform. See [profile mappings](../README.md#shared-package-names-090).
+Use bare names for native packages and `name:architecture` for foreign ones.
+`dpkg-query` provides installed versions and `apt-mark showauto` identifies
+dependencies. User Flatpak apps remain separate. Optional health checks use
+cached APT metadata, not a privileged refresh or the Arch Security Tracker.
+
+The installer socket is for the local `sudo` group, not `wheel`. Trust all
+configured APT repositories and hooks before enabling Auto. Manual installation
+uses sudo after confirmation. The agent does not manage Snap inventory, add
+PPAs, or request a distribution release upgrade. Rerun the installer to fetch
+and verify the signed `.deb`; the following canary workflow is Arch-only.
+
 ## Agent updates and protocol compatibility (0.7.1+)
 
 Deploy the database migration and server first. Bootstrap existing agents once
@@ -124,7 +140,7 @@ Old agents ignore modes and can still accept a local `--apply`.
 - `manual` previews scheduled syncs. Run `sync ... --apply` to approve changes.
 - `auto` lets the server initiate installations on ordinary syncs, including the
   first sync after pairing. Trust the server and its admins accordingly. Only exact
-  missing Arch core/extra names, their dependencies and eligible Flatpaks (below)
+  missing Arch core/extra or APT packages, their dependencies and eligible Flatpaks (below)
   are installed. No automatic AUR or file writes. Explicit `--apply`
   remains interactive for all changes. Changing modes does not cancel a running transaction.
 
@@ -185,7 +201,7 @@ source binary without the packaged system service cannot perform Auto installs.
 `sync` previews by default. It prints a JSON list of missing packages and reports
 the plan revision and missing names. By default, both preview and apply also send a
 `system` summary: OS name (`NAME` from os-release), kernel release, chassis type
-(`desktop`, `laptop` or `unknown` from DMI), and the installed Pacman package count
+(`desktop`, `laptop` or `unknown` from DMI), and the installed native package count
 (including AUR packages, excluding Flatpaks). Unavailable facts are `unknown` or
 `null` for the count. `PACKMESH_REPORT_SYSTEM=0` disables only this summary.
 File contents are never uploaded.

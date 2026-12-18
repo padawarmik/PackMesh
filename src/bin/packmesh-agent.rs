@@ -14,7 +14,7 @@ mod inventory;
 mod system;
 #[path = "agent/upgrade.rs"]
 mod upgrade;
-use packmesh::{Mode, Packages, check_packages, valid_device};
+use packmesh::{Mode, Packages, Platform, check_packages, valid_device};
 use reqwest::{Client, StatusCode, Url};
 use serde::Deserialize;
 use serde_json::json;
@@ -216,6 +216,7 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
         let plan: Plan = response(
             client
                 .get(format!("{endpoint}/plan"))
+                .header("X-PackMesh-Platform", platform()?.as_str())
                 .bearer_auth(&token)
                 .send()
                 .await?,
@@ -270,6 +271,14 @@ async fn sync(
 ) -> Result<()> {
     let provision = run.provision;
     check_packages(&plan.packages)?;
+    if plan.platform != platform()?
+        || plan
+            .packages
+            .iter()
+            .any(|name| !plan.platform.supports(name))
+    {
+        return Err("incompatible package platform in plan; check the server version".into());
+    }
     for (id, text) in &plan.files {
         if !valid_device(id) || text.len() > 65536 || text.contains('\0') {
             return Err("invalid file in plan".into());
@@ -327,7 +336,11 @@ async fn sync(
     run.apply_failed = result.is_err();
     if apply {
         for package in &scan.missing {
-            let mut cmd = install(package);
+            let mut cmd = if plan.platform.is_apt() && !package.starts_with("flatpak:") {
+                installer::apt_manual(package)?
+            } else {
+                install(package)
+            };
             if approve(&format!("Install {package} using {cmd:?}?"))? {
                 run.apply_failed = true;
                 if !cmd.status()?.success() {
@@ -364,8 +377,10 @@ async fn sync(
         report["mode"] = json!(plan.mode);
     }
     if env::var("PACKMESH_REPORT_SYSTEM").as_deref() != Ok("0") {
-        // Flatpak-only and empty plans don't require Pacman for comparison.
-        let count = scan.pacman_count.or_else(|| pacman().ok().map(|p| p.len()));
+        // Flatpak-only and empty plans may not have scanned native packages.
+        let count = scan
+            .native_count
+            .or_else(|| native_packages().ok().map(|p| p.len()));
         report["system"] = system::summary(count);
         if provision
             && let Ok(host) = fs::read_to_string("/proc/sys/kernel/hostname")
@@ -374,12 +389,23 @@ async fn sync(
             report["system"]["hostname"] = json!(host.trim());
         }
     }
-    report["inventory"] = inventory::collect()?;
+    report["inventory"] = if plan.platform.is_apt() {
+        inventory::apt()?
+    } else {
+        inventory::collect()?
+    };
     if report["system"].is_object() && env::var("PACKMESH_REPORT_HEALTH").as_deref() == Ok("1") {
-        health::collect(&mut report);
+        if plan.platform.is_apt() {
+            health::apt(&mut report);
+        } else {
+            health::collect(&mut report);
+        }
     }
     // A replacement is not a successful canary until the new binary reports.
-    if !provision && let Some(status) = plan.update_status(apply, installer::update_agent) {
+    if !plan.platform.is_apt()
+        && !provision
+        && let Some(status) = plan.update_status(apply, installer::update_agent)
+    {
         report["update_status"] = json!(status);
     }
     run.failure = "report_failed";
@@ -390,6 +416,7 @@ async fn sync(
     }
     let status = client
         .post(format!("{endpoint}/report"))
+        .header("X-PackMesh-Platform", platform()?.as_str())
         .bearer_auth(token)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(body)
@@ -405,6 +432,8 @@ async fn sync(
 
 #[derive(Deserialize)]
 struct Plan {
+    #[serde(default)]
+    platform: Platform,
     protocol: Option<u64>,
     server_version: Option<String>,
     auto_update: Option<bool>,
@@ -473,27 +502,42 @@ fn inventory(program: &str, args: &[&str]) -> Result<Packages> {
         .collect())
 }
 
-fn pacman() -> Result<Packages> {
+fn platform() -> io::Result<Platform> {
+    // Integration tests run isolated package-manager fixtures on different CI hosts.
+    #[cfg(debug_assertions)]
+    match env::var("PACKMESH_TEST_PLATFORM").as_deref() {
+        Ok("arch") => return Ok(Platform::Arch),
+        Ok("debian") => return Ok(Platform::Debian),
+        Ok("ubuntu") => return Ok(Platform::Ubuntu),
+        _ => (),
+    }
+    Platform::detect()
+}
+
+fn native_packages() -> Result<Packages> {
+    if platform()?.is_apt() {
+        return inventory::apt_names();
+    }
     inventory("pacman", &["-Qq"])
 }
 
 struct Scan {
     flatpak_absent: bool,
     missing: Packages,
-    pacman_count: Option<usize>,
+    native_count: Option<usize>,
 }
 
 fn scan_packages(desired: &Packages, file: Option<&String>) -> Result<Scan> {
     let mut flatpak_absent = false;
-    let mut pacman_count = None;
+    let mut native_count = None;
     let mut installed = Packages::new();
     if let Some(path) = file {
         installed.extend(fs::read_to_string(path)?.lines().map(str::to_owned));
         check_packages(&installed).map_err(|_| "invalid inventory fixture")?;
     } else {
         if desired.iter().any(|p| !p.starts_with("flatpak:")) {
-            installed = pacman()?;
-            pacman_count = Some(installed.len());
+            installed = native_packages()?;
+            native_count = Some(installed.len());
         }
         if desired.iter().any(|p| p.starts_with("flatpak:")) {
             let apps = inventory::query(
@@ -512,7 +556,7 @@ fn scan_packages(desired: &Packages, file: Option<&String>) -> Result<Scan> {
     Ok(Scan {
         flatpak_absent,
         missing,
-        pacman_count,
+        native_count,
     })
 }
 
@@ -555,6 +599,7 @@ async fn main() -> Result<()> {
     let desired: Packages = response(
         client
             .get(format!("http://{address}/v1/devices/{device}/packages"))
+            .header("X-PackMesh-Platform", platform()?.as_str())
             .send()
             .await?,
     )
