@@ -105,8 +105,14 @@ Old agents ignore modes and can still accept a local `--apply`.
 ### Separately scheduled system upgrades
 
 Auto alone does not refresh databases or upgrade the system. An administrator
-can schedule full upgrades for paired Auto devices. The installer also requires
-a local window in `/etc/packmesh/maintenance.json` (integer Unix seconds
+can schedule full upgrades for paired Auto devices. Manual system upgrades
+remain independent. Protect `/etc/packmesh/maintenance.json` and its directory
+as root. Choose one policy:
+
+- Central (0.8.0+): pin the device ID and verified Ed25519 public key once
+  using the JSON in **Aktualizacje**. This trusts server administrators to
+  schedule signed one-off upgrades at any time. Never copy a private key.
+- Local: specify a window in the file (integer Unix seconds
 `starts` inclusive and `ends` exclusive; protect this file and directory as root).
 During this window wheel members can directly request `pacman -Syu --noconfirm`
 with `/etc/pacman.conf`, including all enabled system repositories and hooks.

@@ -29,6 +29,7 @@ const DENIED: Status = Status::UNAUTHORIZED;
 
 #[derive(Clone)]
 struct Fleet {
+    rollout_key: Option<Arc<ed25519_dalek::SigningKey>>,
     pool: PgPool,
     auth: Arc<oidc::Auth>,
     changes: tokio::sync::watch::Sender<()>,
@@ -204,7 +205,7 @@ async fn state(
         summaries.push(device);
     }
     Ok(Json(
-        json!({"server_version":env!("CARGO_PKG_VERSION"),"revision":revision,"profiles":profiles,"devices":summaries,"history":history,"operations":operations,"user":user.subject,"admin":user.admin}),
+        json!({"server_version":env!("CARGO_PKG_VERSION"),"revision":revision,"profiles":profiles,"devices":summaries,"history":history,"operations":operations,"user":user.subject,"admin":user.admin,"rollout_key":f.rollout_key.as_ref().map(|key| hex::encode(key.verifying_key().as_bytes()))}),
     ))
 }
 
@@ -280,7 +281,7 @@ async fn plan(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) ->
     let (revision, profiles, packages) = authorized(&f, &h, &name).await?;
     let auto_update = updates::offer(&f.pool, &profiles, revision, &name, &bearer(&h)?).await?;
     Ok(Json(
-        json!({"protocol":1,"server_version":updates::TARGET,"auto_update":auto_update,"revision":revision,"operations":true,"rollouts":true,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
+        json!({"protocol":1,"server_version":updates::TARGET,"auto_update":auto_update,"revision":revision,"operations":true,"rollouts":true,"central_rollouts":true,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
     ))
 }
 async fn packages_for_device(
@@ -384,7 +385,7 @@ struct Report {
     operation_id: Option<i64>,
     #[serde(default)]
     apply_failed: bool,
-    maintenance: Option<packmesh::MaintenanceWindow>,
+    maintenance: Option<packmesh::MaintenancePolicy>,
     update_status: Option<String>,
     flatpak_status: Option<String>,
     agent_version: Option<String>,
@@ -487,7 +488,18 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
     let bind: IpAddr = env::var("PACKMESH_BIND")
         .unwrap_or_else(|_| Ipv4Addr::LOCALHOST.to_string())
         .parse()?;
+    let rollout_key = match env::var("PACKMESH_ROLLOUT_SIGNING_KEY") {
+        Ok(value) => {
+            let mut seed = [0; 32];
+            hex::decode_to_slice(value, &mut seed)
+                .map_err(|_| "invalid PACKMESH_ROLLOUT_SIGNING_KEY")?;
+            Some(Arc::new(ed25519_dalek::SigningKey::from_bytes(&seed)))
+        }
+        Err(env::VarError::NotPresent) => None,
+        Err(_) => return Err("invalid PACKMESH_ROLLOUT_SIGNING_KEY".into()),
+    };
     let fleet = Fleet {
+        rollout_key,
         pool,
         changes: tokio::sync::watch::channel(()).0,
         auth: Arc::new(oidc::Auth::load(bind)?),

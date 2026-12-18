@@ -57,6 +57,8 @@ for _ in {1..100}; do
     sleep 0.1
 done
 read -r PACKMESH_OIDC_ISSUER <"$work/issuer"
+export PACKMESH_ROLLOUT_SIGNING_KEY
+PACKMESH_ROLLOUT_SIGNING_KEY=$(openssl rand -hex 32)
 "$server" serve "$port" >"$work/address" &
 pid=$!
 for _ in {1..100}; do

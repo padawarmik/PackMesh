@@ -120,7 +120,15 @@ test("central windows require paired Auto devices and local approval in selectio
   assert.throws(() => plan(20), /Auto/);
   fleet.profiles.devices.a.mode = "auto";
   host.maintenance = null;
-  assert.throws(() => plan(20), /brak/i);
+  assert.throws(() => plan(20), /na urządzeniu.*pełną aktualizację systemu/i);
+  host.maintenance = { device: "a", public_key: "AbCd".repeat(16) };
+  fleet.rollout_key = "abce".repeat(16);
+  assert.throws(() => plan(20), /klucz/i);
+  fleet.rollout_key = "abcd".repeat(16);
+  assert.deepEqual(plan(20), { devices: ["b", "a"], starts: 20, ends: 80 });
+  assert.deepEqual(rolloutPlan(fleet, ["a"], 10, period), { devices: ["a"], ...period });
+  assert.equal(rolloutPlan(fleet, ["a"], 10).ends, 86410);
+  assert.throws(() => rolloutPlan(fleet, ["a"], 10, { starts: 10, ends: 86411 }));
   delete host.maintenance;
   assert.throws(() => plan(20), /nieznan/i);
 });

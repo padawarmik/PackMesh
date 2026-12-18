@@ -318,6 +318,7 @@ async fn sync(
     }
     if plan.protocol == Some(1)
         && let Ok(window) = upgrade::local_window()
+        && (plan.central_rollouts || matches!(window, packmesh::MaintenancePolicy::Local(_)))
     {
         report["maintenance"] = json!(window);
     }
@@ -374,6 +375,8 @@ struct Plan {
     auto_update: Option<bool>,
     #[serde(default)]
     rollouts: bool,
+    #[serde(default)]
+    central_rollouts: bool,
     #[serde(default)]
     operations: bool,
     #[serde(default)]

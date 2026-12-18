@@ -5,7 +5,36 @@ server first (including `0012_rollouts.sql`), grant the runtime role SELECT,
 INSERT and UPDATE on `rollout_targets` and USAGE on `rollout_id`, and upgrade
 the agents. Older agents ignore this feature and will block their wave.
 
-## Host approval
+## Central scheduling (0.8.0+)
+
+Use **Aktualizacje** to run a full upgrade at the next poll or choose a future
+interval. The computer can still be updated independently with `sudo pacman -Syu`.
+A schedule is a one-off job, not a recurring upgrade. Auto alone is not consent.
+
+1. Configure a dedicated Ed25519 seed on all server replicas via
+   `PACKMESH_ROLLOUT_SIGNING_KEY` (32 random bytes, hex encoded, generated
+   once in your secret manager). Helm reads the optional key of the same name
+   from `existingSecret`. Never reuse a release key or share seeds across fleets.
+   If unset, local windows still work. Restart replicas after changing the secret.
+2. In **Aktualizacje → Jak włączyć zarządzanie centralne?**, select the JSON
+   for this device. Verify the device ID and public key independently against
+   the server operator's Ed25519 public key. Install that object **once** as
+   `/etc/packmesh/maintenance.json` (root-owned directory and file, writable
+   only by root, readable by the agent, no symlinks). It contains `device` and `public_key`
+   instead of dates. Never put the seed on an agent. Replacing local dates
+   delegates all future scheduling to this server's administrators. Trust all
+   system repositories, hooks and administrators before doing so.
+3. Pair, select Auto, wait for a fresh report and use the controls below.
+   Only signed jobs for the pinned device and time interval are accepted in
+   central mode. The installer records used job IDs under
+   `/var/lib/packmesh/rollouts` before taking a snapshot. Preserve this
+   directory across restarts. A failed attempt requires a new job. Do not reuse
+   device IDs or clone a pin onto another host. Revoke trust by removing the
+   file; rotate trust by replacing the pin. Already started upgrades continue.
+   An issued signature remains valid until its deadline or first use, even
+   after server-side unpairing. Remove the pin locally before re-enrollment.
+
+## Local approval (alternative)
 
 Only enable on machines where **all enabled system repositories**, Pacman
 hooks and the local wheel group are trusted for full root transactions. Review
@@ -14,7 +43,7 @@ installer socket is accessible to wheel: during a local window, a wheel member
 can also request a full upgrade directly, outside fleet coordination. No remote
 commands, repository paths or Pacman arguments are configurable.
 
-A host administrator must provision `/etc/packmesh/maintenance.json` under a
+For local scheduling, a host administrator must provision `/etc/packmesh/maintenance.json` under a
 root-owned directory, both writable only by root. Use integer UTC Unix seconds,
 start inclusive and end exclusive, for example:
 
@@ -33,12 +62,13 @@ this operation. No automatic reboot, rollback or transaction interruption.
 ## Scheduling and reviewing
 
 Open **Aktualizacje**. Select paired Auto devices in the desired order. Choose
-**Aktualizuj teraz** or schedule a common subwindow in browser local time.
+**Aktualizuj teraz** or schedule an interval in browser local time. Any selected
+local windows must cover that interval. Central devices need no local dates.
 Review the waves and confirm. Use the recent history selector to revisit one of
 the last 20 rollouts. A scheduled poll wakes an eligible target once without
 waiting for its regular inventory interval; it does not bypass local approval.
 
-Agents from 0.7.2 report readable local windows. Provision the root-owned file
+In local mode, agents from 0.7.2 report readable local windows. Provision the root-owned file
 once through host configuration management (readable by the agent), then manage
 individual schedules centrally inside that approved period. A missing, invalid
 or unreadable file and older agents cannot establish eligibility in the GUI.
