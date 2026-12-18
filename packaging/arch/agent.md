@@ -1,5 +1,31 @@
 # PackMesh agent (Linux)
 
+## Interactive terminal (0.9.0+)
+
+Run `packmesh-agent` without arguments as the regular user. Enter a menu number
+and press Enter. Use `r` to refresh and `q` to quit. The connection check reads
+only the device package endpoint, not the plan or work queue. Timer status is
+separate. No package changes or reports are triggered by opening the menu.
+
+- **1** selects a server and device. Confirm existing access or enter a new
+  pairing code. Previous credentials and system upgrade trust are not removed.
+  Review the old enrollment when switching servers. A running timer picks up
+  the new settings at its next invocation.
+- **2–3** control system metadata and optional network health checks. The full
+  package inventory is always reported. Changing system reporting resets health
+  checks to off.
+- **4–5** enable/start or disable/stop the systemd user timer. Enabling it
+  allows scheduled actions under the published profile. Stopping the timer does
+  not interrupt work already in progress.
+- **6** requests optional central upgrade trust with separate confirmation.
+
+Settings use `~/.config/packmesh/agent.env`. The editor understands plain
+`KEY=value` lines as written by the wizard, not shell scripts, quoted strings
+or multiline assignments. Confirm with `t`; Enter declines. The dashboard
+remains authoritative for groups, packages and device mode.
+
+## Non-interactive commands
+
 Run as your regular user. The agent needs no database credentials or admin token.
 Use an HTTPS origin without a path, credentials or query. HTTP is for loopback only.
 The agent uses native trust roots, bypasses proxies and never follows redirects.

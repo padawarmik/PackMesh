@@ -42,6 +42,14 @@ impl Dir {
             .map_err(|_| "another sync is active".into())
     }
 
+    pub fn settings(&self) -> Result<Option<String>> {
+        let path = self.path().join("agent.env");
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            _ => Ok(Some(std::io::read_to_string(checked_open(&path, false)?)?)),
+        }
+    }
+
     pub fn token(&self, key: &str) -> Result<String> {
         let f = checked_open(&self.path().join(key), false)
             .map_err(|_| "not paired or unsafe token file")?;

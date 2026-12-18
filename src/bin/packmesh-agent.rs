@@ -1,3 +1,5 @@
+#[path = "agent/cli.rs"]
+mod cli;
 #[path = "agent/files.rs"]
 mod files;
 #[path = "agent/flatpak.rs"]
@@ -94,6 +96,10 @@ enum Claim {
     Legacy(Option<i64>),
 }
 
+fn token_name(base: &str, device: &str) -> String {
+    format!("{:x}.token", Sha256::digest(format!("{base}/{device}")))
+}
+
 async fn remote(client: &Client, args: &[String]) -> Result<()> {
     let [action, url, device, flags @ ..] = args else {
         return Err(USAGE.into());
@@ -102,7 +108,7 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
         return Err(USAGE.into());
     }
     let base = origin(url)?;
-    let key = format!("{:x}.token", Sha256::digest(format!("{base}/{device}")));
+    let key = token_name(&base, device);
     let provision = action == "provision";
     if action == "pair" || provision {
         let dir = files::Dir::config(true)?;
@@ -510,7 +516,7 @@ fn scan_packages(desired: &Packages, file: Option<&String>) -> Result<Scan> {
     })
 }
 
-const USAGE: &str = "usage: packmesh-agent IP:PORT DEVICE [INVENTORY] | pair URL DEVICE | provision URL DEVICE | trust-rollouts URL DEVICE | sync URL DEVICE [--apply] | poll URL DEVICE";
+const USAGE: &str = "usage: packmesh-agent (interactive terminal) | packmesh-agent IP:PORT DEVICE [INVENTORY] | pair URL DEVICE | provision URL DEVICE | trust-rollouts URL DEVICE | sync URL DEVICE [--apply] | poll URL DEVICE";
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
@@ -527,6 +533,9 @@ async fn main() -> Result<()> {
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
         .build()?;
+    if args.is_empty() {
+        return cli::session(&client).await;
+    }
     if args.first().is_some_and(|s| {
         matches!(
             s.as_str(),

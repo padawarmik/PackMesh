@@ -1,7 +1,10 @@
 """Exercise the local server against the disposable DB created in postgres.sh."""
+import fcntl
 import json
 import os
 import socket
+import pty
+import select
 import time
 import subprocess
 import sys
@@ -371,6 +374,81 @@ esac
     agent = "target/debug/packmesh-agent"
     code = api(pair, admin, {})["code"]
     subprocess.run([agent, "pair", origin, "laptop"], input=code.encode(), env=env, check=True)
+    # Exercise the actual no-argument terminal UI against the paired test server.
+    if os.getuid() != 0:
+        settings = Path(tmp) / '.config/packmesh/agent.env'
+        original_env = f'# keep\nPACKMESH_URL={origin}\nPACKMESH_DEVICE=laptop\nOTHER=hidden-value\n'
+        settings.write_text(original_env)
+        ctl = Path(tmp) / 'systemctl'
+        ctl.write_text(f'''#!{sys.executable}
+import fcntl, os, sys
+with open(os.path.join(os.environ['HOME'], 'calls'), 'a') as calls:
+    print(*sys.argv[1:], file=calls)
+    if sys.argv[1:] == ['--user', 'enable', '--now', 'packmesh-agent.timer']:
+        fd = os.open({str(settings.parent)!r}, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print('enable: lock contended', file=calls)
+        finally:
+            os.close(fd)
+print('active')
+''')
+        ctl.chmod(0o700)
+        master, slave = pty.openpty()
+        with subprocess.Popen([agent], env=env, stdin=slave, stdout=slave, stderr=slave) as ui:
+            os.close(slave)
+            def screen():
+                output = b''
+                while 'Wybór ›'.encode() not in output:
+                    assert select.select([master], [], [], 10)[0], 'agent menu timeout'
+                    output += os.read(master, 8192)
+                assert b'hidden-value' not in output
+                return output.decode()
+            try:
+                first = screen()
+                assert 'Połączono' in first and 'aktywny' in first
+                assert settings.read_text() == original_env
+                os.write(master, b'3\nn\n')
+                screen()
+                assert settings.read_text() == original_env
+                os.write(master, b'3\nt\n')
+                assert 'Zapisano' in screen()
+                assert 'PACKMESH_REPORT_HEALTH=1' in settings.read_text()
+                os.write(master, b'2\nt\n')
+                screen()
+                saved = settings.read_text()
+                assert 'PACKMESH_REPORT_HEALTH=0' in saved and 'PACKMESH_REPORT_SYSTEM=0' in saved
+                assert '# keep\nOTHER=hidden-value\n' in saved and settings.stat().st_mode & 0o777 == 0o600
+                os.write(master, b'1\nhttps://bad.example/path\n')
+                assert 'Nieprawidłowy adres' in screen() and settings.read_text() == saved
+                os.write(master, b'1\n' + origin.encode() + b'\nother\nt\nn\n')
+                assert 'Sparować kodem' in screen() and settings.read_text() == saved
+                settings.unlink()
+                os.write(master, b'r\n')
+                assert 'Brak konfiguracji' in screen()
+                os.write(master, b'1\n' + origin.encode() + b'\nlaptop\nt\n')
+                assert 'Połączono' in screen() and 'PACKMESH_DEVICE=laptop' in settings.read_text()
+                os.write(master, b'4\nt\n')
+                assert 'Zmieniono ustawienie timera' in screen()
+                assert 'enable: lock contended' in (Path(tmp) / 'calls').read_text()
+                # The menu is still open, but the timer operation has finished.
+                fd = os.open(settings.parent, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                finally:
+                    os.close(fd)
+                os.write(master, b'5\nt\n')
+                screen()
+                assert '--user disable --now packmesh-agent.timer' in (Path(tmp) / 'calls').read_text()
+                os.write(master, b'q\n')
+                assert ui.wait(timeout=5) == 0
+            finally:
+                os.close(master)
+                if ui.poll() is None:
+                    ui.kill()
+        assert next(d for d in api(state, admin)['devices'] if d['name']=='laptop')['revision'] is None
+        print('Terminal: authenticated read-only status, edits, cancellation and timer passed')
     sync = [agent, "sync", origin, "laptop"]
     poll = [agent, "poll", origin, "laptop"]
     assert json.loads(subprocess.check_output(poll, env=env)) == ["firefox", "mpv"]

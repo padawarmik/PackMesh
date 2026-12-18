@@ -86,6 +86,10 @@ With 0.8.0+ and server signing enabled, interactive HTTPS pairing also offers
 `packmesh-agent trust-rollouts https://mesh.example.org laptop` with your own
 server and device ID as the paired user. No new code is needed.
 
+Run `packmesh-agent` **without arguments** in a terminal as the paired user
+(0.9.0+) to check access, change the server or device, edit reports and control
+the user timer. Opening the menu does not start a sync or install anything.
+
 In 0.4.0 upgrade the server first. The timer polls every 30 seconds for a sync
 request and reports every 15 minutes. Admins can choose **Synchronizuj teraz**
 on a paired device. Repeated clicks reuse the pending operation. Uncollected
