@@ -1,20 +1,22 @@
 name: Arch and Debian release
 
-# Tags publish. Pull requests run the same pipeline as a dry run:
-# throwaway signing key, no secrets, no release.
+# The caller supplies the release tag as its ref. PRs only use a throwaway key.
 on:
-  workflow_dispatch:
-  push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+'] # stable only; prereleases are image-only
+  workflow_call:
+    secrets:
+      GPG_PRIVATE_KEY:
+        required: true
+      GPG_KEY_ID:
+        required: true
   pull_request:
-    paths: [packaging/**, src/**, Cargo.toml, Cargo.lock, .github/workflows/arch-release.yml]
+    paths: [CHANGELOG.md, .github/scripts/image-tags.sh, packaging/**, src/**, Cargo.toml, Cargo.lock, .github/workflows/arch-release.yml]
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: github.event_name != 'workflow_dispatch' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
+    if: github.event_name == 'pull_request' || github.ref_type == 'tag'
     outputs:
       latest: ${{ steps.versions.outputs.latest }}
     # No secrets in this job: it compiles third-party crates.
@@ -25,23 +27,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (SHA-256 repositories)
         with:
           fetch-depth: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: CHANGELOG.md
+          if-no-files-found: error
       - name: Check versions
         id: versions
         shell: bash
         run: |
           set -euo pipefail
-          packaging/arch/test.sh
-          pkgver=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)
-          ref=$GITHUB_REF
-          if [[ $GITHUB_REF_TYPE == tag ]]; then
-            [[ ${GITHUB_REF_NAME#v} == "$pkgver" ]] || { echo "tag $GITHUB_REF_NAME does not match pkgver $pkgver"; exit 1; }
+          bash packaging/arch/version-test.sh
+          version=$(bash packaging/arch/version.sh)
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            ref=refs/tags/v$version
           else
-            ref=refs/tags/v$pkgver # dry run: exercise the same tag lookup as a release
+            [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF == "refs/tags/$GITHUB_REF_NAME" ]]
+            ref=$GITHUB_REF
           fi
+          packaging/arch/test.sh "${ref#refs/tags/}"
           # The container user does not own the checkout; trust it for this read only.
           # pipefail + set -e: a git failure here fails the step instead of yielding latest=false.
           known=$(git -c safe.directory="$GITHUB_WORKSPACE" tag -l 'v*')
-          tags=$({ grep -vx "${ref#refs/tags/}" <<<"$known" || true; } | .github/scripts/image-tags.sh "$ref" "$GITHUB_SHA" "$pkgver")
+          tags=$(.github/scripts/image-tags.sh "$ref" "$GITHUB_SHA" "$version" <<<"$known")
           latest=false; grep -qx latest <<<"$tags" && latest=true
           echo "latest=$latest" | tee -a "$GITHUB_OUTPUT"
       - name: Build package
@@ -61,7 +69,7 @@ jobs:
           if-no-files-found: error
 
   debian:
-    if: github.event_name != 'workflow_dispatch' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
+    if: github.event_name == 'pull_request' || github.ref_type == 'tag'
     runs-on: ubuntu-latest
     container: rust:1-bookworm
     steps:
@@ -105,6 +113,9 @@ jobs:
         with:
           name: debian-package
           path: repo
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
       - name: Import signing key
         shell: bash
         env:
@@ -142,4 +153,13 @@ jobs:
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" repo/* --verify-tag --generate-notes --latest=${{ needs.build.outputs.latest }} --repo "$GITHUB_REPOSITORY"
+          LATEST: ${{ needs.build.outputs.latest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          flags=(--latest="$LATEST")
+          if [[ $GITHUB_REF_NAME == *-rc.* ]]; then
+            flags=(--prerelease --latest=false)
+          fi
+          gh release create "$GITHUB_REF_NAME" repo/* --verify-tag --notes-file CHANGELOG.md \
+            "${flags[@]}" --repo "$GITHUB_REPOSITORY"

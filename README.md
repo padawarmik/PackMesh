@@ -5,6 +5,8 @@ server stores profile revisions in PostgreSQL. Agents pull their own plans
 and report missing packages. Each sync also reports installed packages. No inbound client ports
 or remote shell commands are needed.
 
+[Release process](docs/releases.md) · [Stable downloads](https://github.com/padawarmik/PackMesh/releases/latest) · [All releases including beta](https://github.com/padawarmik/PackMesh/releases)
+
 ## Quick Start
 
 Install the agent on **Arch Linux, CachyOS, Debian or Ubuntu (x86_64)**.

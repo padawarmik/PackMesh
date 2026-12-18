@@ -6,10 +6,11 @@ agent. CI publishes `ghcr.io/padawarmik/packmesh-server`
 
 | Git ref | Image tags |
 |---|---|
-| push to `main` | `main`, full commit SHA |
+| push to `main` | `edge`, `sha-<first seven hex digits>`, `main`, full commit SHA |
 | stable tag `vX.Y.Z` (must equal `Cargo.toml`) | `X.Y.Z`, full SHA, plus `X.Y` and `latest` only when it is the highest release in that line / overall |
 | prerelease tag `vX.Y.Z-rc.N` | `X.Y.Z-rc.N`, full SHA; never `X.Y` or `latest` |
 
+Only the [approved release workflow](releases.md) publishes version tags.
 Tagging an older patch never moves `X.Y`/`latest` back. The same rule picks the
 GitHub Release marked "latest" for the Arch package. The rules live in
 `.github/scripts/image-tags.sh`; `image-tags-test.sh` covers them, and pull

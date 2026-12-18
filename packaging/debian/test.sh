@@ -4,7 +4,10 @@ cd "$(dirname "$0")/../.."
 deb=$(realpath "${1:?expected a .deb}")
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
-version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+cargo_version=$(bash packaging/arch/version.sh)
+version=${cargo_version/-rc./~rc.}
+dpkg --compare-versions '1.2.3~rc.9-1' lt '1.2.3~rc.10-1'
+dpkg --compare-versions '1.2.3~rc.10-1' lt '1.2.3-1'
 [[ ${deb##*/} == packmesh-agent_"$version"-1_amd64.deb ]]
 [[ $(dpkg-deb -f "$deb" Package) == packmesh-agent ]]
 [[ $(dpkg-deb -f "$deb" Version) == "$version-1" ]]

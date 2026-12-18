@@ -12,7 +12,7 @@ pub(super) async fn offer(
     name: &str,
     token: &[u8],
 ) -> Api<Option<bool>> {
-    if !profiles.auto_update(name) {
+    if !profiles.auto_update(name) || !env!("CARGO_PKG_VERSION_PRE").is_empty() {
         return Ok(None);
     }
     let target = Version::parse(TARGET).map_err(|_| DB)?;
@@ -35,7 +35,8 @@ pub(super) async fn offer(
     .map_err(|_| DB)?;
     let mut eligible = rows.iter().filter(|(device, version)| {
         profiles.auto_update(device)
-            && Version::parse(version).is_ok_and(|v| v.cmp_precedence(&target).is_lt())
+            && Version::parse(version)
+                .is_ok_and(|v| v.pre.is_empty() && v.cmp_precedence(&target).is_lt())
     });
     let Some((first, _)) = eligible.next() else {
         return Ok(Some(false));

@@ -773,6 +773,11 @@ async fn read_only_self_update_reports_running_version_until_next_sync() {
         fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
         assert!(home.agent(&["pair", &url, "pc"]).status.success());
+        if !env!("CARGO_PKG_VERSION_PRE").is_empty() {
+            assert!(home.agent(&["sync", &url, "pc"]).status.success());
+            assert_eq!(recv.try_recv().unwrap()["update_status"], "blocked");
+            return;
+        }
         let socket = UnixListener::bind(home.0.join("sock")).unwrap();
         let listener = std::thread::spawn(move || {
             let (mut client, _) = socket.accept().unwrap();
