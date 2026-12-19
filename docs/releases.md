@@ -1,35 +1,34 @@
 # Releasing PackMesh
 
 Merge feature PRs to `main`. Every main push builds a development image (`edge`,
-`sha-<short>`, `main`, full SHA), **not** a GitHub Release. Do not bump versions
-in feature PRs. Keep one train active at a time. Restrict changes to `release/*`,
-`v*` tags and workflow files to trusted maintainers. Permit the release workflow
-to create tags and fast-forward release branches; prohibit force pushes.
+`sha-<short>`, `main`, full SHA). Keep one train active at a time. Restrict changes
+to `release/*`, `v*` tags and workflow files to trusted maintainers. Permit the
+release workflow to create tags and fast-forward release branches; prohibit force pushes.
 
 ## Cut, test and promote
 
-1. In Actions → **Prepare or approve release**, choose `main`, `prepare`,
-   `0.9.0-rc.1` (example). This cuts `release/0.9.0` from that main commit,
-   updates Cargo, the lockfile and PKGBUILD, and writes `CHANGELOG.md`.
-   No tag or packages yet. Review the diff, including the notes. Submit changes
-   to the release branch via PR. Copy its full current commit SHA.
-2. In the same workflow select **the release branch**, `approve`, the same
-   version and that SHA. Checks run before tagging. The tag job dispatches
-   **Distribute approved tag** explicitly because pushes by `GITHUB_TOKEN` do
-   not start push workflows. Check both runs. The RC gets an exact GHCR tag
-   and a GitHub prerelease with signed Arch and Debian packages. It does not
-   move `latest`, update the stable Pacman repository or open a deployment PR.
+1. After green checks on main, **Automatic release candidates** cuts a branch
+   such as `release/0.9.0` and tags `v0.9.0-rc.1` atomically. A higher Cargo
+   version selects the target; otherwise the next patch is used. Update Cargo,
+   the lockfile and PKGBUILD together for an explicit bump. While a train is
+   active, further main changes wait for a future train. The stabilization
+   merge itself does not start one.
+2. Each RC gets generated notes in `CHANGELOG.md` and updated package versions.
+   The job explicitly dispatches **Distribute approved tag** because pushes by
+   `GITHUB_TOKEN` do not start push workflows. It retests the tagged commit,
+   publishes an exact GHCR tag and a GitHub prerelease with signed Arch and
+   Debian packages. It does not move `latest` or update the stable Pacman repo.
 3. Test on a designated machine only. Stable is the default installer channel;
    opt into each beta explicitly from a reviewed checkout:
    `bash packaging/install.sh --channel beta --version 0.9.0-rc.1`.
    RC agents require manual upgrades, including the return to stable.
    An RC server does not offer automatic agent upgrades. Test against the
    matching server image in an isolated environment, including migration.
-4. Merge fixes into `release/0.9.0` and repeat steps 1–3 with `0.9.0-rc.2`,
-   etc. Always dispatch **prepare from main**; later preparations use the
-   existing release branch, not new features on main. Each RC refreshes the
-   notes, so reapply editorial changes if necessary.
-5. After acceptance, **prepare** `0.9.0` from main, then **approve** `0.9.0`
+4. Merge fixes into `release/0.9.0`. Green checks trigger `0.9.0-rc.2`, etc.
+   Each RC refreshes the notes. Edit `CHANGELOG.md` alone after the final RC
+   to preserve editorial changes without triggering another candidate.
+5. After acceptance, use Actions → **Prepare or approve release** to manually
+   **prepare** `0.9.0` from main, then **approve** `0.9.0`
    from `release/0.9.0` with the new reviewed SHA. Stable requires a published
    RC. Only notes and exact version substitutions may differ. Packages and
    images are rebuilt with stable version strings, not renamed RC binaries.

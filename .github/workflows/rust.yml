@@ -2,8 +2,6 @@ name: Rust
 on:
   workflow_call:
   pull_request:
-  push:
-    branches: [main, 'release/**']
 permissions:
   contents: read
 jobs:

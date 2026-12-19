@@ -41,11 +41,73 @@ class Release(unittest.TestCase):
         r.git("tag", "v1.0.0-rc.1")
         self.gh.return_value = "true"
 
-    def test_local_remote(self):
+    def auto(self, branch, before='v0.8.0'):
+        ref = 'refs/heads/' + branch
+        before = r.git('rev-parse', before)
+        r.git('push', '-q', 'origin', 'HEAD:' + ref, '--tags')
+        sha = r.git('rev-parse', 'HEAD')
+        r.git('switch', '--detach', sha)
+        with patch.dict(os.environ, GITHUB_REF=ref, GITHUB_SHA=sha,
+                        BEFORE=r.git('rev-parse', before)):
+            r.auto()
+        r.git('fetch', '-q', '--tags', 'origin')
+
+    def test_automatic_candidates(self):
+        self.remote()
+        for name, body in zip(r.FILES, r.rendered('HEAD', '0.9.0')):
+            Path(name).write_text(body)
+        self.commit()
+        self.auto('main')
+        branch = 'release/0.9.0'
+        for n in (1, 2):
+            tag = f'v0.9.0-rc.{n}'
+            sha = r.git('rev-parse', tag)
+            self.assertEqual(sha, r.git('rev-parse', 'origin/' + branch))
+            self.gh.assert_called_with('workflow', 'run', 'distribute.yml', '--ref',
+                                       tag, '-f', 'sha=' + sha)
+            self.gh.reset_mock()
+            r.git('switch', '--detach', 'origin/main')
+            self.auto('main')
+            r.git('switch', '--detach', tag)
+            Path('CHANGELOG.md').write_text('Edited')
+            self.commit()
+            self.auto(branch)
+            self.gh.assert_not_called()
+            if n == 1:
+                Path('fix').touch()
+                self.commit()
+                self.auto(branch)
+        self.assertFalse(r.git('tag', '-l', 'v0.9.0'))
+
+    def test_backmerge_then_patch(self):
+        self.remote()
+        Path('change').touch()
+        self.commit()
+        self.auto('main', 'HEAD^')
+        self.assertTrue(r.git('tag', '-l', 'v0.8.1-rc.1'))
+        self.gh.return_value = 'true'
+        r.prepare('0.8.1')
+        self.commit()
+        self.gh.reset_mock()
+        r.git('push', '-q', 'origin', 'HEAD:refs/heads/release/0.8.1')
+        Path('CHANGELOG.md').write_text('Reviewed for stable')
+        self.commit()
+        self.auto('release/0.8.1', 'HEAD^')
+        self.gh.assert_not_called()
+        r.verify('0.8.1')
+        r.git('tag', 'v0.8.1')
+        self.gh.reset_mock()
+        self.auto('main', 'origin/main')
+        self.gh.assert_not_called()
+
+    def remote(self):
         remote = self.enterContext(tempfile.TemporaryDirectory())
         r.git('init', '-q', '--object-format=sha256', '--bare', remote)
         r.git('remote', 'add', 'origin', remote)
         r.git('push', '-q', 'origin', 'main', '--tags')
+
+    def test_local_remote(self):
+        self.remote()
         base = r.git('rev-parse', 'main')
         for version in ('1.0.0-rc.1', '1.0.0'):
             r.git('switch', '--detach', base)
