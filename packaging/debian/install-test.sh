@@ -8,10 +8,6 @@ trap 'rm -rf -- "$work"' EXIT
 export HOME=$work GNUPGHOME=$work/gpg PATH=$work:$PATH
 mkdir -m700 "$GNUPGHOME" "$work/assets"
 deb=${1##*/}
-args=()
-if [[ $deb =~ ^packmesh-agent_([0-9.]+)~rc\.([0-9]+)-1_amd64\.deb$ ]]; then
-    args=(--channel beta --version "${BASH_REMATCH[1]}-rc.${BASH_REMATCH[2]}")
-fi
 cp "$1" "$work/assets/"
 cp packaging/arch/install.sh "$work/assets/install.sh"
 grep -Fxq "$(grep '^fingerprint=' packaging/arch/install.sh)" packaging/install.sh
@@ -55,24 +51,24 @@ chmod +x "$work/"{sudo,curl,packmesh-agent,systemctl}
 # Substitute fixtures only in a private copy. Production has no pin/OS override.
 sed 's|/etc/os-release|"$HOME/os-release"|' packaging/install.sh > "$work/install"
 printf 'ID=linuxmint\nID_LIKE="ubuntu debian"\n' > "$work/os-release"
-if bash "$work/install" "${args[@]}"; then exit 1; fi
+if bash "$work/install"; then exit 1; fi
 [[ ! -e $work/calls ]]
 sed -i "s/^fingerprint=.*/fingerprint=$pin/" "$work/install"
-printf 'https://mesh.example.org\nlaptop\n' | bash "$work/install" "${args[@]}"
+printf 'https://mesh.example.org\nlaptop\n' | bash "$work/install"
 [[ $(tail -1 "$work/calls") == setup ]]
 grep -Fxq -- '--user enable --now packmesh-agent.timer' "$HOME/units"
 grep -Fxq -- '--user start packmesh-agent.service' "$HOME/units"
 grep -Fxq PACKMESH_DEVICE=laptop "$HOME/.config/packmesh/agent.env"
 : > "$work/calls"
-bash "$work/install" "${args[@]}"
+bash "$work/install"
 [[ $(wc -l < "$work/calls") == 1 ]]
 rm "$HOME/.config/packmesh/agent.env"
-if FAIL_APT=1 bash "$work/install" "${args[@]}"; then exit 1; fi
+if FAIL_APT=1 bash "$work/install"; then exit 1; fi
 [[ $(wc -l < "$work/calls") == 2 ]]
 rm "$work/calls"
 printf tampered >> "$work/assets/$deb"
 (cd "$work/assets" && sha256sum ./*.deb* > SHA256SUMS)
-if bash "$work/install" "${args[@]}"; then exit 1; fi
+if bash "$work/install"; then exit 1; fi
 [[ ! -e $work/calls ]]
 printf 'ID=fedora\n' > "$work/os-release"
 if bash "$work/install"; then exit 1; fi

@@ -1,8 +1,9 @@
 name: Publish image
 on:
-  workflow_call:
+  workflow_dispatch:
   push:
     branches: [main]
+    tags: ['v*.*.*']
   pull_request:
     paths: [Dockerfile, .github/workflows/publish.yml, .github/scripts/**]
 permissions:

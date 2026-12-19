@@ -680,65 +680,61 @@ update_report('pc2')
 update_report('pc3', '9999.0.0')
 update_report('pc4', version, 'current')
 update_report('pc5')
-if '-rc.' in version:
-    assert list(map(offered, names)) == [None] * len(names)
-    print('Agent updates: RC server makes no automatic offers')
-else:
-    with ThreadPoolExecutor(6) as pool:
-        assert list(pool.map(offered, names)) == [None, False, False, False, True, False]
-    update_report('pc0')  # Late arrival sorts before the chosen canary.
-    update_report('pc1', status='updated')  # Installer success is not a new binary's sync.
-    assert not offered('pc0') and not offered('pc2')
-    api('/v1/devices/pc1/report', keys['pc1'], {'revision': 7, 'missing': [],
-        'operation_id': api('/v1/devices/pc1/claim', keys['pc1'], {'scheduled': False}),
-        'agent_version': version, 'update_status': 'current', 'apply_failed': True}, 204)
-    assert not any(map(offered, names))
-    update_report('pc1', version, 'current')
-    assert not offered('pc2')  # A failed release stays halted.
+with ThreadPoolExecutor(6) as pool:
+    assert list(pool.map(offered, names)) == [None, False, False, False, True, False]
+update_report('pc0')  # Late arrival sorts before the chosen canary.
+update_report('pc1', status='updated')  # Installer success is not a new binary's sync.
+assert not offered('pc0') and not offered('pc2')
+api('/v1/devices/pc1/report', keys['pc1'], {'revision': 7, 'missing': [],
+    'operation_id': api('/v1/devices/pc1/claim', keys['pc1'], {'scheduled': False}),
+    'agent_version': version, 'update_status': 'current', 'apply_failed': True}, 204)
+assert not any(map(offered, names))
+update_report('pc1', version, 'current')
+assert not offered('pc2')  # A failed release stays halted.
 
-    # Move the failed gate to another release, as if we had deployed a new binary.
-    sql("UPDATE operations SET canary_version='0.0.0' WHERE canary_version IS NOT NULL")
-    assert not offered('pc2') and offered('pc0')
-    keys['pc0'] = enroll('pc0')
-    assert next(d for d in api(state, admin)['devices'] if d['name'] == 'pc0')['update_status'] is None
-    update_report('pc0', version, 'current')
-    assert not offered('pc2')  # A replacement device cannot confirm its predecessor's offer.
+# Move the failed gate to another release, as if we had deployed a new binary.
+sql("UPDATE operations SET canary_version='0.0.0' WHERE canary_version IS NOT NULL")
+assert not offered('pc2') and offered('pc0')
+keys['pc0'] = enroll('pc0')
+assert next(d for d in api(state, admin)['devices'] if d['name'] == 'pc0')['update_status'] is None
+update_report('pc0', version, 'current')
+assert not offered('pc2')  # A replacement device cannot confirm its predecessor's offer.
 
-    sql("UPDATE operations SET canary_version='0.0.1' WHERE canary_version NOT IN ('0.0.0')")
-    update_report('pc0')
-    assert offered('pc0')
-    failure = {'operation_id': api('/v1/devices/pc0/claim', keys['pc0'], {'scheduled': False}),
-               'reason': 'inventory_failed'}
-    api('/v1/devices/pc0/failure', keys['pc0'], failure, 204)
-    assert not offered('pc0')
-    update_report('pc0', version, 'current')
-    assert not offered('pc2')
+sql("UPDATE operations SET canary_version='0.0.1' WHERE canary_version NOT IN ('0.0.0')")
+update_report('pc0')
+assert offered('pc0')
+failure = {'operation_id': api('/v1/devices/pc0/claim', keys['pc0'], {'scheduled': False}),
+           'reason': 'inventory_failed'}
+api('/v1/devices/pc0/failure', keys['pc0'], failure, 204)
+assert not offered('pc0')
+update_report('pc0', version, 'current')
+assert not offered('pc2')
 
-    sql("UPDATE operations SET canary_version='0.0.2' WHERE canary_version NOT IN ('0.0.0','0.0.1')")
-    update_report('pc0')
-    assert offered('pc0')
-    api('/v1/devices/pc0/failure', keys['pc0'], failure, 204)  # Duplicate from the prior release.
-    assert not offered('pc2') and offered('pc0')
+sql("UPDATE operations SET canary_version='0.0.2' WHERE canary_version NOT IN ('0.0.0','0.0.1')")
+update_report('pc0')
+assert offered('pc0')
+api('/v1/devices/pc0/failure', keys['pc0'], failure, 204)  # Duplicate from the prior release.
+assert not offered('pc2') and offered('pc0')
 
 
-    def generation_poll(since):
-        return api('/v1/devices/pc2/claim', keys['pc2'],
-                   {'scheduled': True, 'agent_version': '0.0.1', 'since': since})
+def generation_poll(since):
+    return api('/v1/devices/pc2/claim', keys['pc2'],
+               {'scheduled': True, 'agent_version': '0.0.1', 'since': since})
 
 
-    before = {'revision': 7, 'server_version': version, 'update_generation': 1}
-    # A Debian report cannot confirm an outstanding Arch installer offer.
-    api('/v1/devices/pc0/report', keys['pc0'], {'revision': 7, 'missing': [],
-        'agent_version': version}, 204, platform='debian')
-    assert not offered('pc2')
-    # No early wake before confirmation.
-    assert generation_poll(before) == before | {'operation_id': None}
-    update_report('pc0', version, 'current')
-    assert offered('pc2') and not offered('pc0') and not offered('pc3') and not offered('pc5')
-    after = generation_poll(before)
-    assert after['update_generation'] != before['update_generation'] and after['operation_id']
-    assert generation_poll(before)['operation_id'] is None
-    print('Agent updates: sticky canary, failure gate and release confirmation passed')
+before = {'revision': 7, 'server_version': version, 'update_generation': 1}
+# A Debian report cannot confirm an outstanding Arch installer offer.
+api('/v1/devices/pc0/report', keys['pc0'], {'revision': 7, 'missing': [],
+    'agent_version': version}, 204, platform='debian')
+assert not offered('pc2')
+# No early wake before confirmation.
+assert generation_poll(before) == before | {'operation_id': None}
+update_report('pc0', version, 'current')
+assert offered('pc2') and not offered('pc0') and not offered('pc3') and not offered('pc5')
+after = generation_poll(before)
+assert after['update_generation'] != before['update_generation'] and after['operation_id']
+assert generation_poll(before)['operation_id'] is None
+print('Agent updates: sticky canary, failure gate and release confirmation passed')
 api(profiles, admin, {'revision': 7, 'profiles': json.loads(Path('profiles.example.json').read_text())}, method='PUT')
 if os.environ.get("BROWSER_TEST") == "1":
     key = enroll("laptop")

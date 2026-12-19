@@ -467,9 +467,6 @@ impl Plan {
             return None;
         }
         let authorized = self.auto_update?;
-        if !env!("CARGO_PKG_VERSION_PRE").is_empty() {
-            return Some("blocked");
-        }
         let version = self.server_version.as_deref().unwrap_or_default();
         let Ok(target) = semver::Version::parse(version) else {
             return Some("failed");
@@ -647,11 +644,6 @@ mod update_tests {
         let deny = |_: &str| -> io::Result<()> { panic!("unexpected update") };
         assert_eq!(plan.update_status(false, deny), None);
         plan.auto_update = Some(false);
-        if !env!("CARGO_PKG_VERSION_PRE").is_empty() {
-            plan.auto_update = Some(true);
-            assert_eq!(plan.update_status(false, deny), Some("blocked"));
-            return;
-        }
         assert_eq!(plan.update_status(false, deny), Some("waiting"));
         plan.auto_update = Some(true);
         assert_eq!(plan.update_status(true, deny), None);
