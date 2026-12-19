@@ -100,9 +100,16 @@ jobs:
           python -c "import tomllib; version=lambda p: tomllib.load(open(p,'rb'))['package']['version']; assert version('Cargo.toml') == version('windows-agent/Cargo.toml') == version('windows-service/Cargo.toml')"
       - run: cargo test --locked --manifest-path windows-agent/Cargo.toml
       - name: Select native GnuPG for Windows paths instead of Git's MSYS tools
+        timeout-minutes: 3
         run: |
-          choco install gnupg --yes --no-progress
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Pin the upstream installer to the GnuPG.GnuPG 2.4.8 WinGet manifest.
+          $setup = Join-Path $env:RUNNER_TEMP 'gnupg-setup.exe'
+          Invoke-WebRequest 'https://gnupg.org/ftp/gcrypt/binary/gnupg-w32-2.4.8_20250514.exe' -OutFile $setup
+          if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne '2CD239A8301C59DA3737F44566C8C6F9C1779A148AF3561E77FB866A0A90DE4E') {
+            throw 'Unexpected GnuPG installer digest'
+          }
+          $result = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw 'GnuPG setup failed' }
           $bin = @('C:\Program Files\GnuPG\bin','C:\Program Files (x86)\GnuPG\bin') |
             Where-Object { (Test-Path "$_\gpg.exe") -and (Test-Path "$_\gpgconf.exe") } | Select-Object -First 1
           if (!$bin) { throw 'Native GnuPG not found' }
