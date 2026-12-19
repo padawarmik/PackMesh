@@ -1,3 +1,4 @@
+import { language, setLanguage, t, locale } from "./i18n.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { api, Conflict } from "./api";
@@ -43,13 +44,6 @@ const brand = (
     <span>PackMesh</span>
   </div>
 );
-const pages = [
-  ["Przegląd", LayoutDashboard, "Urządzenia"],
-  ["Porównanie", Columns2, "Porównanie pakietów"],
-  ["Grupy", Layers, "Grupy pakietów"],
-  ["Aktualizacje", Download, "Aktualizacje"],
-  ["Historia", History, "Historia"],
-] as const;
 type Panel =
   | { kind: "device" | "group"; name?: string }
   | { kind: "revision" | "conflict"; profiles: Profiles; id: number }
@@ -57,10 +51,32 @@ type Panel =
   | { kind: "json" }
   | { kind: "bulk" };
 function message(e: unknown) {
-  return e instanceof Error ? e.message : "Żądanie nie powiodło się.";
+  return e instanceof Error
+    ? e.message
+    : t("Żądanie nie powiodło się.", "Request failed.");
 }
 
 function App() {
+  const [lang, change] = useState(language);
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.title =
+      "PackMesh · " + t("Panel administracyjny", "Admin dashboard");
+  }, [lang]);
+  const picker = (
+    <select
+      className="language"
+      aria-label={t("Język", "Language")}
+      value={lang}
+      onChange={(e) => {
+        setLanguage(e.target.value === "en" ? "en" : "pl");
+        change(language());
+      }}
+    >
+      <option value="pl">PL</option>
+      <option value="en">EN</option>
+    </select>
+  );
   const [view, setView] = useState<Fleet | "pending" | "login" | "error">(
     "pending",
   );
@@ -77,28 +93,73 @@ function App() {
       });
   }, [client]);
   if (typeof view === "object")
-    return <Dashboard initial={view} client={client} logout={logout} />;
+    return (
+      <Dashboard
+        picker={picker}
+        initial={view}
+        client={client}
+        logout={logout}
+      />
+    );
   return (
     <main className="login">
       <section className="box">
+        {picker}
         {brand}
-        <h1>Panel administracyjny</h1>
+        <h1>{t("Panel administracyjny", "Admin dashboard")}</h1>
         {view === "pending" ? (
-          <p role="status">Sprawdzanie sesji…</p>
+          <p role="status">{t("Sprawdzanie sesji…", "Checking session…")}</p>
         ) : view === "error" ? (
           <>
             <p role="alert">{error}</p>
             <button className="outline" onClick={() => location.reload()}>
-              Spróbuj ponownie
+              {t("Spróbuj ponownie", "Try again")}
             </button>
           </>
         ) : (
           <a className="primary" href="/auth/login">
-            Zaloguj przez OIDC
+            {t("Zaloguj przez OIDC", "Sign in with OIDC")}
           </a>
         )}
       </section>
     </main>
+  );
+}
+function PairCommand({ name }: { name: string }) {
+  const [copied, setCopied] = useState<boolean>();
+  const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
+  const command = `packmesh-agent provision ${quote(window.location.origin)} ${quote(name)}`;
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  }
+  return (
+    <>
+      <p>
+        {t(
+          "Na urządzeniu z zainstalowanym agentem wklej polecenie bez sudo. Agent sparuje urządzenie i wyśle pierwszy raport z nazwą hosta, bez instalowania pakietów.",
+          "On the device with the agent installed, paste this command without sudo. It pairs the device and sends the first report with the hostname without installing packages.",
+        )}
+      </p>
+      <code className="apply-command">{command}</code>
+      <button className="outline" onClick={copy}>
+        {copied
+          ? t("Skopiowano", "Copied")
+          : t("Kopiuj polecenie", "Copy command")}
+      </button>
+      {copied === false && (
+        <p role="status">
+          {t(
+            "Zaznacz i skopiuj polecenie ręcznie.",
+            "Select and copy the command manually.",
+          )}
+        </p>
+      )}
+    </>
   );
 }
 function Modal({
@@ -131,7 +192,7 @@ function Modal({
       <button
         className="close"
         disabled={busy}
-        aria-label="Zamknij"
+        aria-label={t("Zamknij", "Close")}
         onClick={close}
       >
         ×
@@ -141,14 +202,27 @@ function Modal({
   );
 }
 function Dashboard({
+  picker,
   client,
   initial,
   logout,
 }: {
   client: ReturnType<typeof api>;
+  picker: ReactNode;
   initial: Fleet;
   logout: () => void;
 }) {
+  const pages = [
+    [t("Przegląd", "Overview"), LayoutDashboard, t("Urządzenia", "Devices")],
+    [
+      t("Porównanie", "Compare"),
+      Columns2,
+      t("Porównanie pakietów", "Package comparison"),
+    ],
+    [t("Grupy", "Groups"), Layers, t("Grupy pakietów", "Package groups")],
+    [t("Aktualizacje", "Updates"), Download, t("Aktualizacje", "Updates")],
+    [t("Historia", "History"), History, t("Historia", "History")],
+  ] as const;
   const [fleet, setFleet] = useState(initial),
     [page, setPage] = useState(0);
   const [panel, setPanel] = useState<Panel>(),
@@ -158,6 +232,12 @@ function Dashboard({
   const [inventory, setInventory] = useState(false);
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState("All");
+  const lang = language();
+  useEffect(() => {
+    setFilter("All");
+    setNotice("");
+    setError("");
+  }, [lang]);
   const { revision, devices, history, admin } = fleet;
   const [deferred, setDeferred] = useState(false);
   const [stale, setStale] = useState(false);
@@ -267,7 +347,12 @@ function Dashboard({
     try {
       await refresh();
     } catch {
-      setError("Zmiana zapisana, ale dane są nieaktualne. Odśwież widok.");
+      setError(
+        t(
+          "Zmiana zapisana, ale dane są nieaktualne. Odśwież widok.",
+          "Change saved, but the data is stale. Refresh the page.",
+        ),
+      );
     }
   }
   function publish(getDraft: () => Profiles) {
@@ -278,7 +363,12 @@ function Dashboard({
       if (warning && !confirm(warning)) return;
       try {
         const result = await client.publish(revision, draft);
-        await finish(`Opublikowano rewizję #${result.revision}.`);
+        await finish(
+          t(
+            `Opublikowano rewizję #${result.revision}.`,
+            `Published revision #${result.revision}.`,
+          ),
+        );
       } catch (e) {
         if (!(e instanceof Conflict)) throw e;
         open({ kind: "conflict", profiles: draft, id: revision });
@@ -288,15 +378,22 @@ function Dashboard({
   }
   const feedback = (
     <>
-      {busy && <p role="status">Przetwarzanie…</p>}
+      {busy && <p role="status">{t("Przetwarzanie…", "Processing…")}</p>}
       {error && <p role="alert">{error}</p>}
       {stale && (
-        <p role="status">Nie udało się odświeżyć danych. Ponowię próbę.</p>
+        <p role="status">
+          {t(
+            "Nie udało się odświeżyć danych. Ponowię próbę.",
+            "Refresh failed. Retrying shortly.",
+          )}
+        </p>
       )}
       {deferred && (
         <p role="status">
-          Nowsza wersja profilu pojawi się po zamknięciu okna. Twoje zmiany nie
-          zostały nadpisane.
+          {t(
+            "Nowsza wersja profilu pojawi się po zamknięciu okna. Twoje zmiany nie zostały nadpisane.",
+            "A newer profile will appear when you close this dialog. Your changes have not been overwritten.",
+          )}
         </p>
       )}
       {notice && <p role="status">{notice}</p>}
@@ -332,16 +429,20 @@ function Dashboard({
         <div className="bar">
           {brand}
           <div className="server-version">
-            Serwer v{fleet.server_version} · Rewizja #{revision}
+            {t("Serwer v", "Server v")}
+            {fleet.server_version} · {t("Rewizja #", "Revision #")}
+            {revision}
           </div>
           <div className="identity" title={fleet.user}>
-            {fleet.user} <small>{admin ? "Administrator" : "Obserwator"}</small>
+            {fleet.user}{" "}
+            <small>{admin ? "Administrator" : t("Obserwator", "Viewer")}</small>
           </div>
           <div className="flex actionsBar">
+            {picker}
             {admin && (
               <button
-                title="Edytor JSON"
-                aria-label="Edytor JSON"
+                title={t("Edytor JSON", "JSON editor")}
+                aria-label={t("Edytor JSON", "JSON editor")}
                 disabled={busy}
                 onClick={() => open({ kind: "json" })}
               >
@@ -349,16 +450,16 @@ function Dashboard({
               </button>
             )}
             <button
-              title="Odśwież"
-              aria-label="Odśwież"
+              title={t("Odśwież", "Refresh")}
+              aria-label={t("Odśwież", "Refresh")}
               disabled={busy}
               onClick={() => run(refresh)}
             >
               <RefreshCw />
             </button>
             <button
-              title={`Wyloguj: ${fleet.user}`}
-              aria-label="Wyloguj"
+              title={t(`Wyloguj: ${fleet.user}`, `Sign out: ${fleet.user}`)}
+              aria-label={t("Wyloguj", "Sign out")}
               disabled={busy}
               onClick={() =>
                 run(async () => {
@@ -371,7 +472,7 @@ function Dashboard({
             </button>
           </div>
         </div>
-        <nav aria-label="Widoki">{nav}</nav>
+        <nav aria-label={t("Widoki", "Views")}>{nav}</nav>
       </header>
       <main aria-busy={busy}>
         <div className="title">
@@ -379,14 +480,16 @@ function Dashboard({
             <h1>{pages[page][2]}</h1>
             {page === 0 && (
               <p>
-                Wszystkie: {devices.length} · Online:{" "}
+                {t("Wszystkie:", "Total:")} {devices.length} · Online:{" "}
                 {devices.filter((d) => d.connection === "online").length}
               </p>
             )}
             {page === 1 && (
               <p>
-                Tylko pakiety zarządzane. Stan nieznany oznacza brak aktualnych
-                danych.
+                {t(
+                  "Tylko pakiety zarządzane. Stan nieznany oznacza brak aktualnych danych.",
+                  "Managed packages only. Unknown means there is no current data.",
+                )}
               </p>
             )}
           </div>
@@ -398,7 +501,7 @@ function Dashboard({
                   disabled={busy}
                   onClick={() => open({ kind: "bulk" })}
                 >
-                  <ListChecks /> Zmień wiele
+                  <ListChecks /> {t("Zmień wiele", "Bulk edit")}
                 </button>
               )}
               <button
@@ -406,7 +509,7 @@ function Dashboard({
                 disabled={busy}
                 onClick={() => open({ kind: "device" })}
               >
-                <Plus /> Dodaj urządzenie
+                <Plus /> {t("Dodaj urządzenie", "Add device")}
               </button>
             </div>
           )}
@@ -417,7 +520,7 @@ function Dashboard({
               onClick={() => open({ kind: "group" })}
             >
               <Plus />
-              Dodaj grupę
+              {t("Dodaj grupę", "Add group")}
             </button>
           )}
         </div>
@@ -429,18 +532,23 @@ function Dashboard({
               <Search />
               <input
                 type="search"
-                aria-label="Szukaj urządzenia"
-                placeholder="Urządzenie, grupa lub brakujący pakiet"
+                aria-label={t("Szukaj urządzenia", "Search devices")}
+                placeholder={t(
+                  "Urządzenie, grupa lub brakujący pakiet",
+                  "Device, group or missing package",
+                )}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
             <select
-              aria-label="Stan urządzenia"
+              aria-label={t("Stan urządzenia", "Device status")}
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
             >
-              <option value="All">Wszystkie stany</option>
+              <option value="All">
+                {t("Wszystkie stany", "All statuses")}
+              </option>
               {[...new Set(devices.map((d) => status(d, revision)))].map(
                 (s) => (
                   <option key={s}>{s}</option>
@@ -450,15 +558,17 @@ function Dashboard({
           </div>
         )}
         {page < 2 && !devices.length && (
-          <section className="box empty">Brak urządzeń.</section>
+          <section className="box empty">
+            {t("Brak urządzeń.", "No devices.")}
+          </section>
         )}
         {page === 0 && !!devices.length && (
           <div className="cards box">
             <div className="columns" aria-hidden="true">
-              <span>Urządzenie</span>
-              <span>Połączenie</span>
-              <span>Tryb i grupy</span>
-              <span>Pakiety w profilu</span>
+              <span>{t("Urządzenie", "Device")}</span>
+              <span>{t("Połączenie", "Connection")}</span>
+              <span>{t("Tryb i grupy", "Mode and groups")}</span>
+              <span>{t("Pakiety w profilu", "Profile packages")}</span>
             </div>
             {visible.map((d) => (
               <Card
@@ -470,7 +580,9 @@ function Dashboard({
               />
             ))}
             {!visible.length && (
-              <button onClick={reset}>Brak wyników. Wyczyść filtry</button>
+              <button onClick={reset}>
+                {t("Brak wyników. Wyczyść filtry", "No results. Clear filters")}
+              </button>
             )}
           </div>
         )}
@@ -483,10 +595,12 @@ function Dashboard({
               <div className="spread group" key={name}>
                 <div className="grow">
                   <b>{name}</b>
-                  <code>{packages.join(" · ") || "Brak pakietów"}</code>
+                  <code>
+                    {packages.join(" · ") || t("Brak pakietów", "No packages")}
+                  </code>
                 </div>
                 <span className="muted">
-                  Urządzenia:{" "}
+                  {t("Urządzenia:", "Devices:")}{" "}
                   {
                     devices.filter((d) =>
                       profiles.devices[d.name].groups.includes(name),
@@ -499,13 +613,13 @@ function Dashboard({
                     disabled={busy}
                     onClick={() => open({ kind: "group", name })}
                   >
-                    Edytuj
+                    {t("Edytuj", "Edit")}
                   </button>
                 )}
               </div>
             ))}
             {!Object.keys(profiles.groups).length && (
-              <p className="empty">Brak grup.</p>
+              <p className="empty">{t("Brak grup.", "No groups.")}</p>
             )}
           </section>
         )}
@@ -514,41 +628,48 @@ function Dashboard({
             <Reports fleet={fleet} />
             <section className="box">
               <div className="boxhead">
-                <h2>Ostatnie operacje</h2>
+                <h2>{t("Ostatnie operacje", "Recent operations")}</h2>
               </div>
               {!fleet.operations.length && (
-                <p className="empty">Brak operacji.</p>
+                <p className="empty">{t("Brak operacji.", "No operations.")}</p>
               )}
               {fleet.operations.map((op) => (
                 <div key={op.id} className="group">
                   <strong>
-                    #{op.id} · {op.device ?? "Flota"} · {op.action} ·{" "}
-                    {results[op.result]}
+                    #{op.id} · {op.device ?? t("Flota", "Fleet")} · {op.action}{" "}
+                    · {results[op.result]}
                   </strong>
                   <div>
                     {op.actor} ·{" "}
-                    {new Date(op.requested_at).toLocaleString("pl-PL")}
+                    {new Date(op.requested_at).toLocaleString(locale())}
                     {op.started_at &&
-                      ` · Start: ${new Date(op.started_at).toLocaleString("pl-PL")}`}
+                      ` · Start: ${new Date(op.started_at).toLocaleString(locale())}`}
                     {op.finished_at &&
-                      ` · Koniec: ${new Date(op.finished_at).toLocaleString("pl-PL")}`}
+                      ` · ${t("Koniec", "End")}: ${new Date(op.finished_at).toLocaleString(locale())}`}
                   </div>
                 </div>
               ))}
             </section>
             <section className="box">
               <div className="boxhead">
-                <h2>Rewizje profili</h2>
+                <h2>{t("Rewizje profili", "Profile revisions")}</h2>
               </div>
               {revision === 0 ? (
-                <p className="empty">Brak opublikowanych rewizji.</p>
+                <p className="empty">
+                  {t("Brak opublikowanych rewizji.", "No published revisions.")}
+                </p>
               ) : (
                 [...new Set([revision, ...history])]
                   .sort((a, b) => b - a)
                   .map((id) => (
                     <div key={id} className="row group">
-                      <strong className="grow">Rewizja #{id}</strong>
-                      {id === revision && <span>Aktualna</span>}
+                      <strong className="grow">
+                        {t("Rewizja #", "Revision #")}
+                        {id}
+                      </strong>
+                      {id === revision && (
+                        <span>{t("Aktualna", "Current")}</span>
+                      )}
                       <button
                         disabled={busy}
                         onClick={() =>
@@ -561,7 +682,8 @@ function Dashboard({
                           )
                         }
                       >
-                        Zobacz #{id}
+                        {t("Zobacz #", "View #")}
+                        {id}
                       </button>
                     </div>
                   ))
@@ -582,7 +704,10 @@ function Dashboard({
               <>
                 <h2 id="title">{selected.name}</h2>
                 <div className="tabs device-tabs">
-                  {["Profil", "Zainstalowane pakiety"].map((label, i) => (
+                  {[
+                    t("Profil", "Profile"),
+                    t("Zainstalowane pakiety", "Installed packages"),
+                  ].map((label, i) => (
                     <button
                       key={label}
                       aria-pressed={inventory === !!i}
@@ -597,7 +722,12 @@ function Dashboard({
                   ))}
                 </div>
                 {inventory && !selected.paired && (
-                  <p>Najpierw sparuj urządzenie w zakładce Profil.</p>
+                  <p>
+                    {t(
+                      "Najpierw sparuj urządzenie w zakładce Profil.",
+                      "Pair the device in the Profile tab first.",
+                    )}
+                  </p>
                 )}
                 {inventory && selected.paired && (
                   <Inventory
@@ -611,7 +741,8 @@ function Dashboard({
                   <DeviceSummary device={selected} fleet={fleet} />
                   {selected.operation && (
                     <p role="status">
-                      Synchronizacja #{selected.operation.id} ·{" "}
+                      {t("Synchronizacja #", "Sync #")}
+                      {selected.operation.id} ·{" "}
                       {results[selected.operation.result]}
                     </p>
                   )}
@@ -627,11 +758,13 @@ function Dashboard({
                           onClick={() =>
                             run(async () => {
                               const id = await client.sync(selected.name);
-                              setNotice(`Synchronizacja #${id}.`);
+                              setNotice(
+                                t(`Synchronizacja #${id}.`, `Sync #${id}.`),
+                              );
                             })
                           }
                         >
-                          Synchronizuj teraz
+                          {t("Synchronizuj teraz", "Sync now")}
                         </button>
                       )}
                       <button
@@ -645,25 +778,31 @@ function Dashboard({
                           )
                         }
                       >
-                        Wygeneruj kod
+                        {t("Wygeneruj kod", "Generate code")}
                       </button>
                       <button
                         className="danger"
                         onClick={() => {
                           if (
                             confirm(
-                              `Cofnąć dostęp dla ${selected.name}? Profil pozostanie.`,
+                              t(
+                                `Cofnąć dostęp dla ${selected.name}? Profil pozostanie.`,
+                                `Revoke access for ${selected.name}? The profile will be kept.`,
+                              ),
                             )
                           )
                             run(async () => {
                               await client.revoke(selected.name);
                               await finish(
-                                `Cofnięto dostęp dla ${selected.name}.`,
+                                t(
+                                  `Cofnięto dostęp dla ${selected.name}.`,
+                                  `Access revoked for ${selected.name}.`,
+                                ),
                               );
                             });
                         }}
                       >
-                        Cofnij dostęp
+                        {t("Cofnij dostęp", "Revoke access")}
                       </button>
                     </div>
                   )}
@@ -690,32 +829,48 @@ function Dashboard({
               )}
             {admin && panel.kind === "code" && (
               <>
-                <h2 id="title">Parowanie: {panel.name}</h2>
-                <p>Nowa maszyna: sparuj i wyślij pierwszy raport z nazwą hosta, bez instalowania pakietów.</p>
-                <code className="apply-command">packmesh-agent provision {window.location.origin} {panel.name}</code>
-                <p>Odśwież widok, sprawdź dopasowane grupy i plan. Wybierz tryb ręczny i opublikuj profil.</p>
+                <h2 id="title">
+                  {t("Parowanie:", "Pairing:")} {panel.name}
+                </h2>
+                <PairCommand name={panel.name} />
                 <p>
-                  Wpisz jednorazowy kod na urządzeniu w ciągu 10 minut. Użycie
-                  kodu unieważni poprzedni token urządzenia.
+                  {t(
+                    "Wpisz kod w terminalu w ciągu 10 minut. Użycie kodu unieważni poprzedni token urządzenia.",
+                    "Enter the code in the terminal within 10 minutes. Using it invalidates the previous device token.",
+                  )}
                 </p>
                 <pre className="code">{panel.code}</pre>
-                <p>Zamknij okno, aby ukryć kod. Po sparowaniu odśwież widok.</p>
+                <p>
+                  {t(
+                    "Zamknij okno, aby ukryć kod. Po sparowaniu odśwież widok.",
+                    "Close the dialog to hide the code. Refresh after pairing.",
+                  )}
+                </p>
               </>
             )}
             {panel.kind === "conflict" && (
               <>
-                <h2 id="title">Konflikt rewizji</h2>
+                <h2 id="title">{t("Konflikt rewizji", "Revision conflict")}</h2>
                 <p>
-                  Nie opublikowano zmian opartych na rewizji #{panel.id}.
-                  Skopiuj projekt i porównaj go z aktualnymi profilami przed
-                  ponowną próbą.
+                  {t(
+                    "Nie opublikowano zmian opartych na rewizji #",
+                    "Changes were not published for revision #",
+                  )}
+                  {panel.id}.
+                  {t(
+                    "Skopiuj projekt i porównaj go z aktualnymi profilami przed ponowną próbą.",
+                    "Copy your draft and compare it with current profiles before trying again.",
+                  )}
                 </p>
                 <pre>{JSON.stringify(panel.profiles, null, 2)}</pre>
               </>
             )}
             {panel.kind === "revision" && (
               <>
-                <h2 id="title">Rewizja #{panel.id}</h2>
+                <h2 id="title">
+                  {t("Rewizja #", "Revision #")}
+                  {panel.id}
+                </h2>
                 <pre>{JSON.stringify(panel.profiles, null, 2)}</pre>
                 {admin && panel.id !== revision && (
                   <button
@@ -723,13 +878,19 @@ function Dashboard({
                     onClick={() => {
                       if (
                         confirm(
-                          `Zastąpić wszystkie profile i pliki rewizją #${panel.id}? Pominięte urządzenia stracą dostęp.`,
+                          t(
+                            `Zastąpić wszystkie profile i pliki rewizją #${panel.id}? Pominięte urządzenia stracą dostęp.`,
+                            `Replace all profiles and files with revision #${panel.id}? Omitted devices will lose access.`,
+                          ),
                         )
                       )
                         publish(() => panel.profiles);
                     }}
                   >
-                    Przywróć jako nową rewizję
+                    {t(
+                      "Przywróć jako nową rewizję",
+                      "Restore as a new revision",
+                    )}
                   </button>
                 )}
               </>

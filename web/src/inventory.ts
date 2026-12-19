@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import { aptName, resolvePackage, type Device, type Profiles } from "./profiles.ts";
 export type Installed = {
   name: string;
@@ -51,9 +52,9 @@ function identifier({ name, source }: Installed, allowAur: boolean) {
     name.includes(":") ||
     !["pacman", "foreign", "flatpak"].includes(source)
   )
-    throw Error("Nieprawidłowy pakiet w raporcie.");
+    throw Error(t("Nieprawidłowy pakiet w raporcie.", "Invalid package in the report."));
   if (source === "foreign" && !allowAur)
-    throw Error("Potwierdź użycie AUR dla pakietów obcych.");
+    throw Error(t("Potwierdź użycie AUR dla pakietów obcych.", "Confirm use of the AUR for foreign packages."));
   return source === "pacman"
     ? name
     : source === "foreign"
@@ -72,10 +73,10 @@ export function stage(
   const ids = [...new Set(items.map((item) => identifier(item, allowAur)))];
   const draft = structuredClone(profiles);
   const isDevice = target.kind === "device";
-  if (!name.trim()) throw Error("Podaj nazwę grupy.");
+  if (!name.trim()) throw Error(t("Podaj nazwę grupy.", "Enter a group name."));
   const exists = Object.hasOwn(isDevice ? draft.devices : draft.groups, name);
   if (target.kind === "new" ? exists : !exists)
-    throw Error(exists ? "Grupa już istnieje." : "Nieznany cel.");
+    throw Error(exists ? t("Grupa już istnieje.", "The group already exists.") : t("Nieznany cel.", "Unknown destination."));
   const previous = isDevice
     ? (draft.devices[name].include ?? [])
     : exists
@@ -83,11 +84,12 @@ export function stage(
       : [];
   const existing = new Set(previous);
   const added = ids.filter((id) => !existing.has(id));
-  if (!added.length) throw Error("Brak nowych pakietów do dodania.");
+  if (!added.length) throw Error(t("Brak nowych pakietów do dodania.", "No new packages to add."));
   const affected = Object.keys(draft.devices).filter((id) =>
     isDevice ? id === name : draft.devices[id].groups.includes(name),
   );
-  const changes: string[] = [], exceptions: string[] = [];
+  const changes: { id: string; pkg: string; resolved: string | null }[] = [];
+  const exceptions: string[] = [];
   const platforms = new Map(devices.map(d => [d.name, d.platform]));
   for (const id of affected) {
     const excluded = new Set(draft.devices[id].exclude);
@@ -95,17 +97,23 @@ export function stage(
       const resolved = resolvePackage(draft, pkg, platforms.get(id));
       if (excluded.has(pkg)) exceptions.push(`${id}: ${pkg}`);
       else if (resolved && excluded.has(resolved)) exceptions.push(`${id}: ${pkg} → ${resolved}`);
-      else if (resolved !== pkg) changes.push(`${id}: ${pkg} → ${resolved ?? "pominięto"}`);
+      else if (resolved !== pkg) changes.push({ id, pkg, resolved });
     }
   }
   if (isDevice && exceptions.length)
     throw Error(
-      `Wykluczenia: ${exceptions.join(", ")}. Zmień wybór lub edytuj profil.`,
+      t(`Wykluczenia: ${exceptions.join(", ")}. Zmień wybór lub edytuj profil.`, `Exclusions: ${exceptions.join(", ")}. Change your selection or edit the profile.`),
     );
   const updated = [...previous, ...added];
   if (isDevice) draft.devices[name].include = updated;
   else draft.groups = { ...draft.groups, [name]: updated };
-  return { draft, added, affected, changes, exceptions };
+  return {
+    draft, added, affected, exceptions,
+    get changes() {
+      return changes.map(({ id, pkg, resolved }) =>
+        `${id}: ${pkg} → ${resolved ?? t("pominięto", "skipped")}`);
+    },
+  };
 }
 
 export function explicitSelection(items: Installed[], peer?: Installed[]) {

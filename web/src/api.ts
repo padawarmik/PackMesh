@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 import type { Report } from "./inventory";
 import type { Device, Fleet, Profiles } from "./profiles";
 export type Rollout = {
@@ -28,16 +29,18 @@ export function api(onUnauthorized?: () => void) {
       signal: AbortSignal.timeout(20000),
     });
     if (response.status === 409)
-      throw new Conflict("Konflikt rewizji. Odśwież widok.");
+      throw new Conflict(t("Konflikt rewizji. Odśwież widok.", "Revision conflict. Refresh the page."));
     if (response.status === 401) {
       onUnauthorized?.();
-      throw Error("Sesja wygasła.");
+      throw Error(t("Sesja wygasła.", "Session expired."));
     }
-    if (response.status === 403) throw Error("Brak uprawnień.");
-    if (!response.ok)
-      throw Error(
-        `Błąd żądania (${response.status}). ${response.status === 400 || response.status === 422 ? "Sprawdź nazwy, składnię pakietów i identyfikatory plików." : "Odśwież i spróbuj ponownie."}`,
-      );
+    if (response.status === 403) throw Error(t("Brak uprawnień.", "Access denied."));
+    if (!response.ok) {
+      const hint = response.status === 400 || response.status === 422
+        ? t("Sprawdź nazwy, składnię pakietów i identyfikatory plików.", "Check names, package syntax and file IDs.")
+        : t("Odśwież i spróbuj ponownie.", "Refresh the page and try again.");
+      throw Error(`${t("Błąd żądania", "Request failed")} (${response.status}). ${hint}`);
+    }
     return response.status === 204 ? (undefined as T) : response.json();
   }
   return {
@@ -75,40 +78,40 @@ export type Catalog = { arch: CatalogItem[] | null; flathub: CatalogItem[] | nul
 type Period = { starts: number; ends: number };
 
 export function rolloutBlock(d: Device, profiles: Profiles, now: number, key?: string | null) {
-  if (!d.paired) return "Urządzenie niesparowane";
-  if (profiles.devices[d.name]?.mode !== "auto") return "Wymagany tryb Auto";
+  if (!d.paired) return t("Urządzenie niesparowane", "Device not paired");
+  if (profiles.devices[d.name]?.mode !== "auto") return t("Wymagany tryb Auto", "Auto mode required");
   const w = d.maintenance;
-  if (w === undefined) return "Nieznane okno — sprawdź wersję i raport agenta";
-  if (!w) return "Na urządzeniu włącz zarządzanie centralne lub zatwierdź termin na pełną aktualizację systemu";
+  if (w === undefined) return t("Nieznane okno — sprawdź wersję i raport agenta", "Unknown maintenance window — check the agent version and report");
+  if (!w) return t("Na urządzeniu włącz zarządzanie centralne lub zatwierdź termin na pełną aktualizację systemu", "On the device, enable central management or approve a maintenance window for a full system upgrade");
   if ("public_key" in w) {
     if (!key || key.toLowerCase() !== w.public_key.toLowerCase() || w.device !== d.name)
-      return "Sprawdź klucz serwera i identyfikator urządzenia";
+      return t("Sprawdź klucz serwera i identyfikator urządzenia", "Check the server key and device ID");
     return;
   }
   if (!Number.isSafeInteger(w.starts) || !Number.isSafeInteger(w.ends) ||
       w.starts < 0 || w.ends <= w.starts || w.ends > 8640000000000)
-    return "Nieprawidłowe okno";
-  if (w.ends <= now) return "Okno wygasło";
+    return t("Nieprawidłowe okno", "Invalid maintenance window");
+  if (w.ends <= now) return t("Okno wygasło", "Maintenance window expired");
 }
 
 // Reported windows are a preflight check only. The installer enforces local policy.
 export function rolloutPlan(fleet: Fleet, devices: string[], now: number, period?: Period) {
   if (!devices.length || devices.length > 256 || new Set(devices).size !== devices.length)
-    throw Error("Wybierz od 1 do 256 różnych urządzeń.");
+    throw Error(t("Wybierz od 1 do 256 różnych urządzeń.", "Select 1 to 256 distinct devices."));
   const starts = period ? period.starts : now;
   let ends = period ? period.ends : now + 86400;
   if (!Number.isSafeInteger(starts) || !Number.isSafeInteger(ends) || starts < now ||
       ends <= starts || ends - starts > 86400)
-    throw Error("Wybierz przyszłe okno o długości do 24 godzin.");
+    throw Error(t("Wybierz przyszłe okno o długości do 24 godzin.", "Choose a future maintenance window of up to 24 hours."));
   for (const name of devices) {
     const d = fleet.devices.find((item) => item.name === name);
-    if (!d) throw Error(`Nie znaleziono urządzenia: ${name}`);
+    if (!d) throw Error(`${t("Nie znaleziono urządzenia", "Device not found")}: ${name}`);
     const reason = rolloutBlock(d, fleet.profiles, now, fleet.rollout_key);
     const w = d.maintenance;
     if (reason || !w) throw Error(`${name}: ${reason}`);
     if ("public_key" in w) continue;
     if (starts < w.starts || (period && ends > w.ends))
-      throw Error(`${name}: termin poza lokalnym oknem serwisowym.`);
+      throw Error(`${name}: ${t("termin poza lokalnym oknem serwisowym.", "outside the local maintenance window.")}`);
     ends = Math.min(ends, w.ends);
   }
   return { devices, starts, ends };

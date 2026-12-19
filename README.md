@@ -75,6 +75,13 @@ sudo pacman -U ./packmesh-agent-0.1.1-1-x86_64.pkg.tar.zst
 
 ### 3. Pair and check the first report
 
+Choose PL or EN on the sign-in screen or dashboard. The browser remembers your choice.
+The new device form preselects automatic agent updates (Arch only). Existing
+profiles retain their settings. For an installed agent, copy the provision command
+beside the pairing code and enter the code separately when prompted. This sends
+a first report but does not enable scheduled syncs. If using the setup wizard,
+enter the code there instead.
+
 In the dashboard, assign groups to your device, publish the profile and generate
 a one-time code (valid for 10 minutes). Run the wizard **without sudo** and enter
 the HTTPS server URL, exact device ID and code when prompted.

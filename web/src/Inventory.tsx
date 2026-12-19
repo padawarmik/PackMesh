@@ -1,3 +1,4 @@
+import { t, locale } from "./i18n.ts";
 import { useEffect, useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import { validate, type Fleet, type Profiles } from "./profiles";
@@ -17,12 +18,12 @@ type Props = {
   load: (name: string) => Promise<Report>;
   publish: (draft: () => Profiles) => void;
 };
-const sources = {
+const sources = () => ({
   apt: "APT · Debian / Ubuntu",
   pacman: "Pacman",
-  foreign: "Obce (AUR lub lokalne)",
-  flatpak: "Flatpak użytkownika",
-};
+  foreign: t("Obce (AUR lub lokalne)", "Foreign (AUR or local)"),
+  flatpak: t("Flatpak użytkownika", "User Flatpak"),
+});
 
 function useReport(name: string, load: Props["load"], seen?: number | null) {
   const [result, setResult] = useState<{ name: string; report?: Report }>();
@@ -48,16 +49,19 @@ function Summary({ name, report }: { name: string; report: Report }) {
     <p>
       <strong>{name}</strong> ·{" "}
       {report.inventory === null
-        ? "Brak danych"
-        : `Pakiety: ${report.inventory.length}`}{" "}
-      · Ostatni kontakt:{" "}
+        ? t("Brak danych", "No data")
+        : t(`Pakiety: ${report.inventory.length}`, `Packages: ${report.inventory.length}`)}{" "}
+      · {t("Ostatni kontakt:", "Last seen:")}{" "}
       {report.last_seen === null
-        ? "nigdy"
-        : new Date(report.last_seen * 1000).toLocaleString("pl-PL")}
+        ? t("nigdy", "never")
+        : new Date(report.last_seen * 1000).toLocaleString(locale())}
       {report.inventory === null && (
         <>
           <br />
-          Sprawdź, czy agent ma wersję 0.2.0 lub nowszą i czy ostatnia synchronizacja się powiodła.
+          {t(
+            "Sprawdź, czy agent ma wersję 0.2.0 lub nowszą i czy ostatnia synchronizacja się powiodła.",
+            "Check that the agent is version 0.2.0 or later and that the last sync succeeded.",
+          )}
         </>
       )}
     </p>
@@ -67,14 +71,14 @@ function Version({ item, report }: { item?: Installed; report: Report }) {
   return item ? (
     <span>
       <code>{item.version || "—"}</code>
-      {item.update && <small>Aktualizacja: {item.update}</small>}
-      {item.vulnerable && <small className="amber">Znana podatność</small>}
-      <small>{sources[item.source]} · {item.dependency ? "Zależność" : "Jawnie"}</small>
+      {item.update && <small>{t("Aktualizacja:", "Update:")} {item.update}</small>}
+      {item.vulnerable && <small className="amber">{t("Znana podatność", "Known vulnerability")}</small>}
+      <small>{sources()[item.source]} · {item.dependency ? t("Zależność", "Dependency") : t("Jawnie", "Explicit")}</small>
     </span>
   ) : report.inventory === null ? (
-    <span className="muted">Brak danych</span>
+    <span className="muted">{t("Brak danych", "No data")}</span>
   ) : (
-    <span className="amber">Brak</span>
+    <span className="amber">{t("Brak", "Missing")}</span>
   );
 }
 export function Inventory(props: Props) {
@@ -88,13 +92,13 @@ export function Inventory(props: Props) {
     <section className="inventory">
       {!!others.length && (
         <label className="row">
-          Porównaj z{" "}
+          {t("Porównaj z", "Compare with")}{" "}
           <select
-            aria-label="Porównaj z"
+            aria-label={t("Porównaj z", "Compare with")}
             value={peer}
             onChange={(e) => setPeer(e.target.value)}
           >
-            <option value="">Bez porównania</option>
+            <option value="">{t("Bez porównania", "No comparison")}</option>
             {others.map((d) => (
               <option key={d.name}>{d.name}</option>
             ))}
@@ -103,16 +107,16 @@ export function Inventory(props: Props) {
       )}
       {peer &&
         (!second ? (
-          <p role="status">Pobieranie porównania…</p>
+          <p role="status">{t("Pobieranie porównania…", "Loading comparison…")}</p>
         ) : (
           !second.report && (
-            <p role="alert">Nie udało się pobrać raportu dla {peer}.</p>
+            <p role="alert">{t("Nie udało się pobrać raportu dla", "Could not load the report for")} {peer}.</p>
           )
         ))}
       {!first ? (
-        <p role="status">Pobieranie raportu…</p>
+        <p role="status">{t("Pobieranie raportu…", "Loading report…")}</p>
       ) : !first.report ? (
-        <p role="alert">Nie udało się pobrać raportu. Otwórz kartę ponownie.</p>
+        <p role="alert">{t("Nie udało się pobrać raportu. Otwórz kartę ponownie.", "Could not load the report. Reopen the tab.")}</p>
       ) : (
         <Packages
           {...props}
@@ -162,16 +166,16 @@ function Packages({
           <button onClick={() => {
             setPreset(`device:${name}`);
             setSelection(explicitSelection(first.inventory!));
-          }}>Importuj wszystkie jawne do profilu</button>
+          }}>{t("Importuj wszystkie jawne do profilu", "Import all explicitly installed packages into the profile")}</button>
         )}
         {!!common?.size && (
           <button onClick={() => { setPreset("new"); setSelection(common); }}>
-            Zaproponuj grupę ze wspólnych jawnych ({common.size})
+            {t("Zaproponuj grupę ze wspólnych jawnych", "Suggest a group of shared explicitly installed packages")} ({common.size})
           </button>
         )}
       </div>
       {!rows.length ? (
-        first.inventory?.length === 0 && <p>Lista pakietów jest pusta.</p>
+        first.inventory?.length === 0 && <p>{t("Lista pakietów jest pusta.", "The package list is empty.")}</p>
       ) : (
         <>
           <div className="row" onChange={() => setLimit(100)}>
@@ -179,32 +183,32 @@ function Packages({
               <Search />
               <input
                 type="search"
-                aria-label="Szukaj w raporcie"
-                placeholder="Szukaj pakietu"
+                aria-label={t("Szukaj w raporcie", "Search report")}
+                placeholder={t("Szukaj pakietu", "Search packages")}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
             </div>
             <select
-              aria-label="Źródło"
+              aria-label={t("Źródło", "Source")}
               value={source}
               onChange={(e) => setSource(e.target.value)}
             >
-              <option value="">Wszystkie źródła</option>
-              {Object.entries(sources).map(([id, label]) => (
+              <option value="">{t("Wszystkie źródła", "All sources")}</option>
+              {Object.entries(sources()).map(([id, label]) => (
                 <option key={id} value={id}>
                   {label}
                 </option>
               ))}
             </select>
             <select
-              aria-label="Rodzaj instalacji"
+              aria-label={t("Rodzaj instalacji", "Installation type")}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
             >
-              <option value="">Wszystkie rodzaje</option>
-              <option value="direct">Instalowane jawnie</option>
-              <option value="dependency">Zależności</option>
+              <option value="">{t("Wszystkie rodzaje", "All types")}</option>
+              <option value="direct">{t("Instalowane jawnie", "Explicitly installed")}</option>
+              <option value="dependency">{t("Zależności", "Dependencies")}</option>
             </select>
             {comparable && (
               <label>
@@ -213,21 +217,23 @@ function Packages({
                   checked={diff}
                   onChange={(e) => setDiff(e.target.checked)}
                 />{" "}
-                Tylko różnice
+                {t("Tylko różnice", "Differences only")}
               </label>
             )}
           </div>
           <p>
-            Wyniki: {hits.length} z {rows.length} · Wybierasz pakiety z
-            urządzenia {name}.
+            {t(
+              `Wyniki: ${hits.length} z ${rows.length} · Wybierasz pakiety z urządzenia ${name}.`,
+              `Results: ${hits.length} of ${rows.length} · Selecting packages from ${name}.`,
+            )}
           </p>
           <div
             className="installed-list"
             key={JSON.stringify([source, reason, query, diff])}
           >
             <div className="installed-row muted">
-              <span>Pakiet i źródło</span>
-              <span>{second ? name : "Wersja"}</span>
+              <span>{t("Pakiet i źródło", "Package and source")}</span>
+              <span>{second ? name : t("Wersja", "Version")}</span>
               {second && <span>{peer}</span>}
             </div>
             {hits
@@ -239,7 +245,7 @@ function Packages({
                       type="checkbox"
                       disabled={!left || !fleet.admin}
                       checked={selection.has(key)}
-                      aria-label={`Wybierz ${item.name}`}
+                      aria-label={t(`Wybierz ${item.name}`, `Select ${item.name}`)}
                       onChange={(e) => {
                         const next = new Map(selection);
                         if (e.target.checked && left) next.set(key, left);
@@ -249,11 +255,11 @@ function Packages({
                     />
                     <span>
                       <code>{item.name}</code>
-                      {comparable && !left && <small>Brakujący na {name}</small>}
-                      {comparable && !right && <small>Dodatkowy na {name}</small>}
-                      {difference === "source" && <small>Różne źródła</small>}
+                      {comparable && !left && <small>{t("Brakujący na", "Missing on")} {name}</small>}
+                      {comparable && !right && <small>{t("Dodatkowy na", "Extra on")} {name}</small>}
+                      {difference === "source" && <small>{t("Różne źródła", "Different sources")}</small>}
                       {difference === "version" && (
-                        <small className="amber">Różne wersje</small>
+                        <small className="amber">{t("Różne wersje", "Different versions")}</small>
                       )}
                     </span>
                   </label>
@@ -261,10 +267,10 @@ function Packages({
                   {second && <Version item={right} report={second} />}
                 </div>
               ))}
-            {!hits.length && <p>Brak wyników.</p>}
+            {!hits.length && <p>{t("Brak wyników.", "No results.")}</p>}
             {hits.length > limit && (
               <button className="link" onClick={() => setLimit(limit + 100)}>
-                Pokaż więcej
+                {t("Pokaż więcej", "Show more")}
               </button>
             )}
           </div>
@@ -309,69 +315,71 @@ function Destination({
       : target.startsWith("group:")
         ? { kind: "group", name: target.slice(6) }
         : { kind: "device", name: target.slice(7) };
+  const changes = review?.changes ?? [];
   function preview() {
     try {
-      if (!target) throw Error("Wybierz cel.");
+      if (!target) throw Error(t("Wybierz cel.", "Select a destination."));
       const result = stage(profiles, destination, items, allowAur, fleet.devices);
       validate(result.draft);
       setReview(result);
       setError("");
     } catch (e) {
       setError(
-        e instanceof Error ? e.message : "Nie udało się przygotować zmian.",
+        e instanceof Error ? e.message : t("Nie udało się przygotować zmian.", "Could not prepare changes."),
       );
     }
   }
   return (
     <div className="destination">
       <div className="row">
-        <strong className="grow">Wybrano: {items.length}</strong>
+        <strong className="grow">{t("Wybrano:", "Selected:")} {items.length}</strong>
         <button className="link" onClick={clear}>
-          Wyczyść wybór
+          {t("Wyczyść wybór", "Clear selection")}
         </button>
       </div>
       {review ? (
         <>
           <strong>
             {destination.kind === "device"
-              ? "Dodatkowe pakiety urządzenia"
+              ? t("Dodatkowe pakiety urządzenia", "Additional device packages")
               : destination.kind === "new"
-                ? "Nowa grupa"
-                : "Grupa"}
+                ? t("Nowa grupa", "New group")
+                : t("Grupa", "Group")}
             : {destination.name}
           </strong>
           <p>
-            Do dodania: {review.added.length} · Rewizja bazowa #{fleet.revision}
+            {t("Do dodania:", "To add:")} {review.added.length} · {t("Rewizja bazowa", "Base revision")} #{fleet.revision}
           </p>
           <pre>{review.added.join("\n")}</pre>
           <p>
-            Urządzenia:{" "}
+            {t("Urządzenia:", "Devices:")}{" "}
             {review.affected.join(", ") ||
-              "brak — przypisz grupę w profilu urządzenia"}
+              t("brak — przypisz grupę w profilu urządzenia", "none — assign the group in a device profile")}
             .
           </p>
-          {!!review.changes.length && <details open>
-            <summary>Mapowania i pominięcia według platformy</summary>
-            <pre>{review.changes.join("\n")}</pre>
+          {!!changes.length && <details open>
+            <summary>{t("Mapowania i pominięcia według platformy", "Mappings and skipped packages by platform")}</summary>
+            <pre>{changes.join("\n")}</pre>
           </details>}
           {!!review.exceptions.length && (
             <p className="amber">
-              Wykluczenia zachowują pierwszeństwo:{" "}
+              {t("Wykluczenia zachowują pierwszeństwo:", "Exclusions still take precedence:")}{" "}
               {review.exceptions.join(", ")}
             </p>
           )}
           <p>
-            Po publikacji agent zastosuje tryb urządzenia. Tryb automatyczny
-            może instalować aplikacje z Flathub Verified dla użytkownika.
-            Wersje nie są przypinane.
+            {t(
+              "Po publikacji agent zastosuje tryb urządzenia. Tryb automatyczny może instalować aplikacje z Flathub Verified dla użytkownika. Wersje nie są przypinane.",
+              "After publication, the agent follows the device mode. Automatic mode can install verified Flathub apps for the user. Versions are not pinned.",
+            )}
           </p>
           <div className="row">
-            <button onClick={() => setReview(undefined)}>Wróć</button>
+            <button onClick={() => setReview(undefined)}>{t("Wróć", "Back")}</button>
             <button
               className="primary"
               onClick={() => publish(() => review.draft)}
             >
-              Opublikuj
+              {t("Opublikuj", "Publish")}
             </button>
           </div>
         </>
@@ -379,20 +387,20 @@ function Destination({
         <>
           <div className="row" onChange={() => setError("")}>
             <select
-              aria-label="Dodaj do"
+              aria-label={t("Dodaj do", "Add to")}
               value={target}
               onChange={(e) => setTarget(e.target.value)}
             >
-              <option value="">Dodaj do…</option>
-              <option value="new">Nowa grupa</option>
-              <optgroup label="Grupy">
+              <option value="">{t("Dodaj do…", "Add to…")}</option>
+              <option value="new">{t("Nowa grupa", "New group")}</option>
+              <optgroup label={t("Grupy", "Groups")}>
                 {Object.keys(profiles.groups).map((id) => (
                   <option key={id} value={`group:${id}`}>
                     {id}
                   </option>
                 ))}
               </optgroup>
-              <optgroup label="Urządzenia · dodatkowe pakiety">
+              <optgroup label={t("Urządzenia · dodatkowe pakiety", "Devices · additional packages")}>
                 {Object.keys(profiles.devices)
                   .filter((id) => id !== name || initialTarget === `device:${name}`)
                   .map((id) => (
@@ -404,28 +412,30 @@ function Destination({
             </select>
             {target === "new" && (
               <input
-                aria-label="Nazwa grupy"
-                placeholder="Nazwa grupy"
+                aria-label={t("Nazwa grupy", "Group name")}
+                placeholder={t("Nazwa grupy", "Group name")}
                 value={group}
                 onChange={(e) => setGroup(e.target.value)}
               />
             )}
             {!!foreign.length && (
               <label className="amber">
-                Pakiety obce mogą pochodzić z AUR lub być lokalne. Nie
-                sprawdzono ich dostępności w AUR:{" "}
+                {t(
+                  "Pakiety obce mogą pochodzić z AUR lub być lokalne. Nie sprawdzono ich dostępności w AUR:",
+                  "Foreign packages may be from the AUR or installed locally. Their availability in the AUR has not been checked:",
+                )}{" "}
                 {foreign.map((item) => item.name).join(", ")}.<br />
                 <input
                   type="checkbox"
-                  aria-label="Użyj prefiksu aur:"
+                  aria-label={t("Użyj prefiksu aur:", "Use the aur: prefix")}
                   checked={allowAur}
                   onChange={(e) => setAllowAur(e.target.checked)}
                 />{" "}
-                Użyj prefiksu <code>aur:</code> dla tych pakietów
+                {t("Użyj prefiksu", "Use the prefix")} <code>aur:</code> {t("dla tych pakietów", "for these packages")}
               </label>
             )}
             <button className="primary" onClick={preview}>
-              Sprawdź zmiany
+              {t("Sprawdź zmiany", "Review changes")}
             </button>
           </div>
           {error && <p role="alert">{error}</p>}

@@ -17,7 +17,17 @@ const [, , origin, home] = process.argv;
         await page.goto(login.headers().location + "&fixture=viewer");
       } else {
         await page.goto(origin);
+        await page.getByLabel("Język").selectOption("en", {timeout: 3000});
+        await page.getByText("Sign in with OIDC").waitFor();
         await page.locator(`a[href="/auth/login"]`).click();
+      }
+      if (!viewer) {
+        await page.getByRole("heading", {name:"Devices", exact:true}).waitFor();
+        await page.reload();
+        await page.getByLabel("Language").selectOption("pl");
+        await page.getByText("Dodaj urządzenie").click();
+        assert(await page.locator("input[name=auto_update]").isChecked());
+        await page.keyboard.press("Escape");
       }
       const laptop = page.locator(".card").filter({ hasText: "laptop" });
       await laptop.click();
@@ -77,6 +87,11 @@ const [, , origin, home] = process.argv;
         await reconnect;
         await page.getByText(/Synchronizacja #\d+ · Zakończono/).waitFor();
         assert.equal(await draft.inputValue(), "nano");
+        await page.getByText("Wygeneruj kod").click();
+        await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+        await page.getByText("Kopiuj polecenie").click();
+        await page.getByText("Skopiowano").waitFor();
+        assert(await page.evaluate(() => navigator.clipboard.readText()) === `packmesh-agent provision '${origin}' 'laptop'`);
       }
       await page.getByRole("button", { name: "Zamknij", exact: true }).click();
       await page.locator('nav [aria-label="Aktualizacje"]').click();
