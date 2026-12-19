@@ -3,20 +3,18 @@ import {
   Conflict, rolloutBlock, rolloutPlan, type api, type Rollout, type RolloutSummary,
 } from "./api";
 import { upgradeLabel, modeLabels, type Fleet } from "./profiles";
+import { t, locale } from "./i18n.ts";
 import "./Rollouts.css";
 
 type Client = ReturnType<typeof api>;
 const clock = () => Math.floor(Date.now() / 1000);
-const date = (seconds: number) => new Date(seconds * 1000).toLocaleString("pl-PL");
+const date = (seconds: number) => new Date(seconds * 1000).toLocaleString(locale());
 const range = ({ starts, ends }: { starts: number; ends: number }) =>
   `${date(starts)} – ${date(ends)}`;
 const wave = (index: number) => index === 0 ? 1 : index < 4 ? 2 : 3;
-const statuses: Record<string, string> = {
-  pending: "Oczekuje", running: "W toku", failed: "Błąd", success: "Sukces",
-  skipped: "Pominięto", expired: "Okno wygasło",
-};
 
 export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
+  const title = t("Pełna aktualizacja systemu", "Full system upgrade");
   const [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -32,19 +30,19 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
     try {
       const plan = rolloutPlan(fleet, selected, clock(), period);
       const order = selected.map((name, i) =>
-        `${i + 1}. ${name} · ${upgradeLabel(fleet.devices.find(d => d.name === name)?.platform)} · fala ${wave(i)}`);
+        `${i + 1}. ${name} · ${upgradeLabel(fleet.devices.find(d => d.name === name)?.platform)} · ${t("fala", "wave")} ${wave(i)}`);
       if (!window.confirm([
-        "Pełna aktualizacja systemu", range(plan), ...order,
-        "Instalator sprawdzi uprawnienia i termin. Potwierdzasz zlecenie?",
+        title, range(plan), ...order,
+        t("Instalator sprawdzi uprawnienia i termin. Potwierdzasz zlecenie?", "The installer will check permissions and timing. Confirm this rollout?"),
       ].join("\n"))) return;
       if (clock() >= plan.ends || (period && clock() > plan.starts))
-        throw Error("Termin minął. Wybierz nowe okno.");
+        throw Error(t("Termin minął. Wybierz nowe okno.", "The scheduled time has passed. Choose a new window."));
       setBusy(true);
       const { id } = await client.schedule(plan);
       setCreated(id);
       setSelected([]);
     } catch (e) {
-      setError(e instanceof Conflict ? "Inna aktualizacja jest w toku lub zaplanowana." : String(e));
+      setError(e instanceof Conflict ? t("Inna aktualizacja jest w toku lub zaplanowana.", "Another upgrade is in progress or scheduled.") : String(e));
     } finally {
       setBusy(false);
     }
@@ -53,28 +51,36 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
   return (
     <div className="rollout-page">
       {fleet.admin && <section className="box">
-        <h2>Pełna aktualizacja systemu</h2>
-        <p>Wybierz urządzenia w kolejności aktualizacji. Najpierw ruszy jedno, potem trzy,
-          następnie pozostałe. Błąd zatrzyma kolejne uruchomienia.</p>
-        <p>W trybie centralnym termin ustalasz tutaj. Urządzenia z lokalnym oknem można
-          aktualizować tylko w jego granicach.</p>
+        <h2>{title}</h2>
+        <p>{t(
+          "Wybierz urządzenia w kolejności aktualizacji. Najpierw ruszy jedno, potem trzy, następnie pozostałe. Błąd zatrzyma kolejne uruchomienia.",
+          "Select devices in upgrade order. The first device upgrades alone, followed by the next three, then the rest. A failure stops further upgrades from starting.",
+        )}</p>
+        <p>{t(
+          "W trybie centralnym termin ustalasz tutaj. Urządzenia z lokalnym oknem można aktualizować tylko w jego granicach.",
+          "With central management, you set the schedule here. Devices with a local maintenance window can only be upgraded within that window.",
+        )}</p>
         <details>
-          <summary>Jak włączyć zarządzanie centralne?</summary>
+          <summary>{t("Jak włączyć zarządzanie centralne?", "How do I enable central management?")}</summary>
           {fleet.rollout_key ? <>
-            <p>Podczas parowania agent pobierze klucz publiczny. Porównaj go z poniższym
-              i potwierdź zgodę na pełne aktualizacje systemu przez administratorów serwera.</p>
+            <p>{t(
+              "Podczas parowania agent pobierze klucz publiczny. Porównaj go z poniższym i potwierdź zgodę na pełne aktualizacje systemu przez administratorów serwera.",
+              "During pairing, the agent downloads the public key. Compare it with the key below and confirm that server administrators may perform full system upgrades.",
+            )}</p>
             <code className="apply-command">{fleet.rollout_key}</code>
-            <p>Na już sparowanym urządzeniu uruchom poniższe polecenie jako zwykły użytkownik.
-              Agent 0.8.0 lub nowszy poprosi o sudo. Nie zastąpi istniejącego klucza ani lokalnego okna.</p>
+            <p>{t(
+              "Na już sparowanym urządzeniu uruchom poniższe polecenie jako zwykły użytkownik. Agent 0.8.0 lub nowszy poprosi o sudo. Nie zastąpi istniejącego klucza ani lokalnego okna.",
+              "On a paired device, run the command below as a regular user. Agent 0.8.0 or later will prompt for sudo. It will not replace an existing key or local maintenance window.",
+            )}</p>
             {fleet.devices.filter(d => d.paired).map(d => (
               <code className="apply-command" key={d.name}>packmesh-agent trust-rollouts {window.location.origin} {d.name}</code>
             ))}
-            <p>Po zatwierdzeniu włącz tryb Auto i poczekaj na kolejny raport agenta.</p>
-          </> : <p>Administrator musi skonfigurować na serwerze PACKMESH_ROLLOUT_SIGNING_KEY.</p>}
+            <p>{t("Po zatwierdzeniu włącz tryb Auto i poczekaj na kolejny raport agenta.", "After confirming, enable Auto mode and wait for the next agent report.")}</p>
+          </> : <p>{t("Administrator musi skonfigurować na serwerze PACKMESH_ROLLOUT_SIGNING_KEY.", "An administrator must configure PACKMESH_ROLLOUT_SIGNING_KEY on the server.")}</p>}
         </details>
         <fieldset disabled={busy}>
-          <legend>Urządzenia i sposób planowania</legend>
-          {!fleet.devices.length && <p>Brak urządzeń.</p>}
+          <legend>{t("Urządzenia i sposób planowania", "Devices and scheduling")}</legend>
+          {!fleet.devices.length && <p>{t("Brak urządzeń.", "No devices.")}</p>}
           {fleet.devices.map((d) => {
             const index = selected.indexOf(d.name);
             const block = rolloutBlock(d, fleet.profiles, now, fleet.rollout_key);
@@ -87,29 +93,34 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
                     setError("");
                     setSelected(e.target.checked ? [...selected, d.name] : selected.filter(n => n !== d.name));
                   }} />
-                <span><strong>{d.name}</strong> · {upgradeLabel(d.platform)} · {mode ? modeLabels[mode] : "Brak trybu"}
-                  {index >= 0 && <b className="mint"> · #{index + 1} · fala {wave(index)}</b>}
+                <span><strong>{d.name}</strong> · {upgradeLabel(d.platform)} · {mode ? modeLabels[mode] : t("Brak trybu", "No mode set")}
+                  {index >= 0 && <b className="mint"> · #{index + 1} · {t("fala", "wave")} {wave(index)}</b>}
                 </span>
                 <span>
                   {block && <strong className="amber">{block}</strong>}
-                  {w && ("public_key" in w ? <small>Termin z panelu</small> : <small>{w.ends <= now ? "Minione" : w.starts > now ? "Przyszłe" : "Aktywne"} · {range(w)}</small>)}
+                  {w && ("public_key" in w ? <small>{t("Termin z panelu", "Scheduled from the dashboard")}</small> : <small>{w.ends <= now ? t("Minione", "Past") : w.starts > now ? t("Przyszłe", "Upcoming") : t("Aktywne", "Active")} · {range(w)}</small>)}
                 </span>
               </label>
             );
           })}
           {!!selected.length && <div className="row">
-            <strong>Kolejność: {selected.join(" → ")}</strong>
+            <strong>{t("Kolejność:", "Order:")} {selected.join(" → ")}</strong>
             <button type="button" className="outline" onClick={() => { setSelected([]); setError(""); }}>
-              Wyczyść wybór
+              {t("Wyczyść wybór", "Clear selection")}
             </button>
           </div>}
-          <p>„Teraz” oznacza start przy najbliższym odpytaniu przez agenta, jeśli pozwala na to konfiguracja urządzenia.
-            Zlecenie wygaśnie przy pierwszym zamknięciu okna lub po 24 godzinach.</p>
+          <p>{t(
+            "„Teraz” oznacza start przy najbliższym odpytaniu przez agenta, jeśli pozwala na to konfiguracja urządzenia. Zlecenie wygaśnie przy pierwszym zamknięciu okna lub po 24 godzinach.",
+            "“Now” means the upgrade starts the next time the agent polls, if the device configuration allows it. The rollout expires when the first window closes or after 24 hours, whichever comes first.",
+          )}</p>
           <button type="button" className="primary" disabled={!selected.length} onClick={() => void submit()}>
-            Aktualizuj teraz
+            {t("Aktualizuj teraz", "Upgrade now")}
           </button>
-          <h3>Zaplanuj centralnie</h3>
-          <p>Wybierz okres do 24 godzin. Uwzględnij lokalne ograniczenia wybranych urządzeń. Daty w czasie lokalnym przeglądarki.</p>
+          <h3>{t("Zaplanuj centralnie", "Schedule centrally")}</h3>
+          <p>{t(
+            "Wybierz okres do 24 godzin. Uwzględnij lokalne ograniczenia wybranych urządzeń. Daty w czasie lokalnym przeglądarki.",
+            "Choose a window of up to 24 hours. Account for local restrictions on the selected devices. Dates use the browser’s local time zone.",
+          )}</p>
           <form className="row" onSubmit={(e) => {
             e.preventDefault();
             const data = new FormData(e.currentTarget);
@@ -118,13 +129,13 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
               ends: Date.parse(String(data.get("ends"))) / 1000,
             });
           }}>
-            <label>Od<input name="starts" type="datetime-local" required /></label>
-            <label>Do<input name="ends" type="datetime-local" required /></label>
-            <button className="outline" disabled={!selected.length}>Zaplanuj aktualizację</button>
+            <label>{t("Od", "From")}<input name="starts" type="datetime-local" required /></label>
+            <label>{t("Do", "To")}<input name="ends" type="datetime-local" required /></label>
+            <button className="outline" disabled={!selected.length}>{t("Zaplanuj aktualizację", "Schedule upgrade")}</button>
           </form>
         </fieldset>
         {error && <p role="alert">{error}</p>}
-        {created && <p role="status">Przyjęto zlecenie #{created}.</p>}
+        {created && <p role="status">{t("Przyjęto zlecenie", "Rollout accepted")} #{created}.</p>}
       </section>}
       <History key={created} client={client} />
     </div>
@@ -132,6 +143,11 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
 }
 
 function History({ client }: { client: Client }) {
+  const statuses: Record<string, string> = {
+    pending: t("Oczekuje", "Pending"), running: t("W toku", "In progress"),
+    failed: t("Błąd", "Failed"), success: t("Sukces", "Succeeded"),
+    skipped: t("Pominięto", "Skipped"), expired: t("Okno wygasło", "Window expired"),
+  };
   const [history, setHistory] = useState<RolloutSummary[]>();
   const [selected, setSelected] = useState<number>();
   const [report, setReport] = useState<Rollout>();
@@ -159,22 +175,22 @@ function History({ client }: { client: Client }) {
   return (
     <section className="box">
       <div className="row">
-        <h2>Ostatnie aktualizacje</h2>
-        <button className="outline" onClick={() => setRefresh(n => n + 1)}>Odśwież historię</button>
+        <h2>{t("Ostatnie aktualizacje", "Recent upgrades")}</h2>
+        <button className="outline" onClick={() => setRefresh(n => n + 1)}>{t("Odśwież historię", "Refresh history")}</button>
       </div>
       {error && <p role="alert">{error}</p>}
-      {!history && !error && <p>Wczytywanie…</p>}
-      {history?.length === 0 && <p>Brak zleceń.</p>}
-      {id && <select aria-label="Wybierz aktualizację" value={id} onChange={e => setSelected(Number(e.target.value))}>
+      {!history && !error && <p>{t("Wczytywanie…", "Loading…")}</p>}
+      {history?.length === 0 && <p>{t("Brak zleceń.", "No rollouts.")}</p>}
+      {id && <select aria-label={t("Wybierz aktualizację", "Select an upgrade")} value={id} onChange={e => setSelected(Number(e.target.value))}>
         {history?.map(row => <option key={row.id} value={row.id}>
-          #{row.id} · {date(row.starts)} · urządzeń: {row.count} · {row.final ? "Zakończono" : "Zaplanowano / w toku"}
+          #{row.id} · {date(row.starts)} · {t("urządzeń:", "devices:")} {row.count} · {row.final ? t("Zakończono", "Completed") : t("Zaplanowano / w toku", "Scheduled / in progress")}
         </option>)}
       </select>}
       {report && report.id === id && <>
-        <h3>#{report.id} · {report.final ? "Raport końcowy" : "Zaplanowano / w toku"}</h3>
+        <h3>#{report.id} · {report.final ? t("Raport końcowy", "Final report") : t("Zaplanowano / w toku", "Scheduled / in progress")}</h3>
         <p>{range(report)}</p>
         {report.waves.map(w => <div key={w.wave}>
-          <strong>Fala {w.wave} · {w.final ? "zakończona" : "otwarta"}</strong>
+          <strong>{t("Fala", "Wave")} {w.wave} · {w.final ? t("zakończona", "completed") : t("otwarta", "open")}</strong>
           <ul>{w.devices.map(d => <li key={d.device}>
             {d.device}: {statuses[d.status] ?? d.status}
             {d.snapshot != null && ` · Snapper #${d.snapshot}`}

@@ -1,6 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { api, Conflict } from "../src/api.ts";
+import { api, Conflict, rolloutPlan } from "../src/api.ts";
+
+test("API and rollout errors follow language changes without translating device names", async (t) => {
+  const { setLanguage } = await import("../src/i18n.ts");
+  t.after(() => setLanguage("pl"));
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 403 }));
+  const client = api();
+  const fleet = { devices: [{ name: "fala", paired: false }], profiles: { devices: {} } };
+  const plan = () => rolloutPlan(fleet, ["fala"], 10);
+  assert.throws(plan, { message: "fala: Urządzenie niesparowane" });
+  setLanguage("en");
+  assert.throws(plan, { message: "fala: Device not paired" });
+  await assert.rejects(client.rollouts(), { message: "Access denied." });
+  setLanguage("pl");
+  await assert.rejects(client.rollouts(), { message: "Brak uprawnień." });
+});
+
 test("publishes against the expected revision with same-origin session and exposes conflicts", async (t) => {
   const profiles = { groups: {}, devices: {} };
   const fetch = t.mock.method(

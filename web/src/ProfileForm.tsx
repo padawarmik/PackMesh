@@ -1,8 +1,9 @@
+import { t } from "./i18n.ts";
 import { PackageSearch } from "./Catalog";
 import type { Catalog } from "./api";
 import { useState } from "react";
 import {
-  initialGroups, managed, type Device,
+  initialAutoUpdate, initialGroups, managed, type Device,
   deviceFromForm,
   formPackages,
   updateGuide,
@@ -22,12 +23,14 @@ type Props = {
   report?: Device;
   publish: (draft: () => Profiles) => void;
 };
-const hint = (
-  <p>
-    Oddziel spacją lub nowym wierszem: <code>git</code>, <code>aur:nazwa</code>{" "}
-    lub <code>flatpak:org.app.Example</code>.
-  </p>
-);
+function PackageHint() {
+  return (
+    <p>
+      {t("Oddziel spacją lub nowym wierszem:", "Separate with spaces or newlines:")} <code>git</code>, <code>aur:nazwa</code>{" "}
+      {t("lub", "or")} <code>flatpak:org.app.Example</code>.
+    </p>
+  );
+}
 export function ProfileForm({ panel, profiles, report, publish, search }: Props) {
   const apt = isApt(report?.platform);
   const name = "name" in panel ? panel.name : undefined;
@@ -48,19 +51,19 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
       try {
         return JSON.parse(text("json"));
       } catch {
-        throw Error("Nieprawidłowa składnia JSON.");
+        throw Error(t("Nieprawidłowa składnia JSON.", "Invalid JSON syntax."));
       }
     }
     const id = name ?? text("id").trim();
     const field = panel.kind === "device" ? "devices" : "groups";
     if (!name && Object.hasOwn(profiles[field], id))
-      throw Error(`„${id}” już istnieje.`);
+      throw Error(t(`„${id}” już istnieje.`, `“${id}” already exists.`));
     if (panel.kind === "group")
       return {
         ...profiles,
         groups: { ...profiles.groups, [id]: formPackages(data, "packages") },
       };
-    const updated = deviceFromForm(data, device);
+    const updated = deviceFromForm(data, device, report?.platform);
     return { ...profiles, devices: { ...profiles.devices, [id]: updated } };
   }
   function remove() {
@@ -69,14 +72,14 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
     if (panel.kind === "device") {
       if (
         !confirm(
-          `Usunąć ${name} wraz z plikami profilu? Urządzenie straci dostęp.`,
+          t(`Usunąć ${name} wraz z plikami profilu? Urządzenie straci dostęp.`, `Delete ${name} and its profile files? The device will lose access.`),
         )
       )
         return;
       delete next.devices[name];
     } else {
       if (
-        !confirm(`Odłączyć grupę ${name} od wszystkich urządzeń i ją usunąć?`)
+        !confirm(t(`Odłączyć grupę ${name} od wszystkich urządzeń i ją usunąć?`, `Remove the group ${name} from all devices and delete it?`))
       )
         return;
       delete next.groups[name];
@@ -97,7 +100,10 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
         if (
           panel.kind !== "json" ||
           confirm(
-            "Opublikować profile i zastąpić wszystkie grupy, urządzenia oraz pliki? Pominięte urządzenia stracą dostęp.",
+            t(
+              "Opublikować profile i zastąpić wszystkie grupy, urządzenia oraz pliki? Pominięte urządzenia stracą dostęp.",
+              "Publish profiles and replace all groups, devices and files? Omitted devices will lose access.",
+            ),
           )
         )
           publish(() => save(data));
@@ -105,28 +111,33 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
     >
       {panel.kind === "json" ? (
         <>
-          <h2 id="title">Edytor JSON</h2>
+          <h2 id="title">{t("Edytor JSON", "JSON editor")}</h2>
           <p>
-            Edytujesz wszystkie profile. Pole <code>files</code> urządzenia
-            przypisuje identyfikatorom tekst, np.{" "}
-            <code>{'{"files":{"shell":"alias ll=ls"}}'}</code>. Nie wpisuj
-            poufnych danych.
-            W <code>local_files</code> podaj tylko listę identyfikatorów, np. <code>{'["prefs"]'}</code>. Treść pozostaje na urządzeniu.
+            {t("Edytujesz wszystkie profile. Pole", "You are editing all profiles. The device’s")} <code>files</code>{" "}
+            {t("urządzenia przypisuje identyfikatorom tekst, np.", "field maps IDs to text, for example")}{" "}
+            <code>{'{"files":{"shell":"alias ll=ls"}}'}</code>.{" "}
+            {t("Nie wpisuj poufnych danych. W", "Do not enter sensitive data. In")} <code>local_files</code>{" "}
+            {t("podaj tylko listę identyfikatorów, np.", "provide only a list of IDs, for example")} <code>{'["prefs"]'}</code>.{" "}
+            {t("Treść pozostaje na urządzeniu.", "The contents stay on the device.")}
           </p>
           <details>
-            <summary>Mapowanie nazw pakietów · Arch, Debian i Ubuntu</summary>
-            <p>Obok <code>groups</code> i <code>devices</code> dodaj np.:</p>
+            <summary>{t("Mapowanie nazw pakietów · Arch, Debian i Ubuntu", "Package name mappings · Arch, Debian and Ubuntu")}</summary>
+            <p>{t("Obok", "Alongside")} <code>groups</code> {t("i", "and")} <code>devices</code> {t("dodaj np.:", "add, for example:")}</p>
             <pre>{'"mappings": {\n  "firefox": { "debian": "firefox-esr", "ubuntu": "firefox" }\n}'}</pre>
-            <p>Klucz to nazwa bez prefiksu. Podaj co najmniej jedną platformę.
-              Dla <code>arch</code> możesz użyć też <code>aur:nazwa</code>.
-              Dla APT wpisz nazwę małymi literami, np. <code>libc6:i386</code>, bez <code>apt:</code>.</p>
-            <p>Mapowanie działa raz dla grup i pakietów dodatkowych. Bez wpisu nazwa pozostaje bez zmian.
-              Wykluczenia dotyczą obu nazw. APT pomija AUR i nieprawidłowe nazwy, Arch pomija nazwy z architekturą.
-              Flatpak nie podlega mapowaniu. Dostępność w APT nie jest sprawdzana.</p>
+            <p>{t(
+              "Klucz to nazwa bez prefiksu. Podaj co najmniej jedną platformę. Dla",
+              "Use a name without a prefix as the key. Specify at least one platform. For",
+            )}{" "}
+              <code>arch</code> {t("możesz użyć też", "you can also use")} <code>aur:nazwa</code>.
+              {t("Dla APT wpisz nazwę małymi literami, np.", "For APT, enter a lowercase name, for example")} <code>libc6:i386</code>, {t("bez", "without")} <code>apt:</code>.</p>
+            <p>{t(
+              "Mapowanie działa raz dla grup i pakietów dodatkowych. Bez wpisu nazwa pozostaje bez zmian. Wykluczenia dotyczą obu nazw. APT pomija AUR i nieprawidłowe nazwy, Arch pomija nazwy z architekturą. Flatpak nie podlega mapowaniu. Dostępność w APT nie jest sprawdzana.",
+              "Mappings apply once to groups and additional packages. Unmapped names stay unchanged. Exclusions apply to both names. APT skips AUR packages and invalid names. Arch skips names with architecture suffixes. Flatpak packages are not mapped. APT availability is not checked.",
+            )}</p>
           </details>
           <textarea
             name="json"
-            aria-label="Profile JSON"
+            aria-label={t("Profile JSON", "Profiles in JSON")}
             className="json"
             spellCheck={false}
             defaultValue={JSON.stringify(profiles, null, 2)}
@@ -138,11 +149,11 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
           {!name && (
             <>
               <h2 id="title">
-                Dodaj {panel.kind === "device" ? "urządzenie" : "grupę"}
+                {panel.kind === "device" ? t("Dodaj urządzenie", "Add device") : t("Dodaj grupę", "Add group")}
               </h2>
               {panel.kind === "group" && Object.keys(templates).length > 0 && (
                 <label>
-                  Szablon grupy
+                  {t("Szablon grupy", "Group template")}
                   <select
                     name="template"
                     defaultValue=""
@@ -157,7 +168,7 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                       ) as HTMLTextAreaElement;
                       if (
                         (id.value || packages.value) &&
-                        !confirm("Zastąpić wpisaną nazwę i pakiety?")
+                        !confirm(t("Zastąpić wpisaną nazwę i pakiety?", "Replace the name and packages you entered?"))
                       ) {
                         event.currentTarget.value = "";
                         return;
@@ -166,7 +177,7 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                       packages.value = templates[value]?.join("\n") ?? "";
                     }}
                   >
-                    <option value="">Pusta grupa</option>
+                    <option value="">{t("Pusta grupa", "Empty group")}</option>
                     {Object.keys(templates).map((id) => (
                       <option key={id}>{id}</option>
                     ))}
@@ -175,8 +186,8 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
               )}
               <label>
                 {panel.kind === "device"
-                  ? "Identyfikator urządzenia"
-                  : "Nazwa grupy"}
+                  ? t("Identyfikator urządzenia", "Device ID")
+                  : t("Nazwa grupy", "Group name")}
                 <input
                   name="id"
                   onChange={(e) => setId(e.target.value)}
@@ -186,7 +197,7 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                   }
                   title={
                     panel.kind === "device"
-                      ? "Litery łacińskie, cyfry, myślniki i podkreślenia"
+                      ? t("Litery łacińskie, cyfry, myślniki i podkreślenia", "Latin letters, digits, hyphens and underscores")
                       : undefined
                   }
                 />
@@ -196,11 +207,11 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
 
           {panel.kind === "group" ? (
             <>
-              {name && <h2 id="title">Edytuj: {name}</h2>}
+              {name && <h2 id="title">{t("Edytuj:", "Edit:")} {name}</h2>}
               <PackageSearch search={search} field="packages" />
-              {hint}
+              <PackageHint />
               <label>
-                Pakiety
+                {t("Pakiety", "Packages")}
                 <textarea
                   name="packages"
                   rows={6}
@@ -211,7 +222,7 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
           ) : (
             <>
               <label className="mode">
-                Tryb pracy
+                {t("Tryb pracy", "Operating mode")}
                 <select
                   name="mode"
                   value={mode}
@@ -225,49 +236,52 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                 </select>
               </label>
               {mode === "read_only" && (
-                <p>Agent tylko raportuje stan pakietów i plików.</p>
+                <p>{t("Agent tylko raportuje stan pakietów i plików.", "The agent only reports package and file status.")}</p>
               )}
-              {mode === "auto" && <p>{apt ? aptScope : autoScope}</p>}
+              {mode === "auto" && <p>{apt ? aptScope() : autoScope()}</p>}
               {mode === "manual" &&
                 (command ? (
                   <>
                     <p>
-                      Po opublikowaniu profilu uruchom na urządzeniu{" "}
-                      <strong>{id.trim()}</strong> jako użytkownik, który
-                      sparował agenta, bez <code>sudo</code>:
+                      {t("Po opublikowaniu profilu uruchom na urządzeniu", "After publishing the profile, run this command on")}{" "}
+                      <strong>{id.trim()}</strong> {t(
+                        "jako użytkownik, który sparował agenta, bez",
+                        "as the user who paired the agent, without",
+                      )} <code>sudo</code>:
                     </p>
                     <code className="apply-command">{command}</code>
                     <p>
-                      Wpisz <code>yes</code>, aby zatwierdzić pojedynczą zmianę.
-                      Enter ją pominie.
+                      {t("Wpisz", "Type")} <code>yes</code>{t(", aby zatwierdzić pojedynczą zmianę. Enter ją pominie.", " to approve one change. Press Enter to skip it.")}
                     </p>
                   </>
                 ) : (
-                  <p>Wpisz identyfikator urządzenia, aby zobaczyć polecenie.</p>
+                  <p>{t("Wpisz identyfikator urządzenia, aby zobaczyć polecenie.", "Enter a device ID to see the command.")}</p>
                 ))}
               {apt ? (
-                <p>Na Debianie i Ubuntu agenta PackMesh aktualizuj ręcznie.</p>
+                <p>{t("Na Debianie i Ubuntu agenta PackMesh aktualizuj ręcznie.", "On Debian and Ubuntu, update the PackMesh agent manually.")}</p>
               ) : <>
                 <label>
                   <input
                     type="checkbox"
                     name="auto_update"
-                    defaultChecked={device?.auto_update ?? false}
+                    defaultChecked={initialAutoUpdate(device, report?.platform)}
                   />
-                  Automatycznie aktualizuj agenta PackMesh
+                  {t("Automatycznie aktualizuj agenta PackMesh", "Automatically update the PackMesh agent")}
                 </label>
                 <p>
-                  Także w trybie „Tylko odczyt”. Nie zmienia uprawnień do
-                  instalacji pakietów.
+                  {t(
+                    "Także w trybie „Tylko odczyt”. Nie zmienia uprawnień do instalacji pakietów.",
+                    "This also applies in read-only mode. It does not change package installation permissions.",
+                  )}
                 </p>
                 <details>
-                  <summary>Jak przebiega aktualizacja agenta?</summary>
-                  <p>{updateGuide}</p>
+                  <summary>{t("Jak przebiega aktualizacja agenta?", "How do agent updates work?")}</summary>
+                  <p>{updateGuide()}</p>
                 </details>
               </>}
-              <strong>Przypisane grupy</strong>
+              <strong>{t("Przypisane grupy", "Assigned groups")}</strong>
               {device && !device.groups.length && groups.length > 0 && (
-                <p>Dopasowano z raportu: {groups.join(", ")}. Sprawdź wybór przed publikacją.</p>
+                <p>{t("Dopasowano z raportu:", "Matched from the report:")} {groups.join(", ")}. {t("Sprawdź wybór przed publikacją.", "Check the selection before publishing.")}</p>
               )}
               <div className="row choices">
                 {Object.keys(profiles.groups).map((g) => (
@@ -281,34 +295,36 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                     {g}
                   </label>
                 ))}
-                {Object.keys(profiles.groups).length === 0 && "Brak grup"}
+                {Object.keys(profiles.groups).length === 0 && t("Brak grup", "No groups")}
               </div>
-              {apt && <p>Wpisz nazwy APT bez prefiksu, np. <code>libc6:i386</code>.
-                Katalog nie przeszukuje APT. Mapowania ustawisz w edytorze JSON.</p>}
+              {apt && <p>{t("Wpisz nazwy APT bez prefiksu, np.", "Enter APT names without a prefix, for example")} <code>libc6:i386</code>.
+                {t(
+                  "Katalog nie przeszukuje APT. Mapowania ustawisz w edytorze JSON.",
+                  "The catalog does not search APT. Set mappings in the JSON editor.",
+                )}</p>}
               <PackageSearch search={search} field="include" />
-              {hint}
+              <PackageHint />
               <div className="extra-packages">
                 <label>
-                  Dodatkowe pakiety
+                  {t("Dodatkowe pakiety", "Additional packages")}
                   <textarea
                     name="include"
                     defaultValue={device?.include?.join("\n")}
                   />
                 </label>
                 <label>
-                  Wykluczenia (mają pierwszeństwo)
+                  {t("Wykluczenia (mają pierwszeństwo)", "Exclusions (take precedence)")}
                   <textarea
                     name="exclude"
                     defaultValue={device?.exclude?.join("\n")}
                   />
                 </label>
               </div>
-              {device && <p>Plan pakietów ({plan.length}): {plan.join(", ") || "brak"}</p>}
-              {device?.local_files?.length ? <p>Lokalne pliki: {device.local_files.join(", ")}</p> : null}
+              {device && <p>{t("Plan pakietów", "Package plan")} ({plan.length}): {plan.join(", ") || t("brak", "none")}</p>}
+              {device?.local_files?.length ? <p>{t("Lokalne pliki:", "Local files:")} {device.local_files.join(", ")}</p> : null}
               {device?.files && Object.keys(device.files).length > 0 && (
                 <p>
-                  Pliki: {Object.keys(device.files).join(", ") || "brak"}. Pliki
-                  zmienisz w edytorze JSON.
+                  {t("Pliki:", "Files:")} {Object.keys(device.files).join(", ") || t("brak", "none")}. {t("Pliki zmienisz w edytorze JSON.", "Edit files in the JSON editor.")}
                 </p>
               )}
             </>
@@ -318,10 +334,10 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
       <div className="row actions">
         {name && (
           <button type="button" className="danger" onClick={remove}>
-            Usuń {panel.kind === "device" ? "urządzenie" : "grupę"}
+            {panel.kind === "device" ? t("Usuń urządzenie", "Delete device") : t("Usuń grupę", "Delete group")}
           </button>
         )}
-        <button className="primary">Opublikuj</button>
+        <button className="primary">{t("Opublikuj", "Publish")}</button>
       </div>
     </form>
   );
@@ -347,7 +363,7 @@ export function BulkForm({
         );
       }}
     >
-      <h2 id="title">Zmień wiele urządzeń</h2>
+      <h2 id="title">{t("Zmień wiele urządzeń", "Edit multiple devices")}</h2>
       <div className="row choices">
         {Object.keys(profiles.devices).map((id) => (
           <label key={id}>
@@ -356,9 +372,9 @@ export function BulkForm({
         ))}
       </div>
       <label>
-        Tryb pracy
+        {t("Tryb pracy", "Operating mode")}
         <select name="mode">
-          <option value="">Bez zmian</option>
+          <option value="">{t("Bez zmian", "No change")}</option>
           {Object.entries(modeLabels).map(([id, label]) => (
             <option key={id} value={id}>
               {label}
@@ -367,9 +383,9 @@ export function BulkForm({
         </select>
       </label>
       <label>
-        Grupa do dodania lub odłączenia
+        {t("Grupa do dodania lub odłączenia", "Group to add or remove")}
         <select name="group">
-          <option value="">Bez zmian</option>
+          <option value="">{t("Bez zmian", "No change")}</option>
           {Object.keys(profiles.groups).map((id) => (
             <option key={id} value={id}>
               {id}
@@ -378,9 +394,9 @@ export function BulkForm({
         </select>
       </label>
       <label>
-        <input type="checkbox" name="remove" /> Odłącz zamiast dodawać
+        <input type="checkbox" name="remove" /> {t("Odłącz zamiast dodawać", "Remove instead of adding")}
       </label>
-      <button className="primary">Opublikuj</button>
+      <button className="primary">{t("Opublikuj", "Publish")}</button>
     </form>
   );
 }

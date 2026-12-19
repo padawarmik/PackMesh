@@ -1,7 +1,9 @@
+import { t } from "./i18n.ts";
+
 export const modeLabels = {
-  read_only: "Tylko odczyt",
-  manual: "Ręczny",
-  auto: "Automatyczny",
+  get read_only() { return t("Tylko odczyt", "Read only"); },
+  get manual() { return t("Ręczny", "Manual"); },
+  get auto() { return t("Automatyczny", "Automatic"); },
 };
 export type Mode = keyof typeof modeLabels;
 export type Profile = {
@@ -19,13 +21,23 @@ export type Profiles = {
   groups: Record<string, string[]>;
   devices: Record<string, Profile>;
 };
-export const connectionLabels = {never:"Bez raportu", online:"Online", offline:"Offline"};
+export const connectionLabels = {
+  get never() { return t("Bez raportu", "No report"); },
+  get online() { return t("Online", "Online"); },
+  get offline() { return t("Offline", "Offline"); },
+};
 export const results = {
-  queued:"Oczekuje na agenta", running:"W toku", ok:"Zakończono",
-  expired:"Wygasło bez odbioru", timeout:"Przekroczono czas wykonania",
-  access_changed:"Zmieniono dostęp", apply_failed:"Błąd stosowania zmian",
-  plan_failed:"Błąd pobierania lub walidacji planu", inventory_failed:"Błąd odczytu pakietów",
-  files_failed:"Błąd plików", report_failed:"Błąd przesyłania raportu",
+  get queued() { return t("Oczekuje na agenta", "Waiting for agent"); },
+  get running() { return t("W toku", "In progress"); },
+  get ok() { return t("Zakończono", "Completed"); },
+  get expired() { return t("Wygasło bez odbioru", "Expired before pickup"); },
+  get timeout() { return t("Przekroczono czas wykonania", "Execution timed out"); },
+  get access_changed() { return t("Zmieniono dostęp", "Access changed"); },
+  get apply_failed() { return t("Błąd stosowania zmian", "Failed to apply changes"); },
+  get plan_failed() { return t("Błąd pobierania lub walidacji planu", "Failed to fetch or validate the plan"); },
+  get inventory_failed() { return t("Błąd odczytu pakietów", "Failed to read packages"); },
+  get files_failed() { return t("Błąd plików", "File error"); },
+  get report_failed() { return t("Błąd przesyłania raportu", "Failed to send report"); },
 };
 export type Operation = {
   id: number;
@@ -101,7 +113,10 @@ function packages(values: unknown) {
       : archName(value) || aptName(value);
     if (!valid)
       throw Error(
-        `Nieprawidłowy pakiet „${value}”. Użyj git, aur:nazwa lub flatpak:org.app.Example.`,
+        t(
+          `Nieprawidłowy pakiet „${value}”. Użyj git, aur:nazwa lub flatpak:org.app.Example.`,
+          `Invalid package “${value}”. Use git, aur:nazwa or flatpak:org.app.Example.`,
+        ),
       );
   }
   return true;
@@ -113,43 +128,55 @@ export function validate(data: unknown): Profiles {
     !record(data.devices) ||
     Object.keys(data).some((k) => !["groups", "devices", "mappings"].includes(k))
   )
-    throw Error("Oczekiwano obiektu z polami groups i devices.");
+    throw Error(t("Oczekiwano obiektu z polami groups i devices.", "Expected an object with groups and devices fields."));
   if ("mappings" in data) {
-    if (!record(data.mappings)) throw Error("Pole mappings musi być obiektem.");
+    if (!record(data.mappings)) throw Error(t("Pole mappings musi być obiektem.", "The mappings field must be an object."));
     for (const [key, targets] of Object.entries(data.mappings)) {
       if (!nativeName.test(key) || !record(targets) || !Object.keys(targets).length)
-        throw Error(`mappings: podaj prostą nazwę pakietu i obiekt platform zamiast „${key}”.`);
+        throw Error(t(
+          `mappings: podaj prostą nazwę pakietu i obiekt platform zamiast „${key}”.`,
+          `mappings: provide a simple package name and a platform object instead of “${key}”.`,
+        ));
       for (const [platform, target] of Object.entries(targets)) {
         if (typeof target !== "string" || !(platform === "arch" ? archName(target)
           : (platform === "debian" || platform === "ubuntu") && aptName(target)))
-          throw Error(`mappings.${key}.${platform}: nieprawidłowa platforma lub nazwa pakietu.`);
+          throw Error(t(
+            `mappings.${key}.${platform}: nieprawidłowa platforma lub nazwa pakietu.`,
+            `mappings.${key}.${platform}: invalid platform or package name.`,
+          ));
       }
     }
   }
   for (const [name, list] of Object.entries(data.groups))
     if (!name.trim() || !packages(list))
-      throw Error(`Grupa „${name}” wymaga nazwy i listy pakietów.`);
+      throw Error(t(`Grupa „${name}” wymaga nazwy i listy pakietów.`, `Group “${name}” requires a name and a package list.`));
   for (const [name, d] of Object.entries(data.devices)) {
     if (!/^[A-Za-z0-9_-]+$/.test(name) || !record(d) || !strings(d.groups))
       throw Error(
-        `Nieprawidłowe urządzenie „${name}”. Sprawdź identyfikator i listę grup w devices.`,
+        t(
+          `Nieprawidłowe urządzenie „${name}”. Sprawdź identyfikator i listę grup w devices.`,
+          `Invalid device “${name}”. Check the ID and group list in devices.`,
+        ),
       );
     for (const key of Object.keys(d))
       if (!["groups", "include", "exclude", "files", "mode", "auto_update", "local_files"].includes(key))
-        throw Error(`${name}: nieznane pole ${key}.`);
+        throw Error(t(`${name}: nieznane pole ${key}.`, `${name}: unknown field ${key}.`));
     if ("local_files" in d && (!strings(d.local_files) || d.local_files.some(
       (id) => !/^[A-Za-z0-9_-]+$/.test(id) || (record(d.files) && Object.hasOwn(d.files, id)),
-    ))) throw Error(`${name}: local_files wymaga identyfikatorów bez ścieżek i bez powtórzeń w files.`);
+    ))) throw Error(t(
+      `${name}: local_files wymaga identyfikatorów bez ścieżek i bez powtórzeń w files.`,
+      `${name}: local_files requires IDs without paths and no duplicates in files.`,
+    ));
     if ("mode" in d && (typeof d.mode !== "string" || !Object.hasOwn(modeLabels, d.mode)))
-      throw Error(`${name}: pole mode musi mieć wartość read_only, manual lub auto.`);
+      throw Error(t(`${name}: pole mode musi mieć wartość read_only, manual lub auto.`, `${name}: mode must be read_only, manual or auto.`));
     if ("auto_update" in d && typeof d.auto_update !== "boolean")
-      throw Error(`${name}: pole auto_update musi mieć wartość true lub false.`);
+      throw Error(t(`${name}: pole auto_update musi mieć wartość true lub false.`, `${name}: auto_update must be true or false.`));
     for (const group of d.groups)
       if (!Object.hasOwn(data.groups, group))
-        throw Error(`${name}: nieznana grupa “${group}”.`);
+        throw Error(t(`${name}: nieznana grupa “${group}”.`, `${name}: unknown group “${group}”.`));
     for (const key of ["include", "exclude"])
       if (key in d && !packages(d[key]))
-        throw Error(`${name}: ${key} musi być listą nazw pakietów.`);
+        throw Error(t(`${name}: ${key} musi być listą nazw pakietów.`, `${name}: ${key} must be a list of package names.`));
     if (
       "files" in d &&
       (!record(d.files) ||
@@ -162,7 +189,10 @@ export function validate(data: unknown): Profiles {
         ))
     )
       throw Error(
-        `${name}: w polu files przypisz identyfikatorom (litery, cyfry, _ lub -) tekst do 64 KiB bez znaków NUL.`,
+        t(
+          `${name}: w polu files przypisz identyfikatorom (litery, cyfry, _ lub -) tekst do 64 KiB bez znaków NUL.`,
+          `${name}: in files, map IDs (letters, digits, _ or -) to text up to 64 KiB without NUL characters.`,
+        ),
       );
   }
   return data as Profiles;
@@ -235,17 +265,17 @@ export function compare(
     );
 }
 const updateLabels = {
-  updated: "zaktualizowano",
-  failed: "aktualizacja nie powiodła się",
-  blocked: "niezgodny protokół — stosowanie zmian zablokowane",
-  waiting: "oczekuje na aktualizację",
-  current: "agent aktualny",
+  get updated() { return t("zaktualizowano", "updated"); },
+  get failed() { return t("aktualizacja nie powiodła się", "update failed"); },
+  get blocked() { return t("niezgodny protokół — stosowanie zmian zablokowane", "incompatible protocol — changes blocked"); },
+  get waiting() { return t("oczekuje na aktualizację", "waiting for update"); },
+  get current() { return t("agent aktualny", "agent is up to date"); },
 };
 
 export function agentReport({ agent_version, update_status, platform }: Pick<Device, "agent_version" | "update_status" | "platform">) {
   const version = agent_version?.replace(/^v/, "");
-  const label = `Agent ${version ? `v${version}` : "(brak wersji)"}`;
-  if (isApt(platform) && !update_status) return `${label}: aktualizuj ręcznie`;
+  const label = `Agent ${version ? `v${version}` : t("(brak wersji)", "(no version)")}`;
+  if (isApt(platform) && !update_status) return `${label}: ${t("aktualizuj ręcznie", "update manually")}`;
   const match = version?.match(/^0\.(\d+)\.(\d+)(-.*)?(?:\+.*)?$/);
   const [, minor, patch, prerelease] = match ?? [];
   const legacy = match && (Number(minor) < 7 ||
@@ -253,15 +283,27 @@ export function agentReport({ agent_version, update_status, platform }: Pick<Dev
   const result = update_status && Object.hasOwn(updateLabels, update_status)
     ? updateLabels[update_status]
     : legacy
-      ? "ta wersja nie obsługuje automatycznych aktualizacji. Zaktualizuj agenta ręcznie do wersji co najmniej 0.7.1."
-      : "brak wyniku aktualizacji";
+      ? t(
+        "ta wersja nie obsługuje automatycznych aktualizacji. Zaktualizuj agenta ręcznie do wersji co najmniej 0.7.1.",
+        "this version does not support automatic updates. Manually update the agent to version 0.7.1 or later.",
+      )
+      : t("brak wyniku aktualizacji", "no update result");
   return `${label}: ${result}`;
 }
 
 export const flatpakStatus = {
-  blocked: "Flatpak: automatyczna instalacja wyłączona dla grupy server, wykluczenia flatpak lub starszego serwera.",
-  not_verified: "Flatpak: brakujące aplikacje nie są dostępne w stabilnym katalogu Flathub Verified dla tej architektury. Wymagają ręcznego zatwierdzenia.",
-  failed: "Flatpak: instalacja nie powiodła się. Sprawdź dziennik usługi packmesh-agent na urządzeniu.",
+  get blocked() { return t(
+    "Flatpak: automatyczna instalacja wyłączona dla grupy server, wykluczenia flatpak lub starszego serwera.",
+    "Flatpak: automatic installation is disabled for the server group, a flatpak exclusion or an older server.",
+  ); },
+  get not_verified() { return t(
+    "Flatpak: brakujące aplikacje nie są dostępne w stabilnym katalogu Flathub Verified dla tej architektury. Wymagają ręcznego zatwierdzenia.",
+    "Flatpak: the missing apps are not available in the stable Flathub Verified catalog for this architecture. They require manual approval.",
+  ); },
+  get failed() { return t(
+    "Flatpak: instalacja nie powiodła się. Sprawdź dziennik usługi packmesh-agent na urządzeniu.",
+    "Flatpak: installation failed. Check the packmesh-agent service log on the device.",
+  ); },
 };
 export function isApt(platform?: Platform | null) {
   return platform === "debian" || platform === "ubuntu";
@@ -269,15 +311,31 @@ export function isApt(platform?: Platform | null) {
 export function upgradeLabel(platform?: Platform | null) {
   return isApt(platform) ? `${platform === "debian" ? "Debian" : "Ubuntu"} · APT` : "Arch Linux · pacman -Syu";
 }
-export const aptScope =
-  "Agent może instalować brakujące pakiety z repozytoriów APT skonfigurowanych na urządzeniu oraz stabilne aplikacje Flathub Verified dla użytkownika. Grupa server lub wykluczenie flatpak blokuje automatyzację Flatpak. Pliki wymagają ręcznego zatwierdzenia. Pełne aktualizacje systemu planuje się oddzielnie.";
-export const autoScope =
-  "Agent może instalować brakujące pakiety z core i extra Arch Linux (instalator PackMesh i grupa wheel) oraz stabilne aplikacje Flathub Verified dla bieżącego użytkownika. Jeśli trzeba, zainstaluje też Flatpak. Grupa server lub wykluczenie flatpak blokuje tę automatyzację. AUR i pliki wymagają ręcznego zatwierdzenia. Pełne aktualizacje systemu wymagają osobnego harmonogramu i lokalnego okna serwisowego.";
-export const legacyWarning =
-  "Starsze agenty mogą nie obsługiwać trybów. Zaktualizuj je i sprawdź zgłoszony tryb.";
+export function aptScope() {
+  return t(
+    "Agent może instalować brakujące pakiety z repozytoriów APT skonfigurowanych na urządzeniu oraz stabilne aplikacje Flathub Verified dla użytkownika. Grupa server lub wykluczenie flatpak blokuje automatyzację Flatpak. Pliki wymagają ręcznego zatwierdzenia. Pełne aktualizacje systemu planuje się oddzielnie.",
+    "The agent can install missing packages from APT repositories configured on the device and stable Flathub Verified apps for the user. The server group or a flatpak exclusion blocks Flatpak automation. Files require manual approval. Full system upgrades are scheduled separately.",
+  );
+}
+export function autoScope() {
+  return t(
+    "Agent może instalować brakujące pakiety z core i extra Arch Linux (instalator PackMesh i grupa wheel) oraz stabilne aplikacje Flathub Verified dla bieżącego użytkownika. Jeśli trzeba, zainstaluje też Flatpak. Grupa server lub wykluczenie flatpak blokuje tę automatyzację. AUR i pliki wymagają ręcznego zatwierdzenia. Pełne aktualizacje systemu wymagają osobnego harmonogramu i lokalnego okna serwisowego.",
+    "The agent can install missing packages from the Arch Linux core and extra repositories (PackMesh installer and wheel group) and stable Flathub Verified apps for the current user. It also installs Flatpak if needed. The server group or a flatpak exclusion blocks this automation. AUR packages and files require manual approval. Full system upgrades require a separate schedule and a local maintenance window.",
+  );
+}
+export function legacyWarning() {
+  return t(
+    "Starsze agenty mogą nie obsługiwać trybów. Zaktualizuj je i sprawdź zgłoszony tryb.",
+    "Older agents may not support modes. Update them and check the reported mode.",
+  );
+}
 
-export const updateGuide =
-  "Serwer wybiera jedno urządzenie testowe (canary). Reszta floty z włączoną opcją czeka na udaną synchronizację nowej wersji. Błąd urządzenia testowego wstrzymuje tę wersję.";
+export function updateGuide() {
+  return t(
+    "Serwer wybiera jedno urządzenie testowe (canary). Reszta floty z włączoną opcją czeka na udaną synchronizację nowej wersji. Błąd urządzenia testowego wstrzymuje tę wersję.",
+    "The server selects one test device (canary). Other devices with this option enabled wait for the canary to sync successfully on the new version. A canary failure pauses rollout of that version.",
+  );
+}
 
 export function autoWarning({ devices }: Profiles, reports: Pick<Device, "name" | "platform">[] = []) {
   const apt = new Set(reports.filter(d => isApt(d.platform)).map(d => d.name));
@@ -285,25 +343,29 @@ export function autoWarning({ devices }: Profiles, reports: Pick<Device, "name" 
   const updates = Object.keys(devices).filter((name) => devices[name].auto_update && !apt.has(name));
   const warnings = [];
   for (const [group, scope] of [
-    [names.filter(n => !apt.has(n)), autoScope],
-    [names.filter(n => apt.has(n)), aptScope],
+    [names.filter(n => !apt.has(n)), autoScope()],
+    [names.filter(n => apt.has(n)), aptScope()],
   ] as const) {
-    if (group.length) warnings.push(`Tryb automatyczny: ${group.join(", ")}\n\n${scope}\n${legacyWarning}`);
+    if (group.length) warnings.push(`${t("Tryb automatyczny", "Automatic mode")}: ${group.join(", ")}\n\n${scope}\n${legacyWarning()}`);
   }
   if (updates.length)
-    warnings.push(`Automatyczne aktualizacje agenta: ${updates.join(", ")}\n${updateGuide}`);
-  return warnings.length ? `${warnings.join("\n\n")}\n\nOpublikować profile?` : null;
+    warnings.push(`${t("Automatyczne aktualizacje agenta", "Automatic agent updates")}: ${updates.join(", ")}\n${updateGuide()}`);
+  return warnings.length ? `${warnings.join("\n\n")}\n\n${t("Opublikować profile?", "Publish profiles?")}` : null;
 }
 
 export function formPackages(data: FormData, key: string) {
   return [...new Set(String(data.get(key) ?? "").split(/[\s,]+/).filter(Boolean))];
 }
 
-export function deviceFromForm(data: FormData, device?: Profile): Profile {
+export function initialAutoUpdate(device?: Profile, platform?: Platform | null) {
+  return !isApt(platform) && (device === undefined || device.auto_update === true);
+}
+
+export function deviceFromForm(data: FormData, device?: Profile, platform?: Platform | null): Profile {
   return {
     ...device,
     mode: data.get("mode") as Mode,
-    auto_update: data.has("auto_update"),
+    auto_update: !isApt(platform) && data.has("auto_update"),
     groups: data.getAll("groups").map(String),
     include: formPackages(data, "include"),
     exclude: formPackages(data, "exclude"),
@@ -336,11 +398,11 @@ export function applyCommand(origin: string, name: string) {
 }
 
 export function bulkEdit(profiles: Profiles, names: string[], mode: Mode | "", group: string, remove: boolean) {
-  if (!names.length || (!mode && !group)) throw Error("Wybierz urządzenia i zmianę.");
-  if (group && !Object.hasOwn(profiles.groups, group)) throw Error("Nieznana grupa.");
+  if (!names.length || (!mode && !group)) throw Error(t("Wybierz urządzenia i zmianę.", "Select devices and a change."));
+  if (group && !Object.hasOwn(profiles.groups, group)) throw Error(t("Nieznana grupa.", "Unknown group."));
   const draft = structuredClone(profiles);
   for (const name of names) {
-    if (!Object.hasOwn(draft.devices, name)) throw Error("Nieznane urządzenie.");
+    if (!Object.hasOwn(draft.devices, name)) throw Error(t("Nieznane urządzenie.", "Unknown device."));
     const device = draft.devices[name];
     if (mode) device.mode = mode;
     if (group) device.groups = remove

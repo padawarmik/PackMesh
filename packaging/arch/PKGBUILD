@@ -1,5 +1,5 @@
 pkgname=packmesh-agent
-pkgver=0.9.0
+pkgver=0.9.1
 pkgrel=1
 pkgdesc='PackMesh Linux agent, pairing wizard and per-user sync timer'
 arch=('x86_64')
