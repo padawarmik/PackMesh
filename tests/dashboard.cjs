@@ -72,7 +72,7 @@ const [, , origin, home] = process.argv;
         execFileSync(
           "target/debug/packmesh-agent",
           ["poll", origin, "laptop"],
-          { env: { HOME: home, PATH: home } },
+          { env: { HOME: home, PATH: home, PACKMESH_TEST_PLATFORM: "arch" } },
         );
         await reconnect;
         await page.getByText(/Synchronizacja #\d+ · Zakończono/).waitFor();

@@ -65,6 +65,8 @@ pub enum Mode {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profiles {
+    #[serde(default)]
+    mappings: BTreeMap<String, BTreeMap<Platform, String>>,
     groups: BTreeMap<String, Packages>,
     devices: BTreeMap<String, Device>,
 }
@@ -86,6 +88,9 @@ struct Device {
     #[serde(default)]
     local_files: BTreeSet<String>,
 }
+
+mod platform;
+pub use platform::{Platform, valid_apt_name};
 
 impl Profiles {
     pub fn parse(json: &str) -> Result<Self, String> {
@@ -117,6 +122,22 @@ impl Profiles {
         for packages in profiles.groups.values() {
             check_packages(packages)?;
         }
+        for (alias, targets) in &profiles.mappings {
+            if alias.contains(':')
+                || targets.is_empty()
+                || targets
+                    .iter()
+                    .any(|(os, name)| name.starts_with("flatpak:") || !os.supports(name))
+            {
+                return Err(format!("invalid mapping for {alias:?}"));
+            }
+            check_packages(
+                &std::iter::once(alias)
+                    .chain(targets.values())
+                    .cloned()
+                    .collect(),
+            )?;
+        }
         Ok(profiles)
     }
 
@@ -147,13 +168,40 @@ impl Profiles {
     }
 
     pub fn desired(&self, name: &str) -> Option<Packages> {
+        self.desired_for(name, Platform::Arch)
+    }
+    pub fn desired_for(&self, name: &str, platform: Platform) -> Option<Packages> {
         let device = self.devices.get(name)?;
         let mut packages = device.include.clone();
         for group in &device.groups {
             packages.extend(self.groups.get(group)?.iter().cloned());
         }
-        packages.retain(|p| !device.exclude.contains(p));
-        Some(packages)
+        let normalize = |name: String| {
+            if platform.is_apt()
+                && valid_apt_name(&name)
+                && let Some(base) = name.strip_suffix(":amd64")
+            {
+                return base.to_owned();
+            }
+            name
+        };
+        let excluded: Packages = device.exclude.iter().cloned().map(normalize).collect();
+        Some(
+            packages
+                .into_iter()
+                .map(normalize)
+                .filter(|alias| !excluded.contains(alias))
+                .map(|alias| {
+                    self.mappings
+                        .get(&alias)
+                        .and_then(|targets| targets.get(&platform))
+                        .cloned()
+                        .unwrap_or(alias)
+                })
+                .map(normalize)
+                .filter(|name| platform.supports(name) && !excluded.contains(name))
+                .collect(),
+        )
     }
 }
 pub fn missing_packages(desired: &Packages, installed: &Packages) -> Packages {
@@ -184,6 +232,9 @@ pub fn check_packages(names: &Packages) -> Result<(), String> {
             {
                 return Err(format!("invalid Flatpak ID: {app:?}"));
             }
+            continue;
+        }
+        if valid_apt_name(package) {
             continue;
         }
         let name = package.strip_prefix("aur:").unwrap_or(package);

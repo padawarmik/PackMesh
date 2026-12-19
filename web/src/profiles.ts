@@ -13,7 +13,9 @@ export type Profile = {
   local_files?: string[];
   files?: Record<string, string>;
 };
+export type Platform = "arch" | "debian" | "ubuntu";
 export type Profiles = {
+  mappings?: Record<string, Partial<Record<Platform, string>>>;
   groups: Record<string, string[]>;
   devices: Record<string, Profile>;
 };
@@ -36,6 +38,7 @@ export type Operation = {
   result: keyof typeof results;
 };
 export type Device = {
+  platform?: Platform | null;
   connection: keyof typeof connectionLabels;
   operation: Operation | null;
   name: string;
@@ -80,6 +83,14 @@ function strings(value: unknown): value is string[] {
     value.every((x) => typeof x === "string" && x.trim())
   );
 }
+const nativeName = /^[a-zA-Z0-9_@+][a-zA-Z0-9_@+.-]*$/;
+function archName(name: string) {
+  return nativeName.test(name.startsWith("aur:") ? name.slice(4) : name);
+}
+export function aptName(name: string) {
+  return !/^(aur|flatpak|apt):/.test(name) &&
+    /^[a-z0-9][a-z0-9+.-]+(:(amd64|i386|armhf|arm64|armel|ppc64el|s390x|riscv64|mipsel|mips64el))?$/.test(name);
+}
 function packages(values: unknown) {
   if (!strings(values)) return false;
   for (const value of values) {
@@ -87,7 +98,7 @@ function packages(values: unknown) {
       ? /^flatpak:[a-zA-Z0-9_][a-zA-Z0-9_-]*(\.[a-zA-Z0-9_][a-zA-Z0-9_-]*){2,}$/.test(
           value,
         )
-      : /^(aur:)?[a-zA-Z0-9_@+][a-zA-Z0-9_@+.-]*$/.test(value);
+      : archName(value) || aptName(value);
     if (!valid)
       throw Error(
         `Nieprawidłowy pakiet „${value}”. Użyj git, aur:nazwa lub flatpak:org.app.Example.`,
@@ -100,9 +111,21 @@ export function validate(data: unknown): Profiles {
     !record(data) ||
     !record(data.groups) ||
     !record(data.devices) ||
-    Object.keys(data).some((k) => !["groups", "devices"].includes(k))
+    Object.keys(data).some((k) => !["groups", "devices", "mappings"].includes(k))
   )
     throw Error("Oczekiwano obiektu z polami groups i devices.");
+  if ("mappings" in data) {
+    if (!record(data.mappings)) throw Error("Pole mappings musi być obiektem.");
+    for (const [key, targets] of Object.entries(data.mappings)) {
+      if (!nativeName.test(key) || !record(targets) || !Object.keys(targets).length)
+        throw Error(`mappings: podaj prostą nazwę pakietu i obiekt platform zamiast „${key}”.`);
+      for (const [platform, target] of Object.entries(targets)) {
+        if (typeof target !== "string" || !(platform === "arch" ? archName(target)
+          : (platform === "debian" || platform === "ubuntu") && aptName(target)))
+          throw Error(`mappings.${key}.${platform}: nieprawidłowa platforma lub nazwa pakietu.`);
+      }
+    }
+  }
   for (const [name, list] of Object.entries(data.groups))
     if (!name.trim() || !packages(list))
       throw Error(`Grupa „${name}” wymaga nazwy i listy pakietów.`);
@@ -144,14 +167,34 @@ export function validate(data: unknown): Profiles {
   }
   return data as Profiles;
 }
-export function managed(profiles: Profiles, name: string) {
+function normalizeNative(name: string, platform?: Platform | null) {
+  return platform && platform !== "arch" && aptName(name) ? name.replace(/:amd64$/, "") : name;
+}
+export function resolvePackage(profiles: Profiles, pkg: string, platform?: Platform | null) {
+  if (pkg.startsWith("flatpak:")) return pkg;
+  const target = platform ?? "arch";
+  const alias = normalizeNative(pkg, target);
+  const name = normalizeNative(profiles.mappings?.[alias]?.[target] ?? alias, target);
+  return (target === "arch" ? archName(name) : aptName(name)) ? name : null;
+}
+function desired(profiles: Profiles, name: string, platform?: Platform | null) {
   const profile = profiles.devices[name];
-  const packages = new Set(
-    profile.groups.flatMap((group) => profiles.groups[group]),
-  );
-  for (const pkg of profile.include ?? []) packages.add(pkg);
-  for (const pkg of profile.exclude ?? []) packages.delete(pkg);
-  return packages;
+  const excluded = new Set(profile.exclude?.map((pkg) => normalizeNative(pkg, platform)));
+  const sources = new Map<string, Set<string>>();
+  function add(raw: string, group?: string) {
+    if (excluded.has(normalizeNative(raw, platform))) return;
+    const pkg = resolvePackage(profiles, raw, platform);
+    if (!pkg || excluded.has(pkg)) return;
+    if (!sources.has(pkg)) sources.set(pkg, new Set());
+    if (group) sources.get(pkg)!.add(group);
+  }
+  for (const group of profile.groups)
+    for (const pkg of profiles.groups[group]) add(pkg, group);
+  for (const pkg of profile.include ?? []) add(pkg);
+  return sources;
+}
+export function managed(profiles: Profiles, name: string, platform?: Platform | null) {
+  return new Set(desired(profiles, name, platform).keys());
 }
 export function current(device: Device, revision: number) {
   return device.paired && (device.revision === revision || device.projected === true);
@@ -164,12 +207,10 @@ export function compare(
 ) {
   const sources = new Map<string, Set<string>>();
   const reports = devices.map((device) => {
-    const wanted = managed(profiles, device.name);
-    for (const pkg of wanted)
+    const wanted = desired(profiles, device.name, device.platform);
+    for (const [pkg, groups] of wanted) {
       if (!sources.has(pkg)) sources.set(pkg, new Set());
-    for (const group of profiles.devices[device.name].groups) {
-      for (const pkg of profiles.groups[group])
-        if (wanted.has(pkg)) sources.get(pkg)!.add(group);
+      for (const group of groups) sources.get(pkg)!.add(group);
     }
     return {
       wanted,
@@ -201,8 +242,10 @@ const updateLabels = {
   current: "agent aktualny",
 };
 
-export function agentReport({ agent_version, update_status }: Pick<Device, "agent_version" | "update_status">) {
+export function agentReport({ agent_version, update_status, platform }: Pick<Device, "agent_version" | "update_status" | "platform">) {
   const version = agent_version?.replace(/^v/, "");
+  const label = `Agent ${version ? `v${version}` : "(brak wersji)"}`;
+  if (isApt(platform) && !update_status) return `${label}: aktualizuj ręcznie`;
   const match = version?.match(/^0\.(\d+)\.(\d+)(-.*)?(?:\+.*)?$/);
   const [, minor, patch, prerelease] = match ?? [];
   const legacy = match && (Number(minor) < 7 ||
@@ -212,7 +255,7 @@ export function agentReport({ agent_version, update_status }: Pick<Device, "agen
     : legacy
       ? "ta wersja nie obsługuje automatycznych aktualizacji. Zaktualizuj agenta ręcznie do wersji co najmniej 0.7.1."
       : "brak wyniku aktualizacji";
-  return `Agent ${version ? `v${version}` : "(brak wersji)"}: ${result}`;
+  return `${label}: ${result}`;
 }
 
 export const flatpakStatus = {
@@ -220,6 +263,14 @@ export const flatpakStatus = {
   not_verified: "Flatpak: brakujące aplikacje nie są dostępne w stabilnym katalogu Flathub Verified dla tej architektury. Wymagają ręcznego zatwierdzenia.",
   failed: "Flatpak: instalacja nie powiodła się. Sprawdź dziennik usługi packmesh-agent na urządzeniu.",
 };
+export function isApt(platform?: Platform | null) {
+  return platform === "debian" || platform === "ubuntu";
+}
+export function upgradeLabel(platform?: Platform | null) {
+  return isApt(platform) ? `${platform === "debian" ? "Debian" : "Ubuntu"} · APT` : "Arch Linux · pacman -Syu";
+}
+export const aptScope =
+  "Agent może instalować brakujące pakiety z repozytoriów APT skonfigurowanych na urządzeniu oraz stabilne aplikacje Flathub Verified dla użytkownika. Grupa server lub wykluczenie flatpak blokuje automatyzację Flatpak. Pliki wymagają ręcznego zatwierdzenia. Pełne aktualizacje systemu planuje się oddzielnie.";
 export const autoScope =
   "Agent może instalować brakujące pakiety z core i extra Arch Linux (instalator PackMesh i grupa wheel) oraz stabilne aplikacje Flathub Verified dla bieżącego użytkownika. Jeśli trzeba, zainstaluje też Flatpak. Grupa server lub wykluczenie flatpak blokuje tę automatyzację. AUR i pliki wymagają ręcznego zatwierdzenia. Pełne aktualizacje systemu wymagają osobnego harmonogramu i lokalnego okna serwisowego.";
 export const legacyWarning =
@@ -228,12 +279,17 @@ export const legacyWarning =
 export const updateGuide =
   "Serwer wybiera jedno urządzenie testowe (canary). Reszta floty z włączoną opcją czeka na udaną synchronizację nowej wersji. Błąd urządzenia testowego wstrzymuje tę wersję.";
 
-export function autoWarning({ devices }: Profiles) {
+export function autoWarning({ devices }: Profiles, reports: Pick<Device, "name" | "platform">[] = []) {
+  const apt = new Set(reports.filter(d => isApt(d.platform)).map(d => d.name));
   const names = Object.keys(devices).filter((name) => devices[name].mode === "auto");
-  const updates = Object.keys(devices).filter((name) => devices[name].auto_update);
+  const updates = Object.keys(devices).filter((name) => devices[name].auto_update && !apt.has(name));
   const warnings = [];
-  if (names.length)
-    warnings.push(`Tryb automatyczny: ${names.join(", ")}\n\n${autoScope}\n${legacyWarning}`);
+  for (const [group, scope] of [
+    [names.filter(n => !apt.has(n)), autoScope],
+    [names.filter(n => apt.has(n)), aptScope],
+  ] as const) {
+    if (group.length) warnings.push(`Tryb automatyczny: ${group.join(", ")}\n\n${scope}\n${legacyWarning}`);
+  }
   if (updates.length)
     warnings.push(`Automatyczne aktualizacje agenta: ${updates.join(", ")}\n${updateGuide}`);
   return warnings.length ? `${warnings.join("\n\n")}\n\nOpublikować profile?` : null;

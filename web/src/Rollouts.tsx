@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import {
   Conflict, rolloutBlock, rolloutPlan, type api, type Rollout, type RolloutSummary,
 } from "./api";
-import { modeLabels, type Fleet } from "./profiles";
+import { upgradeLabel, modeLabels, type Fleet } from "./profiles";
 import "./Rollouts.css";
 
 type Client = ReturnType<typeof api>;
@@ -31,9 +31,10 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
     setError("");
     try {
       const plan = rolloutPlan(fleet, selected, clock(), period);
-      const order = selected.map((name, i) => `${i + 1}. ${name} · fala ${wave(i)}`);
+      const order = selected.map((name, i) =>
+        `${i + 1}. ${name} · ${upgradeLabel(fleet.devices.find(d => d.name === name)?.platform)} · fala ${wave(i)}`);
       if (!window.confirm([
-        "Pełna aktualizacja systemu (pacman -Syu)", range(plan), ...order,
+        "Pełna aktualizacja systemu", range(plan), ...order,
         "Instalator sprawdzi uprawnienia i termin. Potwierdzasz zlecenie?",
       ].join("\n"))) return;
       if (clock() >= plan.ends || (period && clock() > plan.starts))
@@ -52,7 +53,7 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
   return (
     <div className="rollout-page">
       {fleet.admin && <section className="box">
-        <h2>Pełna aktualizacja systemu · pacman -Syu</h2>
+        <h2>Pełna aktualizacja systemu</h2>
         <p>Wybierz urządzenia w kolejności aktualizacji. Najpierw ruszy jedno, potem trzy,
           następnie pozostałe. Błąd zatrzyma kolejne uruchomienia.</p>
         <p>W trybie centralnym termin ustalasz tutaj. Urządzenia z lokalnym oknem można
@@ -86,7 +87,7 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
                     setError("");
                     setSelected(e.target.checked ? [...selected, d.name] : selected.filter(n => n !== d.name));
                   }} />
-                <span><strong>{d.name}</strong> · {mode ? modeLabels[mode] : "Brak trybu"}
+                <span><strong>{d.name}</strong> · {upgradeLabel(d.platform)} · {mode ? modeLabels[mode] : "Brak trybu"}
                   {index >= 0 && <b className="mint"> · #{index + 1} · fala {wave(index)}</b>}
                 </span>
                 <span>

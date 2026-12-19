@@ -61,7 +61,7 @@ test("checks package names across groups and device overrides", () => {
     groups: { base: ["git", "aur:yay", "flatpak:org.app.Example"] },
     devices: {},
   });
-  for (const pkg of ["-option", "aur:", "flatpak:a.b", "foo:bar"]) {
+  for (const pkg of ["-option", "aur:", "flatpak:a.b", "foo:bar", "apt:i386", "foo:bar:bad"]) {
     assert.throws(
       () => validate({ groups: { base: [pkg] }, devices: {} }),
       /pakiet/,
@@ -184,4 +184,37 @@ test("local dotfiles accept IDs, not content, paths or inline collisions", () =>
   check(["prefs"]);
   for (const value of [{ prefs: "text" }, ["../prefs"], ["rc"]])
     assert.throws(() => check(value), /local_files/);
+});
+test("JSON validates native mappings and preserves them in drafts", () => {
+  const mappings = { firefox: { debian: "firefox-esr", ubuntu: "browser:i386", arch: "aur:firefox-bin" } };
+  const input = validate({ ...profiles, mappings, groups: { base: ["libc6:i386"] } });
+  assert.deepEqual(policy.bulkEdit(input, ["desktop"], "manual", "", false).mappings, mappings);
+  for (const bad of [null, [], { git: {} }, { "aur:test": {} }, { "libc6:i386": {} }, { git: [] }, { git: { other: "git" } },
+    { git: { arch: "git:i386" } }, { git: { arch: "flatpak:org.app.Example" } },
+    ...["aur:git", "flatpak:org.app.git", "Git", "g", "git:-", "git:ARM", "apt:amd64", "git:invalid", "git_2", null].map(debian => ({ git: { debian } }))])
+    assert.throws(() => validate({ ...profiles, mappings: bad }), /mappings/);
+});
+test("APT warnings describe only applicable automation", () => {
+  const data = { groups: {}, devices: { box: { groups: [], mode: "auto", auto_update: true } } };
+  for (const platform of ["debian", "ubuntu"]) {
+    const warning = policy.autoWarning(data, [{ name: "box", platform }]);
+    assert.match(warning, /APT/);
+    assert.doesNotMatch(warning, /core|pacman|canary/);
+  }
+});
+test("APT agent reports distinguish manual updates from protocol blocks", () => {
+  const box = { platform: "debian", agent_version: "1.0.0" };
+  assert.match(policy.agentReport(box), /ręcznie/);
+  assert.match(policy.agentReport({ ...box, update_status: "blocked" }), /zablokowane/);
+});
+test("APT architecture suffixes are restricted and never treated as source prefixes", () => {
+  for (const arch of ["amd64", "i386", "armhf", "arm64", "armel", "ppc64el", "s390x", "riscv64", "mipsel", "mips64el"]) {
+    assert.ok(policy.aptName(`libc6:${arch}`));
+    for (const reserved of ["apt", "aur", "flatpak"]) assert.ok(!policy.aptName(`${reserved}:${arch}`));
+  }
+  assert.ok(!policy.aptName("libc6:x86-64"));
+});
+test("native APT suffix matches inventory and exclusions", () => {
+  const p = validate({"groups":{"g":["base","libc6:i386","git:amd64","ssh"]},"devices":{"pc":{"groups":["g"],"exclude":["git","openssh-client:amd64"]}},"mappings":{"base":{"debian":"libc6:amd64"},"ssh":{"debian":"openssh-client"}}});
+  assert.deepEqual([...policy.managed(p, "pc", "debian")].sort(), ["libc6", "libc6:i386"]);
 });

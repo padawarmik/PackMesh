@@ -9,7 +9,24 @@ use std::{
 
 #[path = "agent_update.rs"]
 mod agent_update;
-pub use agent_update::update_agent;
+fn allow_agent_update(apt: bool) -> io::Result<()> {
+    if apt {
+        return Err(io::Error::other(
+            "Arch agent updates are unavailable on APT systems",
+        ));
+    }
+    Ok(())
+}
+
+pub fn update_agent(version: &str) -> io::Result<()> {
+    allow_agent_update(super::platform()?.is_apt())?;
+    agent_update::update_agent(version)
+}
+
+#[path = "apt_install.rs"]
+mod apt_install;
+pub use apt_install::apt_manual;
+pub(crate) use apt_install::apt_upgrade;
 
 const CONFIG: &str = "/usr/share/packmesh/pacman.conf";
 const PACMAN: &str = "/usr/bin/pacman";
@@ -28,7 +45,8 @@ pub(super) fn send(payload: &[u8], timeout: u64) -> Result<UnixStream> {
 }
 
 pub fn request(missing: &Packages) -> Result<()> {
-    let packages: Vec<_> = missing.iter().filter(|name| !name.contains(':')).collect();
+    let apt = super::platform()?.is_apt();
+    let packages: Vec<_> = missing.iter().filter(|name| native(name, apt)).collect();
     if packages.is_empty() {
         return Ok(());
     }
@@ -44,7 +62,15 @@ pub fn request(missing: &Packages) -> Result<()> {
     Ok(())
 }
 
-fn parse(data: &[u8]) -> Result<Packages> {
+fn native(name: &str, apt: bool) -> bool {
+    if apt {
+        packmesh::valid_apt_name(name)
+    } else {
+        !name.contains(':')
+    }
+}
+
+fn parse(data: &[u8], apt: bool) -> Result<Packages> {
     if data.len() > LIMIT {
         return Err("oversized request".into());
     }
@@ -52,7 +78,7 @@ fn parse(data: &[u8]) -> Result<Packages> {
     if names.is_empty()
         || names
             .iter()
-            .any(|name| name.contains(':') || name.len() > 255)
+            .any(|name| !native(name, apt) || name.len() > 255)
     {
         return Err("expected native package names".into());
     }
@@ -83,18 +109,30 @@ pub fn serve() -> Result<()> {
     Read::by_ref(&mut socket)
         .take((LIMIT + 1) as u64)
         .read_to_end(&mut data)?;
+    let apt = packmesh::Platform::detect()?.is_apt();
     if data.first() == Some(&b'{') && data.len() <= LIMIT {
         if let Ok(request) = serde_json::from_slice::<agent_update::Request>(&data) {
+            allow_agent_update(apt)?;
             agent_update::install(request.update_agent)?;
             socket.write_all(b"OK\n")?;
             return Ok(());
         }
         return super::upgrade::serve(&data, socket);
     }
-    let requested = parse(&data)?;
+    let requested = parse(&data, apt)?;
+    if apt {
+        apt_install::automatic(&requested)?;
+    } else {
+        pacman_install(&requested)?;
+    }
+    socket.write_all(b"OK\n")?;
+    Ok(())
+}
+
+fn pacman_install(requested: &Packages) -> Result<()> {
     let installed = inventory(PACMAN, &["-Qq", "--config", CONFIG])?;
     let repos = inventory(PACMAN, &["-Sl", "--config", CONFIG, "core", "extra"])?;
-    let names = targets(&requested, &installed, &repos);
+    let names = targets(requested, &installed, &repos);
     if !names.is_empty()
         && !Command::new(PACMAN)
             .args(["-S", "--config", CONFIG, "--needed", "--noconfirm", "--"])
@@ -105,13 +143,40 @@ pub fn serve() -> Result<()> {
     {
         return Err("automatic Pacman transaction failed".into());
     }
-    socket.write_all(b"OK\n")?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apt_request_accepts_only_literal_native_names() {
+        let data = br#"["libc6:i386","libc++","libx.1"]"#;
+        assert_eq!(parse(data, true).unwrap().len(), 3);
+        assert!(parse(data, false).is_err());
+        for name in [
+            "--config",
+            "foo=1",
+            "foo/bar",
+            "foo:any",
+            "foo:linux-any",
+            "foo*",
+            "foo|bar",
+            "foo),?true",
+            "~nfoo",
+            "aur:foo",
+            "flatpak:org.app.Example",
+            "foo (>= 1)",
+        ] {
+            assert!(
+                parse(&serde_json::to_vec(&[name]).unwrap(), true).is_err(),
+                "{name}"
+            );
+        }
+        assert!(allow_agent_update(true).is_err());
+        assert!(allow_agent_update(false).is_ok());
+    }
 
     #[test]
     fn rejects_non_native_and_malformed_requests() {
@@ -124,14 +189,14 @@ mod tests {
             r#"["foo bar"]"#,
             "{}",
         ] {
-            assert!(parse(input.as_bytes()).is_err(), "{input}");
+            assert!(parse(input.as_bytes(), false).is_err(), "{input}");
         }
-        assert!(parse(&vec![b' '; LIMIT + 1]).is_err());
+        assert!(parse(&vec![b' '; LIMIT + 1], false).is_err());
     }
 
     #[test]
     fn exact_official_missing_names_only() {
-        let requested = parse(br#"["vim","git","third","virtual","git"]"#).unwrap();
+        let requested = parse(br#"["vim","git","third","virtual","git"]"#, false).unwrap();
         let installed = Packages::from(["vim".into()]);
         let repos = Packages::from([
             "core vim 1".into(),

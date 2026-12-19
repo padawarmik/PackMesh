@@ -36,6 +36,7 @@ impl Home {
             cmd.env("PACKMESH_REPORT_SYSTEM", value);
         }
         let mut child = cmd
+            .env("PACKMESH_TEST_PLATFORM", "arch")
             .env_remove("DATABASE_URL")
             .env("PACKMESH_INSTALL_SOCKET", self.0.join("sock"))
             .env("HOME", &self.0)
@@ -210,6 +211,38 @@ async fn reporting_plan(plan: Value) -> (String, std::sync::mpsc::Receiver<Value
 }
 
 #[tokio::test]
+async fn apt_agent_rejects_legacy_or_wrong_family_before_installing() {
+    for platform in ["arch", "ubuntu"] {
+        let mut plan =
+            json!({"protocol":1,"revision":1,"packages":["git"],"files":{},"mode":"auto"});
+        if platform != "arch" {
+            plan["platform"] = json!(platform);
+        }
+        let (url, recv) = reporting_plan(plan).await;
+        tokio::task::spawn_blocking(move || {
+            let home = Home::new();
+            assert!(home.agent(&["pair", &url, "pc"]).status.success());
+            let out = Command::new(env!("CARGO_BIN_EXE_packmesh-agent"))
+                .env_clear()
+                .env("PACKMESH_TEST_PLATFORM", "debian")
+                .env("HOME", &home.0)
+                .env("PATH", &home.0)
+                .args(["sync", &url, "pc"])
+                .output()
+                .unwrap();
+            assert!(
+                !out.status.success()
+                    && String::from_utf8_lossy(&out.stderr)
+                        .contains("incompatible package platform")
+            );
+            assert!(recv.try_recv().is_err());
+        })
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
 async fn oversized_inventory_never_sends_an_incomplete_report() {
     let (url, recv) = empty_plan().await;
     tokio::task::spawn_blocking(move || {
@@ -366,6 +399,7 @@ echo "${0##*/} $*" >> "$HOME/log"
         let mut child = Command::new("/usr/bin/script")
             .env("SHELL", "/bin/sh")
             .env_remove("PACKMESH_REPORT_INVENTORY")
+            .env("PACKMESH_TEST_PLATFORM", "arch")
             .env_remove("DATABASE_URL")
             .env("PATH", &home.0)
             .env("HOME", &home.0)

@@ -18,6 +18,10 @@ pub(super) fn query(program: &str, args: &[&str]) -> Result<Option<String>> {
     Ok(Some(String::from_utf8(output.stdout)?))
 }
 
+#[path = "apt_inventory.rs"]
+mod apt_inventory;
+pub(super) use apt_inventory::{apt, apt_name, apt_names, native_arch};
+
 fn subset(flag: &str) -> Result<Packages> {
     let names = query("pacman", &[flag])?.ok_or("pacman unavailable")?;
     let mut result = Packages::new();
@@ -29,12 +33,16 @@ fn subset(flag: &str) -> Result<Packages> {
     Ok(result)
 }
 
-pub(super) fn collect() -> Result<Value> {
-    let packages = query("pacman", &["-Q"])?;
-    let apps = query(
+fn flatpak_apps() -> Result<Option<String>> {
+    query(
         "flatpak",
         &["list", "--user", "--app", "--columns=application,version"],
-    )?;
+    )
+}
+
+pub(super) fn collect() -> Result<Value> {
+    let packages = query("pacman", &["-Q"])?;
+    let apps = flatpak_apps()?;
     if packages.is_none() && apps.is_none() {
         return Err("no package manager".into());
     }
