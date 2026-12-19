@@ -1,0 +1,332 @@
+use super::{acl, reply, Package, Policy};
+use std::{
+    ffi::OsString,
+    fs::File,
+    io::{self, Read, Write},
+    mem::size_of_val,
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    ptr::null_mut,
+    sync::atomic::{AtomicBool, Ordering},
+    thread::sleep,
+    time::{Duration, Instant},
+};
+use windows_service::{
+    define_windows_service,
+    service::{
+        ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus,
+        ServiceType,
+    },
+    service_control_handler::{self, ServiceControlHandlerResult},
+    service_dispatcher,
+};
+use windows_sys::{
+    core::w,
+    Win32::{
+        Foundation::{
+            LocalFree, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING,
+            INVALID_HANDLE_VALUE,
+        },
+        Security::{
+            Authorization::{
+                ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+            },
+            GetTokenInformation, IsWellKnownSid, TokenUser, WinLocalSystemSid, SECURITY_ATTRIBUTES,
+            TOKEN_QUERY, TOKEN_USER,
+        },
+        Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX},
+        System::{
+            Pipes::*,
+            Threading::{GetCurrentProcess, OpenProcessToken},
+        },
+    },
+};
+
+const NAME: &str = "PackMeshInstaller";
+static STOP: AtomicBool = AtomicBool::new(false);
+fn stopping() -> bool {
+    STOP.load(Ordering::Relaxed)
+}
+
+define_windows_service!(entry, run);
+pub fn dispatch() -> windows_service::Result<()> {
+    service_dispatcher::start(NAME, entry)
+}
+fn run(_: Vec<OsString>) {
+    let Ok(status) = service_control_handler::register(NAME, |event| {
+        match event {
+            ServiceControl::Stop | ServiceControl::Shutdown => STOP.store(true, Ordering::Relaxed),
+            ServiceControl::Interrogate => (),
+            _ => return ServiceControlHandlerResult::NotImplemented,
+        }
+        ServiceControlHandlerResult::NoError
+    }) else {
+        return;
+    };
+    let report = |state, code| {
+        status.set_service_status(ServiceStatus {
+            service_type: ServiceType::OWN_PROCESS,
+            current_state: state,
+            controls_accepted: if state == ServiceState::Running {
+                ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN
+            } else {
+                ServiceControlAccept::empty()
+            },
+            exit_code: ServiceExitCode::Win32(code),
+            checkpoint: 0,
+            wait_hint: Duration::ZERO,
+            process_id: None,
+        })
+    };
+    let result = (|| -> io::Result<()> {
+        let policy = load()?;
+        let mut pipe = create(&policy.sid)?;
+        report(ServiceState::Running, 0).map_err(io::Error::other)?;
+        serve(&mut pipe, &policy)
+    })();
+    let _ = report(
+        ServiceState::Stopped,
+        match result {
+            Ok(()) => 0,
+            Err(e) => e.raw_os_error().unwrap_or(1) as u32,
+        },
+    );
+}
+
+fn load() -> io::Result<Policy> {
+    // The token buffer is pointer-aligned and includes space for the trailing SID.
+    unsafe {
+        let mut raw = null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let token = OwnedHandle::from_raw_handle(raw);
+        let mut buf = [0usize; 64];
+        let mut len = 0;
+        if GetTokenInformation(
+            token.as_raw_handle(),
+            TokenUser,
+            buf.as_mut_ptr().cast(),
+            size_of_val(&buf) as u32,
+            &mut len,
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let user = &*buf.as_ptr().cast::<TOKEN_USER>();
+        if IsWellKnownSid(user.User.Sid, WinLocalSystemSid) == 0 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+    let exe = std::env::current_exe()?.canonicalize()?;
+    let dir = exe.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    if !dir.starts_with(std::fs::canonicalize(r"C:\Program Files")?) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    protected(dir)?;
+    let path = dir.join("policy.json");
+    protected(&path)?;
+    let path = path.canonicalize()?;
+    if path.parent() != Some(dir) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let mut bytes = Vec::new();
+    File::open(path)?.take(65537).read_to_end(&mut bytes)?;
+    if bytes.len() > 65536 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Policy::parse(&bytes).ok_or(io::ErrorKind::InvalidData.into())
+}
+
+// Reject reparse points, untrusted owners and even conditional/unrecognized
+// grants. Check parents first so a client cannot swap a validated child.
+fn protected(path: &std::path::Path) -> io::Result<()> {
+    use std::os::windows::{ffi::OsStrExt, fs::MetadataExt};
+    use windows_sys::Win32::Security::{
+        Authorization::{ConvertSidToStringSidA, GetNamedSecurityInfoW, SE_FILE_OBJECT},
+        GetAce, ACCESS_ALLOWED_ACE, ACE_HEADER, DACL_SECURITY_INFORMATION, INHERIT_ONLY_ACE,
+        OWNER_SECURITY_INFORMATION, PSID,
+    };
+    unsafe fn trusted(sid: PSID) -> bool {
+        let mut text = null_mut();
+        if sid.is_null() || ConvertSidToStringSidA(sid, &mut text) == 0 {
+            return false;
+        }
+        let ok = std::ffi::CStr::from_ptr(text.cast())
+            .to_str()
+            .is_ok_and(super::trusted_writer);
+        LocalFree(text.cast());
+        ok
+    }
+    if path.symlink_metadata()?.file_attributes() & 0x400 != 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // The OS owns and validates ACE layout; SID pointers borrow the returned descriptor.
+    unsafe {
+        let (mut owner, mut dacl, mut sd) = (null_mut(), null_mut(), null_mut());
+        let err = GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            null_mut(),
+            &mut dacl,
+            null_mut(),
+            &mut sd,
+        );
+        if err != 0 {
+            return Err(io::Error::from_raw_os_error(err as i32));
+        }
+        let ok = trusted(owner)
+            && !dacl.is_null()
+            && (0..(*dacl).AceCount).all(|i| {
+                let mut raw = null_mut();
+                if GetAce(dacl, i.into(), &mut raw) == 0 {
+                    return false;
+                }
+                let header = &*raw.cast::<ACE_HEADER>();
+                if header.AceFlags & INHERIT_ONLY_ACE as u8 != 0 {
+                    return true;
+                }
+                match header.AceType {
+                    0 => {
+                        let ace = &*raw.cast::<ACCESS_ALLOWED_ACE>();
+                        !super::can_modify(ace.Mask)
+                            || trusted(std::ptr::addr_of!(ace.SidStart).cast_mut().cast())
+                    }
+                    1 => true, // ACCESS_DENIED_ACE
+                    _ => false,
+                }
+            });
+        LocalFree(sd);
+        if ok {
+            Ok(())
+        } else {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+    }
+}
+
+struct Pipe(File);
+fn create(sid: &str) -> io::Result<Pipe> {
+    let sddl: Vec<u16> = acl(sid).encode_utf16().chain([0]).collect();
+    // CreateNamedPipe copies the descriptor; release the LocalAlloc allocation even on error.
+    unsafe {
+        let mut descriptor = null_mut();
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            null_mut(),
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        let raw = CreateNamedPipeW(
+            w!(r"\\.\pipe\PackMeshInstaller"),
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_REJECT_REMOTE_CLIENTS | PIPE_NOWAIT | PIPE_TYPE_BYTE,
+            1,
+            64,
+            512,
+            1000,
+            &attributes,
+        );
+        let result = if raw == INVALID_HANDLE_VALUE {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(Pipe(File::from_raw_handle(raw)))
+        };
+        LocalFree(descriptor);
+        result
+    }
+}
+impl Read for Pipe {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self.0.read(buf) {
+            Err(e) if e.raw_os_error() == Some(ERROR_NO_DATA as i32) => {
+                Err(io::ErrorKind::WouldBlock.into())
+            }
+            other => other,
+        }
+    }
+}
+
+// Keep one handle for the entire SCM lifetime. With NOWAIT, a nonzero
+// ConnectNamedPipe result means listening, not that a client has arrived.
+fn serve(pipe: &mut Pipe, policy: &Policy) -> io::Result<()> {
+    let h = pipe.0.as_raw_handle();
+    while !stopping() {
+        if unsafe { ConnectNamedPipe(h, null_mut()) } == 0 {
+            let e = io::Error::last_os_error();
+            match e.raw_os_error().map(|n| n as u32) {
+                Some(ERROR_PIPE_CONNECTED) => {
+                    let start = Instant::now();
+                    let response = reply(
+                        pipe,
+                        policy,
+                        || stopping() || start.elapsed() >= Duration::from_secs(5),
+                        install,
+                    );
+                    // No blocking FlushFileBuffers: allow the reader to drain and close.
+                    if pipe.0.write(response).is_ok_and(|n| n == response.len()) {
+                        let sent = Instant::now();
+                        while !stopping()
+                            && sent.elapsed() < Duration::from_secs(2)
+                            && unsafe {
+                                PeekNamedPipe(h, null_mut(), 0, null_mut(), null_mut(), null_mut())
+                            } != 0
+                        {
+                            sleep(Duration::from_millis(10));
+                        }
+                    }
+                }
+                Some(ERROR_NO_DATA) => (),
+                Some(ERROR_PIPE_LISTENING) => {
+                    sleep(Duration::from_millis(30));
+                    continue;
+                }
+                _ => return Err(e),
+            }
+            if unsafe { DisconnectNamedPipe(h) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+    }
+    Ok(())
+}
+fn install(package: Package<'_>) -> bool {
+    if stopping() {
+        return false;
+    }
+    if matches!(package, Package::Choco(_)) {
+        let root = std::path::Path::new(r"C:\ProgramData\chocolatey");
+        if protected(root).is_err()
+            || protected(&root.join("bin")).is_err()
+            || protected(&root.join(r"bin\choco.exe")).is_err()
+        {
+            return false;
+        }
+    }
+    let Ok(mut child) = package.command().spawn() else {
+        return false;
+    };
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if !stopping() && start.elapsed() < Duration::from_secs(840) => {
+                sleep(Duration::from_millis(200))
+            }
+            _ => {
+                let _ = child.kill();
+                return false;
+            }
+        }
+    }
+}

@@ -1,0 +1,27 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+// Task Scheduler otherwise opens a console for every periodic sync.
+#[cfg(windows)]
+fn main() -> std::io::Result<std::process::ExitCode> {
+    use std::{
+        os::windows::process::CommandExt,
+        process::{Command, ExitCode},
+    };
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+    let exe = std::env::current_exe()?.with_file_name("packmesh-agent.exe");
+    let status = Command::new(exe)
+        .creation_flags(CREATE_NO_WINDOW)
+        .arg("poll")
+        .args(std::env::args_os().skip(1))
+        .status()?;
+    Ok(if status.success() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+#[cfg(not(windows))]
+fn main() {
+    panic!("Windows only")
+}

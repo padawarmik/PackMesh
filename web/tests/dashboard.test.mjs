@@ -30,4 +30,23 @@ test("platform-specific profile previews, JSON help and rollout controls", async
   const rollout = render(Rollouts, { fleet: { admin: true, devices: [report], profiles } });
   assert.match(rollout, /APT/);
   assert.doesNotMatch(rollout, /pacman/);
+  const windows = { ...report, platform: "windows", paired: true, maintenance: { starts: 1, ends: 9999999999 } };
+  const mapped = { ...profiles, mappings: { firefox: { windows: "winget:Mozilla.Firefox" } } };
+  const { setLanguage } = await server.ssrLoadModule("/src/i18n.ts");
+  for (const language of ["pl", "en"]) {
+    setLanguage(language);
+    const editor = render(ProfileForm, { panel, profiles: mapped, report: windows });
+    assert.match(editor, /winget:Mozilla.Firefox/);
+    assert.match(editor, /choco:id/);
+    const manual = render(ProfileForm, { panel, report: windows, profiles: {
+      ...mapped, devices: { box: { ...mapped.devices.box, mode: "manual" } },
+    } });
+    assert.match(manual, /Program Files\\PackMesh\\packmesh-agent\.exe.*sync .*box.* --apply/);
+    assert.match(manual, /<code>y<\/code>/);
+    assert.doesNotMatch(editor, /auto_update|Arch Linux|Flatpak/);
+    const disabled = render(Rollouts, { fleet: { admin: true, devices: [windows], profiles, rollout_key: "key" } });
+    assert.match(disabled, /checkbox[^>]*disabled/);
+    assert.match(disabled, /Windows/);
+    assert.doesNotMatch(disabled, /pacman|trust-rollouts/);
+  }
 });

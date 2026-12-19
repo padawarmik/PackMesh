@@ -21,7 +21,7 @@ import {
   connectionLabels,
   compare,
   current,
-  managed,
+  managed, packageKey,
   isApt,
   upgradeLabel,
   modeLabels,
@@ -113,7 +113,7 @@ export function DeviceSummary({
       {d.paired && !d.reported_mode && <p className="amber">{legacyWarning()}</p>}
       <div className="package-state">
         <strong className={tone(d, fleet.revision)}>
-          {t("Pakiety", "Packages")} · {isApt(d.platform) && `${upgradeLabel(d.platform)} · `}{status(d, fleet.revision)}
+          {t("Pakiety", "Packages")} · {(isApt(d.platform) || d.platform === "windows") && `${upgradeLabel(d.platform)} · `}{status(d, fleet.revision)}
         </strong>
         {d.projected && (
           <div>
@@ -190,7 +190,8 @@ export function Card({
   const profile = profiles.devices[d.name];
   const wanted = managed(profiles, d.name, d.platform);
   const fresh = current(d, revision);
-  const missing = new Set(d.missing.filter((name) => wanted.has(name))).size;
+  const reportedMissing = new Set(d.missing.map(packageKey));
+  const missing = [...wanted].filter(name => reportedMissing.has(packageKey(name))).length;
   const Badge = !fresh ? CircleHelp : missing ? CircleAlert : CircleCheck;
   return (
     <button className="card" disabled={busy} onClick={onClick}>
@@ -201,7 +202,7 @@ export function Card({
         <span>
           <strong>{d.name}</strong>
           <small>
-            {d.system?.os || (isApt(d.platform) ? upgradeLabel(d.platform) : "—")}
+            {d.system?.os || (isApt(d.platform) || d.platform === "windows" ? upgradeLabel(d.platform) : "—")}
             {d.agent_version && ` · v${d.agent_version.replace(/^v/, "")}`}
           </small>
         </span>

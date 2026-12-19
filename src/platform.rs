@@ -7,6 +7,7 @@ pub enum Platform {
     Arch,
     Debian,
     Ubuntu,
+    Windows,
 }
 
 impl Platform {
@@ -56,16 +57,35 @@ impl Platform {
             .ok_or_else(invalid)
     }
     pub fn is_apt(self) -> bool {
-        self != Self::Arch
+        matches!(self, Self::Debian | Self::Ubuntu)
     }
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Arch => "arch",
             Self::Debian => "debian",
             Self::Ubuntu => "ubuntu",
+            Self::Windows => "windows",
         }
     }
     pub fn supports(self, name: &str) -> bool {
+        if self == Self::Windows {
+            let Some((source, id)) = name.split_once(':') else {
+                return false;
+            };
+            return match source {
+                "winget" => id.contains('.'),
+                "choco" => id.len() <= 100 && !id.eq_ignore_ascii_case("all"),
+                _ => false,
+            } && id.len() <= 255
+                && id.split('.').all(|part| {
+                    part.as_bytes()
+                        .first()
+                        .is_some_and(u8::is_ascii_alphanumeric)
+                        && part
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+                });
+        }
         name.starts_with("flatpak:")
             || if self.is_apt() {
                 valid_apt_name(name)
@@ -77,21 +97,22 @@ impl Platform {
 
 pub fn valid_apt_name(package: &str) -> bool {
     let name = if let Some((name, arch)) = package.split_once(':') {
-        if matches!(name, "aur" | "flatpak" | "apt")
-            || !matches!(
-                arch,
-                "amd64"
-                    | "i386"
-                    | "armhf"
-                    | "arm64"
-                    | "armel"
-                    | "ppc64el"
-                    | "s390x"
-                    | "riscv64"
-                    | "mipsel"
-                    | "mips64el"
-            )
-        {
+        if matches!(
+            name,
+            "aur" | "flatpak" | "apt" | "winget" | "choco" | "registry"
+        ) || !matches!(
+            arch,
+            "amd64"
+                | "i386"
+                | "armhf"
+                | "arm64"
+                | "armel"
+                | "ppc64el"
+                | "s390x"
+                | "riscv64"
+                | "mipsel"
+                | "mips64el"
+        ) {
             return false;
         }
         name

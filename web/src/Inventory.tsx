@@ -19,6 +19,9 @@ type Props = {
   publish: (draft: () => Profiles) => void;
 };
 const sources = () => ({
+  winget: "WinGet",
+  choco: "Chocolatey",
+  registry: t("Rejestr Windows · tylko odczyt", "Windows registry · read only"),
   apt: "APT · Debian / Ubuntu",
   pacman: "Pacman",
   foreign: t("Obce (AUR lub lokalne)", "Foreign (AUR or local)"),
@@ -162,7 +165,7 @@ function Packages({
       <Summary name={name} report={first} />
       {second && <Summary name={peer} report={second} />}
       <div className="row">
-        {!!first.inventory?.some((item) => !item.dependency) && (
+        {!!first.inventory?.some((item) => !item.dependency && item.source !== "registry") && (
           <button onClick={() => {
             setPreset(`device:${name}`);
             setSelection(explicitSelection(first.inventory!));
@@ -243,7 +246,7 @@ function Packages({
                   <label className="flex">
                     <input
                       type="checkbox"
-                      disabled={!left || !fleet.admin}
+                      disabled={!left || left.source === "registry" || !fleet.admin}
                       checked={selection.has(key)}
                       aria-label={t(`Wybierz ${item.name}`, `Select ${item.name}`)}
                       onChange={(e) => {

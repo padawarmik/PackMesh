@@ -832,6 +832,19 @@ function Dashboard({
                 <h2 id="title">
                   {t("Parowanie:", "Pairing:")} {panel.name}
                 </h2>
+                <details>
+                  <summary>Windows (PowerShell)</summary>
+                  <a href="https://github.com/padawarmik/PackMesh/tree/v0.10.0/packaging/windows" target="_blank" rel="noreferrer">
+                    {t("Instalacja i uprawnienia", "Installation and permissions")}
+                  </a>
+                  {window.location.protocol === "https:" ? (
+                    <>
+                      <p>{t("Po instalacji uruchom jako zwykły użytkownik w katalogu skryptu:", "After installation, run as a standard user from the script directory:")}</p>
+                      <code className="apply-command">{`.\\setup.ps1 -Server '${window.location.origin}' -Device '${panel.name.replaceAll("'", "''")}'`}</code>
+                    </>
+                  ) : <p>{t("Windows wymaga HTTPS.", "Windows requires HTTPS.")}</p>}
+                </details>
+                <strong>Linux</strong>
                 <PairCommand name={panel.name} />
                 <p>
                   {t(

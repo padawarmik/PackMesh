@@ -78,6 +78,7 @@ export type Catalog = { arch: CatalogItem[] | null; flathub: CatalogItem[] | nul
 type Period = { starts: number; ends: number };
 
 export function rolloutBlock(d: Device, profiles: Profiles, now: number, key?: string | null) {
+  if (d.platform === "windows") return t("Aktualizacje systemu Windows nie są obsługiwane", "Windows system upgrades are not supported");
   if (!d.paired) return t("Urządzenie niesparowane", "Device not paired");
   if (profiles.devices[d.name]?.mode !== "auto") return t("Wymagany tryb Auto", "Auto mode required");
   const w = d.maintenance;

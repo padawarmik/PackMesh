@@ -1,0 +1,389 @@
+use super::*;
+use std::{
+    env, fs,
+    io::{self, IsTerminal, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    ptr::{null, null_mut},
+};
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, LocalFree},
+    Security::{
+        Cryptography::*, GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+    },
+    System::Threading::{GetCurrentProcess, OpenProcessToken},
+};
+use winreg::{RegKey, enums::*};
+
+pub(super) fn dpapi(bytes: &[u8], protect: bool) -> Result<Vec<u8>> {
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: bytes.len().try_into()?,
+        pbData: bytes.as_ptr().cast_mut(),
+    };
+    let mut output = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: null_mut(),
+    };
+    // SAFETY: the input lives through the call. On success DPAPI owns a
+    // LocalAlloc buffer until we copy and free it. Never use machine scope.
+    unsafe {
+        let ok = if protect {
+            CryptProtectData(
+                &input,
+                null(),
+                null(),
+                null(),
+                null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        } else {
+            CryptUnprotectData(
+                &input,
+                null_mut(),
+                null(),
+                null(),
+                null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        ensure!(!output.pbData.is_null(), "empty DPAPI result");
+        let result = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+        LocalFree(output.pbData.cast());
+        Ok(result)
+    }
+}
+
+pub(super) fn standard_user() -> Result<()> {
+    let mut token = null_mut();
+    let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+    let mut len = 0;
+    // SAFETY: use a query-only handle, provide the matching output buffer
+    // and close the handle even if the elevation query fails.
+    unsafe {
+        ensure!(
+            OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) != 0,
+            "cannot open process token"
+        );
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            (&raw mut elevation).cast(),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut len,
+        );
+        CloseHandle(token);
+        ensure!(
+            ok != 0 && elevation.TokenIsElevated == 0,
+            "run PackMesh as a non-elevated user"
+        );
+    }
+    Ok(())
+}
+fn directory(key: &str) -> Result<PathBuf> {
+    let dir = PathBuf::from(env::var_os(key).context("missing Windows directory")?);
+    ensure!(dir.is_absolute(), "invalid Windows directory");
+    Ok(dir)
+}
+pub(super) struct Store {
+    dir: PathBuf,
+    _lock: fs::File,
+}
+impl Store {
+    pub fn open() -> Result<Self> {
+        let dir = directory("LOCALAPPDATA")?.join("PackMesh");
+        fs::create_dir_all(&dir)?;
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join("agent.lock"))?;
+        lock.try_lock()
+            .context("another PackMesh operation is running")?;
+        Ok(Self { dir, _lock: lock })
+    }
+    pub fn save(&self, c: &Credential) -> Result<()> {
+        let blob = dpapi(&serde_json::to_vec(c)?, true)?;
+        let mut file = tempfile::NamedTempFile::new_in(&self.dir)?;
+        file.write_all(&blob)?;
+        file.as_file().sync_all()?;
+        file.persist(self.dir.join("credential.dpapi"))?;
+        Ok(())
+    }
+    pub fn load(&self) -> Result<Credential> {
+        let blob = fs::read(self.dir.join("credential.dpapi")).context("not paired")?;
+        Ok(serde_json::from_slice(&dpapi(&blob, false)?)?)
+    }
+}
+fn registry(scan: &mut Inventory) -> Result<()> {
+    const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+    for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        for view in [KEY_WOW64_32KEY, KEY_WOW64_64KEY] {
+            let root = match RegKey::predef(hive).open_subkey_with_flags(KEY, KEY_READ | view) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                result => result?,
+            };
+            for id in root.enum_keys() {
+                let key = root.open_subkey_with_flags(id?, KEY_READ | view)?;
+                let value = |name: &str| -> io::Result<String> {
+                    match key.get_value(name) {
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+                        result => result,
+                    }
+                };
+                let name = value("DisplayName")?;
+                if !name.trim().is_empty() {
+                    scan.add("registry", &name, &value("DisplayVersion")?)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn command(exe: &Path) -> Result<Command> {
+    ensure!(
+        exe.is_absolute() && exe.extension().is_some_and(|ext| ext == "exe"),
+        "invalid executable path"
+    );
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+    let mut cmd = Command::new(exe);
+    cmd.creation_flags(CREATE_NO_WINDOW)
+        .current_dir(exe.parent().context("missing directory")?)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::null());
+    Ok(cmd)
+}
+fn manager(source: &str) -> Result<PathBuf> {
+    match source {
+        "winget" => Ok(directory("LOCALAPPDATA")?.join(r"Microsoft\WindowsApps\winget.exe")),
+        "choco" => {
+            let root = if env::var_os("ChocolateyInstall").is_some() {
+                directory("ChocolateyInstall")?
+            } else {
+                directory("ProgramData")?.join("chocolatey")
+            };
+            Ok(root.join(r"bin\choco.exe"))
+        }
+        _ => bail!("unknown manager"),
+    }
+}
+fn query(exe: &Path, args: &[&str]) -> Result<String> {
+    let output = command(exe)?.args(args).stdout(Stdio::piped()).output()?;
+    ensure!(output.status.success(), "package query failed");
+    Ok(String::from_utf8(output.stdout)?)
+}
+pub(super) fn scan() -> Result<Inventory> {
+    let mut inventory = Inventory::default();
+    registry(&mut inventory).context("registry inventory failed")?;
+    let winget = manager("winget")?;
+    if winget.try_exists()? {
+        let temp = tempfile::tempdir()?;
+        let export = temp.path().join("inventory.json");
+        let status = command(&winget)?
+            .args([
+                "export",
+                "--source",
+                "winget",
+                "--include-versions",
+                "--accept-source-agreements",
+                "--disable-interactivity",
+                "--output",
+            ])
+            .arg(&export)
+            .status()?;
+        ensure!(status.success(), "WinGet export failed");
+        inventory.winget(&fs::read(export)?)?;
+    }
+    let choco = manager("choco")?;
+    if choco.try_exists()? {
+        // v1's bare list queries remote repositories instead of installed packages.
+        let version = query(&choco, &["--version"])?;
+        ensure!(version.trim().starts_with("2."), "Chocolatey 2.x required");
+        inventory.choco(&query(&choco, &["list", "--limit-output", "--no-color"])?)?;
+    }
+    Ok(inventory)
+}
+pub(super) fn install(t: Target, confirm: bool) -> Result<bool> {
+    if confirm {
+        eprint!("Install {}:{}? [y/N] ", t.source, t.id);
+        io::stderr().flush()?;
+        let mut reply = String::new();
+        io::stdin().read_line(&mut reply)?;
+        if !reply.trim().eq_ignore_ascii_case("y") {
+            return Ok(false);
+        }
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()?;
+    runtime.block_on(async {
+        use std::os::windows::{fs::OpenOptionsExt, io::IntoRawHandle};
+        use tokio::net::windows::named_pipe::NamedPipeClient;
+        // A busy or absent service fails immediately. Never retry a request
+        // that might already have reached the installer, or run it locally.
+        let handle = fs::OpenOptions::new()
+            .access_mode(PIPE_ACCESS)
+            .share_mode(0)
+            .security_qos_flags(PIPE_QOS)
+            .custom_flags(FILE_FLAG_OVERLAPPED)
+            .open(PIPE_PATH)?;
+        // SAFETY: this is an overlapped named-pipe client handle; ownership
+        // transfers exactly once, inside the active Tokio I/O runtime.
+        let pipe = unsafe { NamedPipeClient::from_raw_handle(handle.into_raw_handle())? };
+        exchange(pipe, t, Duration::from_secs(900)).await
+    })?;
+    Ok(true)
+}
+use windows_sys::Win32::{
+    Foundation::GENERIC_READ,
+    Storage::FileSystem::{
+        FILE_FLAG_OVERLAPPED, FILE_WRITE_DATA, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
+    },
+};
+pub(super) const PIPE_PATH: &str = r"\\.\pipe\PackMeshInstaller";
+// GENERIC_WRITE includes FILE_CREATE_PIPE_INSTANCE; do not request it.
+pub(super) const PIPE_ACCESS: u32 = GENERIC_READ | FILE_WRITE_DATA;
+pub(super) const PIPE_QOS: u32 = SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION;
+use reqwest::{
+    StatusCode,
+    blocking::{Client, RequestBuilder},
+};
+use std::{io::Read, time::Duration};
+pub(super) fn client() -> Result<Client> {
+    Ok(Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(60))
+        .build()?)
+}
+pub(super) fn device_request(req: RequestBuilder, token: &str) -> RequestBuilder {
+    req.bearer_auth(token)
+        .header("X-PackMesh-Platform", "windows")
+}
+fn response<T: serde::de::DeserializeOwned>(req: RequestBuilder) -> Result<T> {
+    const LIMIT: u64 = 4 * 1024 * 1024;
+    let r = req.send()?;
+    ensure!(
+        r.status() == StatusCode::OK,
+        "unexpected server status: {}",
+        r.status()
+    );
+    let mut bytes = Vec::new();
+    r.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= LIMIT as usize, "server response too large");
+    serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("invalid server response"))
+}
+#[derive(Deserialize)]
+struct Poll {
+    operation_id: Option<i64>,
+    #[serde(flatten)]
+    stamp: Stamp,
+}
+#[derive(Deserialize)]
+struct Pair {
+    token: String,
+}
+
+pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
+    standard_user()?;
+    if matches!(action, Action::Pair | Action::Provision | Action::Apply) {
+        ensure!(
+            io::stdin().is_terminal() && io::stderr().is_terminal(),
+            "interactive console required"
+        );
+    }
+    let store = Store::open()?;
+    let client = client()?;
+    if matches!(action, Action::Pair | Action::Provision) {
+        let code = rpassword::prompt_password("Pairing code: ")?;
+        ensure!(!code.trim().is_empty(), "empty pairing code");
+        let pair: Pair = response(
+            client
+                .post(format!("{base}/v1/pair"))
+                .json(&json!({"device":device,"code":code.trim()})),
+        )?;
+        let c = Credential {
+            base: base.into(),
+            device: device.into(),
+            token: pair.token,
+            since: Stamp::default(),
+        };
+        c.check(base, device)?;
+        store.save(&c)?;
+        eprintln!("Paired.");
+        if action == Action::Pair {
+            return Ok(());
+        }
+    }
+    let mut c = store.load()?;
+    c.check(base, device)?;
+    let endpoint = format!("{base}/v1/devices/{device}");
+    let post = |path: &str| device_request(client.post(format!("{endpoint}/{path}")), &c.token);
+    let mut operation = None;
+    if action == Action::Poll {
+        let poll: Poll = response(
+            post("claim").json(&json!({"scheduled":true,"agent_version":VERSION,"since":c.since})),
+        )?;
+        let Some(id) = poll.operation_id else {
+            return Ok(());
+        };
+        operation = Some(id);
+        c.since = poll.stamp;
+        if store.save(&c).is_err() {
+            eprintln!("Cannot save poll cursor.");
+        }
+    }
+    let mut reason = "plan_failed";
+    let result = (|| -> Result<bool> {
+        let plan: Plan = response(device_request(
+            client.get(format!("{endpoint}/plan")),
+            &c.token,
+        ))?;
+        if matches!(action, Action::Sync | Action::Apply) && plan.operations {
+            operation = Some(
+                response::<Option<i64>>(
+                    post("claim").json(&json!({"scheduled":false,"agent_version":VERSION})),
+                )?
+                .context("sync already running")?,
+            );
+        }
+        let outcome = reconcile(
+            &plan,
+            action,
+            operation,
+            || {
+                reason = "inventory_failed";
+                scan()
+            },
+            install,
+        )?;
+        println!("{}", outcome.body["missing"]);
+        reason = "report_failed";
+        let body = serde_json::to_vec(&outcome.body)?;
+        ensure!(body.len() <= 8 * 1024 * 1024, "report exceeds 8 MiB");
+        let status = post("report")
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send()?
+            .status();
+        ensure!(status == StatusCode::NO_CONTENT, "report failed: {status}");
+        Ok(outcome.failed)
+    })();
+    if result.is_err()
+        && let Some(id) = operation
+    {
+        let _ = post("failure")
+            .json(&json!({"operation_id":id,"reason":reason}))
+            .send();
+    }
+    ensure!(!result?, "one or more installations failed");
+    Ok(())
+}

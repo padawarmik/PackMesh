@@ -189,7 +189,7 @@ async fn state(
         'operation', (SELECT to_json(o) FROM operations o WHERE device=d.name AND action IN ('sync','scheduled','cli') ORDER BY id DESC LIMIT 1),
         'platform', a.platform, 'maintenance', a.maintenance, 'update_status', a.update_status, 'flatpak_status', a.flatpak_status, 'agent_version', a.agent_version, 'reported_mode', a.reported_mode, 'system', a.system_info, 'last_seen', extract(epoch from a.last_seen), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text,
         CASE WHEN a.token_hash IS NOT NULL AND a.revision <> $3 AND a.inventory IS NOT NULL THEN
-          ARRAY(SELECT CASE WHEN item->>'source'='flatpak' THEN 'flatpak:' ELSE '' END || (item->>'name')
+          ARRAY(SELECT CASE WHEN item->>'source' IN ('flatpak','winget','choco','registry') THEN (item->>'source') || ':' ELSE '' END || (item->>'name')
                 FROM jsonb_array_elements(a.inventory) item) END
         FROM jsonb_object_keys($1::jsonb->'devices') AS d(name) LEFT JOIN device_access a USING(name) ORDER BY d.name")
         .bind(profiles.to_string()).bind(operations::INTERVAL).bind(revision).fetch_all(&mut *tx).await.map_err(|_|DB)?;
@@ -296,6 +296,7 @@ pub(super) fn requested_platform(h: &HeaderMap) -> Api<Platform> {
         None | Some(b"arch") => Ok(Platform::Arch),
         Some(b"debian") => Ok(Platform::Debian),
         Some(b"ubuntu") => Ok(Platform::Ubuntu),
+        Some(b"windows") => Ok(Platform::Windows),
         _ => Err(INVALID),
     }
 }
@@ -315,13 +316,14 @@ async fn authorized(f: &Fleet, h: &HeaderMap, name: &str) -> Api<(i64, Profiles,
 async fn plan(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) -> Api<Json<Value>> {
     let (revision, profiles, packages) = authorized(&f, &h, &name).await?;
     let platform = requested_platform(&h)?;
-    let auto_update = if platform.is_apt() {
+    let linux = platform != Platform::Windows;
+    let auto_update = if platform != Platform::Arch {
         None
     } else {
         updates::offer(&f.pool, &profiles, revision, &name, &bearer(&h)?).await?
     };
     Ok(Json(
-        json!({"platform":platform,"protocol":1,"server_version":updates::TARGET,"auto_update":auto_update,"revision":revision,"operations":true,"rollouts":true,"central_rollouts":true,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
+        json!({"platform":platform,"protocol":1,"server_version":updates::TARGET,"auto_update":auto_update,"revision":revision,"operations":true,"rollouts":linux,"central_rollouts":linux,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":linux && profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
     ))
 }
 async fn packages_for_device(
@@ -380,6 +382,7 @@ fn valid_inventory(items: &[InstalledPackage], platform: Platform) -> bool {
         return false;
     }
     let mut names = Packages::new();
+    let mut registry = Packages::new();
     for item in items {
         if item
             .update
@@ -387,7 +390,7 @@ fn valid_inventory(items: &[InstalledPackage], platform: Platform) -> bool {
             .is_some_and(|s| s.is_empty() || s.len() > 256 || s.contains(char::is_control))
             || (item.source == "flatpak" && (item.update.is_some() || item.vulnerable.is_some()))
             || item.name.len() > 255
-            || (item.source != "apt" && item.name.contains(':'))
+            || (!matches!(item.source.as_str(), "apt" | "registry") && item.name.contains(':'))
             || item.version.len() > 256
             || item.version.chars().any(char::is_control)
         {
@@ -395,9 +398,22 @@ fn valid_inventory(items: &[InstalledPackage], platform: Platform) -> bool {
         }
         // Foreign packages share Pacman's namespace, not Flatpak's.
         let name = match item.source.as_str() {
-            "pacman" | "foreign" if !platform.is_apt() => item.name.clone(),
+            "pacman" | "foreign" if platform == Platform::Arch => item.name.clone(),
             "apt" if platform.is_apt() && packmesh::valid_apt_name(&item.name) => item.name.clone(),
-            "flatpak" => format!("flatpak:{}", item.name),
+            "flatpak" if platform != Platform::Windows => format!("flatpak:{}", item.name),
+            "winget" | "choco" if platform == Platform::Windows => {
+                format!("{}:{}", item.source, item.name.to_ascii_lowercase())
+            }
+            // Registry display names are inventory only, not installation IDs.
+            "registry" if platform == Platform::Windows => {
+                if item.name.trim().is_empty()
+                    || item.name.contains(char::is_control)
+                    || !registry.insert(item.name.to_ascii_lowercase())
+                {
+                    return false;
+                }
+                continue;
+            }
             _ => return false,
         };
         if !names.insert(name) {
@@ -447,7 +463,22 @@ async fn report(
         return Err(Status::CONFLICT);
     }
     let platform = requested_platform(&h)?;
-    if (platform.is_apt() && r.update_status.is_some())
+    let missing_count = r.missing.len();
+    let missing = if platform == Platform::Windows {
+        if r.maintenance.is_some() || r.flatpak_status.is_some() {
+            return Err(INVALID);
+        }
+        // Accept case-insensitive IDs but store the spelling from the published plan.
+        let requested: Packages = r.missing.iter().map(|id| id.to_ascii_lowercase()).collect();
+        packages
+            .iter()
+            .filter(|id| requested.contains(&id.to_ascii_lowercase()))
+            .cloned()
+            .collect::<Packages>()
+    } else {
+        r.missing
+    };
+    if (platform != Platform::Arch && r.update_status.is_some())
         || r.maintenance.as_ref().is_some_and(|window| !window.valid())
         || (r.apply_failed && r.operation_id.is_none())
         || r.inventory
@@ -469,7 +500,8 @@ async fn report(
                     .all(|c| c.is_ascii_alphanumeric() || b".-+".contains(&c))
         })
         || (r.mode.is_some() && r.mode != profiles.mode(&name))
-        || !r.missing.is_subset(&packages)
+        || missing.len() != missing_count
+        || !missing.is_subset(&packages)
         || r.system.as_ref().is_some_and(|s| !s.valid())
     {
         return Err(INVALID);
@@ -482,7 +514,7 @@ async fn report(
     .bind(&name)
     .bind(bearer(&h)?.as_slice())
     .bind(revision)
-    .bind(Vec::from_iter(r.missing))
+    .bind(Vec::from_iter(missing))
     .bind(r.system.map(|info| json!(info).to_string()))
     .bind(r.inventory.map(|items| serde_json::to_string(&items)).transpose().map_err(|_| INVALID)?)
     .bind(json!(r.mode).as_str())
@@ -508,7 +540,7 @@ async fn report(
     {
         return Ok(Status::NO_CONTENT); // Roll back a duplicate snapshot.
     }
-    if !platform.is_apt() {
+    if platform == Platform::Arch {
         updates::observe(
             &mut tx,
             &name,

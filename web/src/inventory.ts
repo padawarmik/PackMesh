@@ -1,9 +1,9 @@
 import { t } from "./i18n.ts";
-import { aptName, resolvePackage, type Device, type Profiles } from "./profiles.ts";
+import { aptName, packageKey, resolvePackage, windowsName, type Device, type Profiles } from "./profiles.ts";
 export type Installed = {
   name: string;
   version: string;
-  source: "apt" | "pacman" | "foreign" | "flatpak";
+  source: "apt" | "pacman" | "foreign" | "flatpak" | "winget" | "choco" | "registry";
   dependency: boolean;
   update?: string;
   vulnerable?: boolean;
@@ -12,12 +12,18 @@ export type Report = {
   last_seen: number | null;
   inventory: Installed[] | null;
 };
+function inventoryKey({ source, name }: Installed) {
+  if (source === "flatpak") return `flatpak:${name}`;
+  if (source === "winget" || source === "choco" || source === "registry")
+    return `${source}:${name.toLowerCase()}`;
+  return name;
+}
 export function compareInstalled(
   first: Report["inventory"],
   second: Report["inventory"],
 ) {
   const index = (items: Report["inventory"]) =>
-    new Map(items?.map((item) => [item.source === "flatpak" ? `flatpak:${item.name}` : item.name, item]));
+    new Map(items?.map((item) => [inventoryKey(item), item]));
   const a = index(first),
     b = index(second);
   return [...new Set([...a.keys(), ...b.keys()])]
@@ -46,6 +52,7 @@ export function matchesFilter(row: { left?: Installed; right?: Installed }, sour
     (!reason || item.dependency === (reason === "dependency")));
 }
 function identifier({ name, source }: Installed, allowAur: boolean) {
+  if (windowsName(`${source}:${name}`)) return `${source}:${name}`;
   if (source === "apt" && aptName(name)) return name;
   if (
     !name ||
@@ -82,8 +89,13 @@ export function stage(
     : exists
       ? draft.groups[name]
       : [];
-  const existing = new Set(previous);
-  const added = ids.filter((id) => !existing.has(id));
+  const existing = new Set(previous.map(packageKey));
+  const added = ids.filter(id => {
+    const key = packageKey(id);
+    if (existing.has(key)) return false;
+    existing.add(key);
+    return true;
+  });
   if (!added.length) throw Error(t("Brak nowych pakietów do dodania.", "No new packages to add."));
   const affected = Object.keys(draft.devices).filter((id) =>
     isDevice ? id === name : draft.devices[id].groups.includes(name),
@@ -92,11 +104,11 @@ export function stage(
   const exceptions: string[] = [];
   const platforms = new Map(devices.map(d => [d.name, d.platform]));
   for (const id of affected) {
-    const excluded = new Set(draft.devices[id].exclude);
+    const excluded = new Set(draft.devices[id].exclude?.map(packageKey));
     for (const pkg of added) {
       const resolved = resolvePackage(draft, pkg, platforms.get(id));
-      if (excluded.has(pkg)) exceptions.push(`${id}: ${pkg}`);
-      else if (resolved && excluded.has(resolved)) exceptions.push(`${id}: ${pkg} → ${resolved}`);
+      if (excluded.has(packageKey(pkg))) exceptions.push(`${id}: ${pkg}`);
+      else if (resolved && excluded.has(packageKey(resolved))) exceptions.push(`${id}: ${pkg} → ${resolved}`);
       else if (resolved !== pkg) changes.push({ id, pkg, resolved });
     }
   }
@@ -117,9 +129,10 @@ export function stage(
 }
 
 export function explicitSelection(items: Installed[], peer?: Installed[]) {
-  const key = (item: Installed) => identifier(item, true);
-  const common = peer && new Set(peer.filter((p) => !p.dependency).map(key));
+  const key = (item: Installed) => packageKey(identifier(item, true));
+  const explicit = (item: Installed) => !item.dependency && item.source !== "registry";
+  const common = peer && new Set(peer.filter(explicit).map(key));
   return new Map(items
-    .filter((p) => !p.dependency && (!common || common.has(key(p))))
-    .map((p) => [p.source === "flatpak" ? key(p) : p.name, p]));
+    .filter(p => explicit(p) && (!common || common.has(key(p))))
+    .map(p => [inventoryKey(p), p]));
 }

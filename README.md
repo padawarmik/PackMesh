@@ -1,11 +1,38 @@
 # PackMesh
 
-Manage Linux package groups and opt-in text files across machines. The Rust
+Manage Linux and Windows package groups and opt-in Linux text files across machines. The Rust
 server stores profile revisions in PostgreSQL. Agents pull their own plans
 and report missing packages. Each sync also reports installed packages. No inbound client ports
 or remote shell commands are needed.
 
 ## Quick Start
+
+For Windows x64, see [Windows setup](packaging/windows/). Upgrade the server and
+apply migrations before connecting Windows agents. Keep ordinary syncs in the
+signed-in user session. Only the installer service needs machine privileges.
+
+Windows targets use exact package manager IDs. For example, add this property
+to the profile JSON and use `git` and `vlc` in shared groups:
+
+```json
+{
+  "mappings": {
+    "git": { "windows": "winget:Git.Git" },
+    "vlc": { "windows": "choco:vlc" }
+  }
+}
+```
+
+Unmapped Linux packages are skipped on Windows. Registry display names are
+inventory, not install commands. Check IDs before publishing: the same product
+can have different names across sources. Machine installation requires both
+profile authorization and an exact match in the local administrator's package
+allowlist. Only approve trusted software: Chocolatey packages can run scripts
+as SYSTEM. Silent installation depends on the vendor installer; it does not
+turn off UAC. Windows Update and Linux agent self-updates are not supported
+on Windows.
+
+### Linux
 
 Install the agent on **Arch Linux, CachyOS, Debian or Ubuntu (x86_64)**.
 For Debian-family hosts, migrate and upgrade the server to 0.9.0 or later first.

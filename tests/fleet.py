@@ -307,6 +307,9 @@ updated = api(state, admin)["profiles"]
 assert reported_mode() is None
 api(device + "/report", token, snapshot, 204)
 api(device + "/plan", token, status=400, platform="unknown")
+assert api(device + "/plan", token, platform="windows")["packages"] == []
+api(device + "/report", token, {"revision": 1, "missing": [], "inventory": [
+    entry | {"source": "registry", "name": "Example: Editor (x64)"}]}, 204, platform="windows")
 apt_snapshot = snapshot | {"inventory": [entry | {"source": "apt"}, entry | {"source": "apt", "name": "libc6:i386"}, items[2]]}
 api(device + "/report", token, apt_snapshot, 400)
 api(device + "/report", token, snapshot, 400, platform="debian")
@@ -546,6 +549,8 @@ window = {'starts': int(time.time()) - 10, 'ends': int(time.time()) + 600}
 schedule = window | {'devices': names}
 api(rollouts, admin, window | {'devices': ['laptop']}, 400)
 fleet: dict[str, dict[str, dict[str, object]]] = {'groups': {}, 'devices': {n: {'mode': 'auto', 'groups': []} for n in names}}
+fleet['mappings'] = {'browser': {'windows': 'winget:Mozilla.Firefox'}}
+fleet['devices']['pc4'].update(include=['linux-only', 'browser', 'choco:Git'], auto_update=True)
 api(profiles, admin, {'revision': 5, 'profiles': fleet}, method='PUT')
 api(rollouts, admin, schedule, 400)
 
@@ -556,6 +561,23 @@ def enroll(name):
 
 
 tokens = [enroll(n) for n in names]
+win = '/v1/devices/pc4'
+win_plan = api(win + '/plan', tokens[1], platform='windows')
+assert win_plan['platform'] == 'windows' and win_plan['packages'] == ['choco:Git', 'winget:Mozilla.Firefox']
+assert win_plan['auto_update'] is None and not any(win_plan[k] for k in ('rollouts', 'central_rollouts', 'flatpak_auto'))
+win_items = [entry | {'source': source, 'name': name} for source, name in
+             [('winget', 'mozilla.FIREFOX'), ('choco', 'vim'), ('registry', 'Example App (x64)'), ('registry', 'VLC')]]
+win_report = {'revision': 6, 'inventory': win_items, 'missing': ['choco:git']}
+api(win + '/report', tokens[1], win_report, 400)
+for invalid in [{'inventory': items}, {'inventory': win_items + [win_items[0] | {'name': 'Mozilla.Firefox'}]},
+                {'update_status': 'waiting'}, {'missing': ['git']}, {'maintenance': maintenance}]:
+    api(win + '/report', tokens[1], win_report | invalid, 400, platform='windows')
+api(win + '/report', tokens[1], win_report, 204, platform='windows')
+assert api('/v1/admin/devices/pc4/inventory', admin)['inventory'] == win_items
+assert next(d for d in api(state, admin)['devices'] if d['name'] == 'pc4')['missing'] == ['choco:Git']
+api(rollouts, admin, schedule, 400)
+api(win + '/rollouts/claim', tokens[1], {}, 401)
+tokens[1] = enroll('pc4')
 api(rollouts, admin, schedule | {'devices': names * 2}, 400)
 api(rollouts, admin, schedule | {'starts': 1, 'ends': 2}, 400)
 
@@ -579,6 +601,7 @@ def scheduled_poll(i):
 
 assert scheduled_poll(0) is None
 rid = api(rollouts, admin, schedule)['id']
+api('/v1/devices/pc5/rollouts/claim', tokens[0], {}, 401, platform='windows')
 started = scheduled_poll(0)
 assert started is not None, 'eligible rollout should wake an idle agent'
 api(f'/v1/devices/{names[0]}/report', tokens[0], {'revision': 6, 'missing': [], 'operation_id': started}, 204)
@@ -658,7 +681,11 @@ for name in names:
 fleet['devices']['pc1']['mode'] = 'read_only'
 fleet['devices']['pc2']['mode'] = 'manual'
 fleet['devices']['absent'] = {'groups': [], 'auto_update': True}
+api(win + '/report', tokens[1], win_report, 204, platform='windows')
+fleet['devices']['pc4']['include'] = ['browser', 'choco:Git', 'winget:New.App', 'choco:vlc']
 api(profiles, admin, {'revision': 6, 'profiles': fleet}, method='PUT')
+projected_win = next(d for d in api(state, admin)['devices'] if d['name'] == 'pc4')
+assert projected_win['projected'] and projected_win['missing'] == ['choco:Git', 'winget:New.App']
 keys = {name: enroll(name) for name in names}
 
 

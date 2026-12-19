@@ -185,12 +185,19 @@ impl Profiles {
             }
             name
         };
-        let excluded: Packages = device.exclude.iter().cloned().map(normalize).collect();
+        let excluded: Packages = device
+            .exclude
+            .iter()
+            .cloned()
+            .map(normalize)
+            .map(|p| package_key(&p))
+            .collect();
+        let mut seen = Packages::new();
         Some(
             packages
                 .into_iter()
                 .map(normalize)
-                .filter(|alias| !excluded.contains(alias))
+                .filter(|alias| !excluded.contains(&package_key(alias)))
                 .map(|alias| {
                     self.mappings
                         .get(&alias)
@@ -199,14 +206,34 @@ impl Profiles {
                         .unwrap_or(alias)
                 })
                 .map(normalize)
-                .filter(|name| platform.supports(name) && !excluded.contains(name))
+                .filter(|name| platform.supports(name))
+                .filter(|name| {
+                    let key = package_key(name);
+                    !excluded.contains(&key) && seen.insert(key)
+                })
                 .collect(),
         )
     }
 }
+// Normalize only source-qualified Windows IDs, never aliases or Linux names.
+fn package_key(name: &str) -> String {
+    if name.starts_with("winget:") || name.starts_with("choco:") {
+        name.to_ascii_lowercase()
+    } else {
+        name.to_owned()
+    }
+}
+
 pub fn missing_packages(desired: &Packages, installed: &Packages) -> Packages {
+    // Match the Windows agent: an exact ID from any Windows source suffices.
+    let windows_id = |name: &String| {
+        let (source, id) = name.split_once(':')?;
+        matches!(source, "winget" | "choco" | "registry").then(|| id.to_ascii_lowercase())
+    };
+    let ids: Packages = installed.iter().filter_map(windows_id).collect();
     desired
         .difference(installed)
+        .filter(|p| !windows_id(p).is_some_and(|id| ids.contains(&id)))
         .filter(|p| {
             !p.strip_prefix("aur:")
                 .is_some_and(|n| installed.contains(n))
@@ -234,7 +261,7 @@ pub fn check_packages(names: &Packages) -> Result<(), String> {
             }
             continue;
         }
-        if valid_apt_name(package) {
+        if valid_apt_name(package) || Platform::Windows.supports(package) {
             continue;
         }
         let name = package.strip_prefix("aur:").unwrap_or(package);

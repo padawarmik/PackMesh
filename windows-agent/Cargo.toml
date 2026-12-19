@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "packmesh-agent"
+version = "0.10.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["net", "io-util", "rt", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+rpassword = "7"
+tempfile = "3"
+winreg = "0.55"
+windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_System_Threading", "Win32_Storage_FileSystem"] }

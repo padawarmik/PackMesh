@@ -1,0 +1,317 @@
+use super::*;
+
+#[test]
+fn exact_silent_targets_only() {
+    for input in [
+        "winget:a",
+        "choco:all",
+        "winget:Vendor.App --force",
+        "choco:-y",
+        "choco:path/file",
+        "choco:foo&bar",
+        "winget:a..b",
+        "git",
+        "registry:git",
+        "choco:a:b",
+    ] {
+        assert!(target(input).is_err(), "{input}");
+    }
+    assert!(target("winget:Vendor.App\nchoco:git").is_err());
+}
+#[test]
+fn inventory_is_independent_of_plan_and_dedupes_exact_names() {
+    let mut scan = Inventory::default();
+    scan.winget(br#"{"Sources":[{"Packages":[{"PackageIdentifier":"Git.Git","Version":"2.4"},{"PackageIdentifier":"Other.App","Version":"1"}]}]}"#).unwrap();
+    scan.choco("7zip|1.2\r\n").unwrap();
+    scan.add("registry", "Notepad++ (x64)", "1").unwrap();
+    scan.add("registry", "7Zip", "1.2").unwrap();
+    scan.add("registry", "7Zip", "1.2").unwrap();
+    scan.add("registry", "VLC", "3").unwrap();
+    assert_eq!(scan.items.len(), 6);
+    assert!(scan.has(target("winget:git.git").unwrap()));
+    assert!(scan.has(target("choco:vlc").unwrap()));
+    assert!(!scan.has(target("choco:note").unwrap()));
+    assert!(scan.choco("error").is_err());
+    assert!(scan.winget(b"{}").is_err());
+    let wire = serde_json::to_value(scan.items.values().collect::<Vec<_>>()).unwrap();
+    assert!(wire.as_array().unwrap().iter().any(|v|v==&serde_json::json!({"name":"Git.Git","version":"2.4","source":"winget","dependency":false})));
+}
+fn plan(mode: &str) -> Plan {
+    serde_json::from_value(serde_json::json!({"mode":mode,"protocol":1,"platform":"windows","revision":4,"packages":["winget:Git.Git","choco:vlc"],"files":{},"local_files":[]})).unwrap()
+}
+#[test]
+fn mode_and_protocol_gates() {
+    for (mode, action, expected) in [
+        ("auto", Action::Provision, Policy::Preview),
+        ("auto", Action::Poll, Policy::Automatic),
+        ("manual", Action::Poll, Policy::Preview),
+        ("manual", Action::Apply, Policy::Confirm),
+        ("read_only", Action::Sync, Policy::Preview),
+    ] {
+        assert_eq!(plan(mode).policy(action).unwrap(), expected);
+    }
+    assert!(plan("read_only").policy(Action::Apply).is_err());
+    let mut p = plan("auto");
+    for protocol in [None, Some(2)] {
+        p.protocol = protocol;
+        assert_eq!(p.policy(Action::Poll).unwrap(), Policy::Blocked);
+        assert!(p.policy(Action::Apply).is_err());
+    }
+    p.protocol = Some(1);
+    p.packages.insert("pacman".into());
+    assert!(p.policy(Action::Poll).is_err());
+    p.platform = "arch".into();
+    p.packages.clear();
+    assert!(p.policy(Action::Poll).is_err());
+}
+#[test]
+fn no_secrets_in_arguments_or_urls() {
+    for origin in [
+        "http://localhost",
+        "https://someone@host",
+        "https://host/path",
+        "https://host?key",
+        "https://host/#foo",
+    ] {
+        assert!(validate(origin, "pc").is_err());
+    }
+    assert!(validate("https://example.org", "../pc").is_err());
+    assert_eq!(
+        validate("https://EXAMPLE.org/", "pc-1").unwrap(),
+        "https://example.org"
+    );
+    assert!(action("pair", &["secret".into()]).is_err());
+    assert!(action("poll", &["--apply".into()]).is_err());
+}
+#[test]
+fn sync_rechecks_after_install_and_reports_remaining_gaps() {
+    let mut p = plan("auto");
+    p.packages.insert("choco:Git.Git".into());
+    let mut calls = Vec::new();
+    let mut scan_count = 0;
+    let outcome = reconcile(
+        &p,
+        Action::Poll,
+        Some(12),
+        || {
+            scan_count += 1;
+            let mut scan = Inventory::default();
+            if scan_count > 1 {
+                scan.add("choco", "git.git", "2")?;
+            }
+            Ok(scan)
+        },
+        |t, confirm| {
+            assert!(!confirm);
+            calls.push(t.id.to_string());
+            Ok(true)
+        },
+    )
+    .unwrap();
+    assert_eq!(calls, ["Git.Git", "vlc"]);
+    assert!(outcome.failed);
+    assert_eq!(outcome.body["missing"], serde_json::json!(["choco:vlc"]));
+    assert_eq!(outcome.body["operation_id"], 12);
+    assert_eq!(outcome.body["apply_failed"], true);
+    assert_eq!(outcome.body["inventory"][0]["version"], "2");
+    assert_eq!(outcome.body["agent_version"], "0.10.0");
+}
+#[test]
+fn manual_prompts_for_each_and_failed_scan_never_reports() {
+    let mut count = 0;
+    let p = plan("manual");
+    let out = reconcile(
+        &p,
+        Action::Apply,
+        None,
+        || Ok(Inventory::default()),
+        |_, confirm| {
+            assert!(confirm);
+            count += 1;
+            Ok(false)
+        },
+    )
+    .unwrap();
+    assert_eq!(count, 2);
+    assert_eq!(out.body["mode"], "manual");
+    assert!(
+        reconcile(
+            &p,
+            Action::Poll,
+            None,
+            || bail!("scan failed"),
+            |_, _| panic!()
+        )
+        .is_err()
+    );
+    for (mode, action) in [
+        ("auto", Action::Provision),
+        ("manual", Action::Sync),
+        ("read_only", Action::Poll),
+    ] {
+        let out = reconcile(
+            &plan(mode),
+            action,
+            None,
+            || Ok(Inventory::default()),
+            |_, _| panic!(),
+        )
+        .unwrap();
+        assert_eq!(out.body["missing"].as_array().unwrap().len(), 2);
+    }
+}
+#[cfg(windows)]
+#[test]
+fn dpapi_round_trip_and_tamper() {
+    let mut blob = windows::dpapi(b"private credential", true).unwrap();
+    assert!(!blob.windows(18).any(|s| s == b"private credential"));
+    assert_eq!(windows::dpapi(&blob, false).unwrap(), b"private credential");
+    blob[0] ^= 1;
+    assert!(windows::dpapi(&blob, false).is_err());
+}
+#[test]
+fn credential_bound_to_paired_origin_and_device() {
+    let c = Credential {
+        base: "https://example.org".into(),
+        device: "pc".into(),
+        token: "ABC".into(),
+        since: Stamp::default(),
+    };
+    assert!(c.check("https://example.org", "pc").is_ok());
+    assert!(c.check("https://other.example.org", "pc").is_err());
+    assert!(c.check("https://example.org", "other").is_err());
+    assert!(!plan("auto").operations);
+}
+#[cfg(windows)]
+#[test]
+fn subprocess_uses_only_absolute_manager_executables() {
+    assert!(windows::command(std::path::Path::new("choco.exe")).is_err());
+    assert!(windows::command(std::path::Path::new(r"C:\bad.cmd")).is_err());
+    assert!(windows::command(std::path::Path::new(r"C:\PackMesh\winget.exe")).is_ok());
+}
+
+#[test]
+#[cfg(windows)]
+fn inventory_process_has_no_console_window() {
+    let powershell = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let status = windows::command(&powershell)
+        .unwrap()
+        .args(["-NoProfile", "-NonInteractive", "-Command", r#"Add-Type -Name ConsoleCheck -Namespace Test -MemberDefinition '[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern System.IntPtr GetConsoleWindow();'; if ([Test.ConsoleCheck]::GetConsoleWindow() -ne [IntPtr]::Zero) { exit 1 }"#])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+#[test]
+fn registry_does_not_create_new_id_prefixes() {
+    let mut scan = Inventory::default();
+    scan.add("registry", "Vendor: Title", "1").unwrap();
+    assert_eq!(scan.items.values().next().unwrap().name, "Vendor: Title");
+    assert!(!scan.has(target("choco:Title").unwrap()));
+}
+#[cfg(windows)]
+#[test]
+fn platform_and_token_on_device_requests() {
+    let client = windows::client().unwrap();
+    let request =
+        windows::device_request(client.get("https://example.org/v1/devices/pc/plan"), "test")
+            .build()
+            .unwrap();
+    assert_eq!(request.headers()["X-PackMesh-Platform"], "windows");
+    assert_eq!(request.headers()["Authorization"], "Bearer test");
+}
+#[test]
+fn unsupported_actions_cannot_reach_installers() {
+    for (field, value) in [
+        ("rollouts", json!(true)),
+        ("central_rollouts", json!(true)),
+        ("auto_update", json!(true)),
+        ("flatpak_auto", json!(true)),
+        ("files", json!({"example":"some text"})),
+        ("local_files", json!(["example"])),
+        ("protocol", json!(2)),
+    ] {
+        let mut input = json!({"mode":"auto","platform":"windows","protocol":1,"revision":1,"packages":["choco:git"]});
+        input[field] = value;
+        let p: Plan = serde_json::from_value(input).unwrap();
+        let result = reconcile(
+            &p,
+            Action::Poll,
+            Some(3),
+            || Ok(Inventory::default()),
+            |_, _| panic!("unexpected installer for {field}"),
+        )
+        .unwrap();
+        assert_eq!(result.body["missing"], json!(["choco:git"]));
+        assert!(result.body.get("mode").is_none());
+        assert!(p.policy(Action::Apply).is_err());
+    }
+}
+#[test]
+fn service_receives_one_exact_request_and_only_ok_succeeds() {
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(async {
+            for id in ["winget:Vendor.App", "choco:git.install"] {
+                for response in ["OK\n", "ERR\n", "OK\r\n", "OK", "OK\nx", ""] {
+                    let (client, mut server) = tokio::io::duplex(128);
+                    server.write_all(response.as_bytes()).await.unwrap();
+                    server.shutdown().await.unwrap();
+                    let result =
+                        exchange(client, target(id).unwrap(), Duration::from_secs(1)).await;
+                    assert_eq!(result.is_ok(), response == "OK\n", "{response:?}");
+                    let mut sent = String::new();
+                    server.read_to_string(&mut sent).await.unwrap();
+                    assert_eq!(sent, format!("{id}\n"));
+                }
+            }
+            let (client, _silent) = tokio::io::duplex(128);
+            assert!(
+                exchange(
+                    client,
+                    target("choco:git").unwrap(),
+                    Duration::from_millis(10)
+                )
+                .await
+                .is_err()
+            );
+        });
+}
+#[test]
+fn service_denial_reports_failed_operation_without_fallback() {
+    let mut attempts = 0;
+    let result = reconcile(
+        &plan("auto"),
+        Action::Poll,
+        Some(7),
+        || Ok(Inventory::default()),
+        |_, _| {
+            attempts += 1;
+            bail!("service unavailable")
+        },
+    )
+    .unwrap();
+    assert_eq!(attempts, 1);
+    assert_eq!(result.body["apply_failed"], true);
+    assert_eq!(result.body["operation_id"], 7);
+    assert_eq!(result.body["missing"].as_array().unwrap().len(), 2);
+}
+#[cfg(windows)]
+#[test]
+fn pipe_access_is_minimal() {
+    use windows_sys::Win32::Storage::FileSystem::*;
+    assert_eq!(windows::PIPE_ACCESS & FILE_CREATE_PIPE_INSTANCE, 0);
+    assert_eq!(
+        windows::PIPE_ACCESS,
+        windows_sys::Win32::Foundation::GENERIC_READ | FILE_WRITE_DATA
+    );
+    assert_eq!(
+        windows::PIPE_QOS,
+        SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION
+    );
+    assert_eq!(windows::PIPE_PATH, r"\\.\pipe\PackMeshInstaller");
+}
