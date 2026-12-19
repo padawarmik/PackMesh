@@ -23,8 +23,6 @@ jobs:
           POSTGRES_IMAGE: mirror.gcr.io/library/postgres:17.7-alpine
       - run: bash packaging/arch/setup-test.sh
       - run: python3 -B .github/scripts/test_release_tag.py
-      - run: 'python3 -m pip install --only-binary=:all: PyYAML==6.0.3'
-      - run: python3 -B .github/scripts/gitops_test.py
       - run: bash packaging/channel-test.sh
   image:
     runs-on: ubuntu-latest

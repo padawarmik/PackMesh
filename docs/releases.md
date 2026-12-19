@@ -36,7 +36,7 @@ to create tags and fast-forward release branches; prohibit force pushes.
 6. Review the stabilization PR back to main. Use a **merge commit** so that the
    next release descends from the stable tag. If Actions cannot open PRs,
    open it manually using the warning link. Delete the branch after merging.
-   Review the separate GitOps PR before deployment. Nothing auto-merges.
+   Nothing auto-merges. Deployment is managed independently by consumers.
 
 For an urgent patch, branch `hotfix/<issue>` from the last stable tag. To avoid
 shipping unrelated main changes, first create the next `release/X.Y.Z` from
@@ -54,12 +54,8 @@ the comparison link. Earlier notes remain in GitHub Releases and git history.
 
 ## Permissions and recovery
 
-Use the existing signing secrets for native releases. For deployment proposals,
-configure `PACKMESH_GITOPS_APP_ID` (Actions variable) and
-`PACKMESH_GITOPS_PRIVATE_KEY` (Actions secret) for a dedicated GitHub App
-installed only on `padawarmik/argoRepo` with Contents and Pull requests write.
-Without the variable the workflow warns and skips the deployment proposal.
-Never pass the signing key or App key to pull request builds.
+Use the existing signing secrets for native releases. Never pass the signing
+key to pull request builds. Publishing requires no deployment credentials.
 
 Never move a tag. If dispatch fails, approve the same tag and SHA again while
 its branch is unchanged. For a failed distribution retry failed jobs in that
