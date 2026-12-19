@@ -1,4 +1,5 @@
 # Portable contract tests: run with pwsh -NoProfile -File packaging/windows/setup-test.ps1
+param([switch]$PolicyOnly)
 $ErrorActionPreference = 'Stop'
 function Check($condition, $message) { if (!$condition) { throw $message } }
 function Reject([scriptblock]$action) {
@@ -28,6 +29,7 @@ foreach ($bad in 'choco:ALL','winget:Foo','winget:x..y','cmd:foo','choco:-x',"ch
 Check-Target 'https://fleet.example:8443' 'pc-1'
 Reject { Check-Target 'https://fleet.example/path' 'pc' }
 Reject { Check-Target 'https://fleet.example' 'pc --apply' }
+if ($PolicyOnly) { return }
 # Real detached signatures, ephemeral keys and local fixtures only.
 $work = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
 $gpg = (Get-Command gpg -CommandType Application | Select-Object -First 1).Source
