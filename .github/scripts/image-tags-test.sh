@@ -3,7 +3,7 @@ set -euo pipefail
 t=$(dirname "$0")/image-tags.sh s=abc123
 check() { local want=$1 got; shift; got=$(printf '%s\n' "${TAGS[@]}" | "$t" "$@" | paste -sd' '); [[ $got == "$want" ]] || { echo "FAIL $*: got '$got' want '$want'"; exit 1; }; echo "ok $1 -> $got"; }
 TAGS=()
-check "main $s" refs/heads/main $s 0.1.1
+check "main edge sha-${s:0:7} $s" refs/heads/main $s 0.1.1
 check "0.1.1 $s 0.1 latest" refs/tags/v0.1.1 $s 0.1.1
 TAGS=(v0.1.1 v0.2.0 v0.2.1-rc.1)
 check "0.1.2 $s 0.1" refs/tags/v0.1.2 $s 0.1.2           # older line: no latest

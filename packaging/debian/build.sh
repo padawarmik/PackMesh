@@ -6,10 +6,11 @@ set -euo pipefail
 }
 out=${1:-target/debian}
 mkdir -p "$out"
-cargo build --locked --release --bin packmesh-agent
+cargo_version=$(bash packaging/arch/version.sh)
 id=$(cargo pkgid --locked -p packmesh)
-version=${id##*@}
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+[[ ${id##*@} == "$cargo_version" ]]
+version=${cargo_version/-rc./~rc.}
+cargo build --locked --release --bin packmesh-agent
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 chmod 755 "$root"
