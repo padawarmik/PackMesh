@@ -167,7 +167,7 @@ function PairCommand({ name }: { name: string }) {
       <CopyCommand
         label={t("Kopiuj instalator", "Copy installer command")}
         command={
-          'installer=$(mktemp) && curl -fsSLo "$installer" https://raw.githubusercontent.com/padawarmik/PackMesh/main/packaging/install.sh && bash "$installer" && rm -- "$installer"'
+          '(installer=$(mktemp) || exit 1; trap \'rm -f -- "$installer"\' EXIT; curl -fsSLo "$installer" --proto \'=https\' --proto-redir \'=https\' https://github.com/padawarmik/PackMesh/releases/latest/download/install.sh && bash "$installer")'
         }
       />
       <p>
@@ -868,13 +868,14 @@ function Dashboard({
                 </h2>
                 <details>
                   <summary>Windows (PowerShell)</summary>
-                  <a href="https://github.com/padawarmik/PackMesh/tree/v0.10.0/packaging/windows" target="_blank" rel="noreferrer">
+                  <a href="https://github.com/padawarmik/PackMesh/releases/latest/download/install.ps1">install.ps1</a>{" · "}
+                  <a href="https://github.com/padawarmik/PackMesh/tree/main/packaging/windows" target="_blank" rel="noreferrer">
                     {t("Instalacja i uprawnienia", "Installation and permissions")}
                   </a>
                   {window.location.protocol === "https:" ? (
                     <>
                       <p>{t("Po instalacji uruchom jako zwykły użytkownik w katalogu skryptu:", "After installation, run as a standard user from the script directory:")}</p>
-                      <code className="apply-command">{`.\\setup.ps1 -Server '${window.location.origin}' -Device '${panel.name.replaceAll("'", "''")}'`}</code>
+                      <code className="apply-command">{`.\\install.ps1 -Server '${window.location.origin}' -Device '${panel.name.replaceAll("'", "''")}'`}</code>
                     </>
                   ) : <p>{t("Windows wymaga HTTPS.", "Windows requires HTTPS.")}</p>}
                 </details>

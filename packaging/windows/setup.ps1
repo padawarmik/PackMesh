@@ -15,13 +15,21 @@ function Confirm-Release($Gpg, $Root, $Pin) {
     try {
         & $Gpg @opts --import "$Root/packmesh-signing-key.asc"
         if ($LASTEXITCODE) { throw 'Signing key import failed.' }
-        foreach ($asset in 'packmesh-agent.exe','packmesh-installer.exe','packmesh-poll.exe') {
-            $lines = & $Gpg @opts --status-fd 1 --verify "$Root/$asset.sig" "$Root/$asset"
-            if ($LASTEXITCODE -or !($lines -cmatch ('^\[GNUPG:\] VALIDSIG ' + [regex]::Escape($Pin) + ' '))) {
-                throw "Invalid signature for $asset"
-            }
+        $asset = 'packmesh-agent-x64.msi'
+        $lines = & $Gpg @opts --status-fd 1 --verify "$Root/$asset.sig" "$Root/$asset"
+        if ($LASTEXITCODE -or !($lines -cmatch ('^\[GNUPG:\] VALIDSIG ' + [regex]::Escape($Pin) + ' '))) {
+            throw "Invalid signature for $asset"
         }
     } finally { Remove-Item -LiteralPath $homeDir -Recurse -Force }
+}
+
+function Install-Release($Gpg, $Root, $Pin) {
+    Confirm-Release $Gpg $Root $Pin
+    $arguments = '/i "' + $Root + '\packmesh-agent-x64.msi" /qn /norestart'
+    $process = Start-Process -FilePath 'C:\Windows\System32\msiexec.exe' -ArgumentList $arguments -Wait -PassThru
+    if ($process.ExitCode -ne 0) {
+        throw "MSI returned $($process.ExitCode). Check installation and reboot requirements before configuring the service."
+    }
 }
 
 function New-Policy([string]$Sid, [string[]]$Packages) {
@@ -66,11 +74,19 @@ $null = New-Item -ItemType Directory -Path $root
 $acl = Get-Acl -LiteralPath $root
 $acl.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)')
 Set-Acl -LiteralPath $root -AclObject $acl
-$base = 'https://github.com/padawarmik/PackMesh/releases/download/v0.10.0'
-foreach ($file in 'packmesh-signing-key.asc','packmesh-agent.exe','packmesh-agent.exe.sig','packmesh-installer.exe','packmesh-installer.exe.sig','packmesh-poll.exe','packmesh-poll.exe.sig') {
-    Invoke-WebRequest -UseBasicParsing -Uri "$base/$file" -OutFile "$root\$file"
+# Download only under the protected directory, never in the user's TEMP.
+$stage = Join-Path $root ([guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $stage
+try {
+    $base = 'https://github.com/padawarmik/PackMesh/releases/download/v0.10.1'
+    foreach ($file in 'packmesh-signing-key.asc','packmesh-agent-x64.msi','packmesh-agent-x64.msi.sig') {
+        Invoke-WebRequest -UseBasicParsing -Uri "$base/$file" -OutFile "$stage\$file"
+    }
+    Install-Release $gpg $stage '1153E6C17239FDBD4D37627FF00879426E21ADC1'
+} finally { Remove-Item -LiteralPath $stage -Recurse -Force }
+foreach ($file in 'packmesh-agent.exe','packmesh-installer.exe','packmesh-poll.exe') {
+    if (!(Test-Path -LiteralPath "$root\$file" -PathType Leaf)) { throw "MSI did not install $file" }
 }
-Confirm-Release $gpg $root '1153E6C17239FDBD4D37627FF00879426E21ADC1'
 Set-Content -LiteralPath "$root\policy.json" -Value $policy -Encoding UTF8
 & 'C:\Windows\System32\icacls.exe' "$root\*" /setowner '*S-1-5-32-544'
 if ($LASTEXITCODE) { throw 'Cannot secure installed files.' }

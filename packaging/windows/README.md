@@ -1,22 +1,44 @@
-# Windows x64 setup (0.10.0)
+# Windows x64 setup (0.10.1)
 
-Use a Windows machine with Windows and Program Files on C:, a trusted machine-wide GnuPG installation, and a PackMesh 0.10.0 HTTPS server. Review [the service requirements](../../windows-service/README.md) first, including WinGet for the user and Microsoft.WinGet.Client for LocalSystem, or optional Chocolatey 2.x. Never disable UAC or change execution policy for this installer.
+Use a Windows machine with Windows and Program Files on C:, a trusted machine-wide GnuPG installation, and a PackMesh 0.10.1 HTTPS server. Review [the service requirements](../../windows-service/README.md) first, including WinGet for the user and Microsoft.WinGet.Client for LocalSystem, or optional Chocolatey 2.x. Never disable UAC or change execution policy for this installer.
 
 1. As the intended user, run `whoami /user` and note the local or domain user SID. Create and publish the device in the dashboard.
-2. Obtain [setup.ps1](setup.ps1) from a trusted checkout of the matching release. Review it and keep the administrator's copy in an administrator-controlled directory. In elevated x64 Windows PowerShell, run the signed-binary installation once, substituting your actual values:
+2. Obtain `install.ps1` from release `v0.10.1` and compare it to [setup.ps1](setup.ps1) from a trusted checkout of that tag. The script is the trust anchor: do not pipe a download into PowerShell. Review it and keep the administrator's copy in an administrator-controlled directory. In elevated x64 Windows PowerShell, run the MSI installation once, substituting your actual values:
 
 ```powershell
-.\setup.ps1 -Server https://fleet.example.org -Device laptop -UserSid 'S-1-5-21-1-2-3-1001'
+.\install.ps1 -Server https://fleet.example.org -Device laptop -UserSid 'S-1-5-21-1-2-3-1001'
 ```
+
+Setup stages the MSI, detached `.sig` and public key under an administrators/SYSTEM-only directory, imports into an isolated keyring and requires a valid signature from `1153E6C17239FDBD4D37627FF00879426E21ADC1` before running Windows Installer silently without a reboot. Only exit 0 continues to policy, service and limited user task setup. This is OpenPGP, not Authenticode. Running the MSI alone neither checks the signature nor configures the machine.
 
 The default policy permits no installs. To allow reviewed packages, append e.g. `-Packages 'winget:Git.Git','choco:vlc'`. This grants the selected account direct local permission to request these installs even outside PackMesh. Approval covers future package code and dependencies. Change `policy.json` as administrator and restart PackMeshInstaller to apply edits.
 
 3. Generate a pairing code. In a **non-elevated** terminal as the selected user, run:
 
 ```powershell
-.\setup.ps1 -Server https://fleet.example.org -Device laptop
+.\install.ps1 -Server https://fleet.example.org -Device laptop
 ```
 
 Enter the code at the private prompt. The first report installs nothing. PackMeshPoll checks for work every minute while signed in. The server normally requests a full report every 15 minutes. Auto requests missing packages through the service. In Manual use `& 'C:\Program Files\PackMesh\packmesh-agent.exe' sync https://fleet.example.org laptop --apply` and type `y` to approve each installation. The service requests unattended installation; vendor behavior is not guaranteed. Check task history and dashboard reports for failures.
 
-Setup refuses to overwrite an existing directory. To remove or recover an interrupted setup, revoke any pairing, unregister PackMeshPoll, stop and delete the PackMeshInstaller service if present, then remove the reviewed PackMesh directory as administrator. User DPAPI data is separate.
+## Maintenance
+
+Elevated setup is **first install only**. It refuses an existing directory, including pre-MSI installations. Do not delete the directory to force an upgrade. For a legacy installation, plan a supervised migration: save the reviewed policy and task settings, unregister the task, stop and delete the service, and move the old directory to protected backup storage before repeating machine setup. Keep the same SID, device and server. Existing per-user DPAPI pairing is separate; do not pair again if still valid.
+
+For future MSI upgrades, disable and stop PackMeshPoll, close the agent and stop PackMeshInstaller. Back up policy and retain the prior verified MSI. Use a protected administrator directory and independently verify the new detached MSI signature against the pinned fingerprint before installing. The MSI owns only the three binaries. Major upgrades reject downgrades and remove older MSI versions inside the install transaction; never reuse a release version for changed binaries. Check the result, handle required reboots, verify ACLs, policy and versions, then start the service and re-enable polling. Do not resume work after a failed upgrade until the installed state has been checked.
+
+For removal or interrupted initial setup, unregister the task and stop/delete the service if present, uninstall PackMesh Agent via Installed Apps if registered, then remove the reviewed residual directory as administrator. Revoke pairing when retiring the device.
+
+## Release and tests
+
+From the repository root on Ubuntu 24.04 with `wixl` and `msitools` installed, put matching x64 Windows release builds `packmesh-agent.exe`, `packmesh-installer.exe` and `packmesh-poll.exe` in a clean relative directory, e.g. `release`:
+
+```bash
+bash packaging/windows/build-msi.sh release
+bash packaging/windows/msi-test.sh
+pwsh -NoProfile -File packaging/windows/setup-test.ps1
+```
+
+The build checks `msiextract` output byte for byte before replacing `release/packmesh-agent-x64.msi`. Publish that file, its detached GPG signature `packmesh-agent-x64.msi.sig`, `packmesh-signing-key.asc` and an unchanged copy of `setup.ps1` named `install.ps1`. On version bumps change the WiX Product Id and Version, script tag and version assertions together; preserve UpgradeCode and component GUIDs.
+
+The MSI test uses fixtures and inspects the generated tables. The PowerShell test needs GnuPG and uses an ephemeral key and a stand-in for msiexec; bad/missing signature diagnostics are expected. `-PolicyOnly` skips signature tests. Before release, test on a disposable Windows VM: reject a modified MSI, check protected ownership and user read/execute only, verify service and limited polling, pair without elevation, and exercise upgrade, downgrade rejection and removal with an existing policy.

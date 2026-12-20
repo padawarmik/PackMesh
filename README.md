@@ -7,7 +7,7 @@ or remote shell commands are needed.
 
 ## Quick Start
 
-For Windows x64, see [Windows setup](packaging/windows/). Upgrade the server and
+For Windows x64, download [install.ps1](https://github.com/padawarmik/PackMesh/releases/latest/download/install.ps1) and see [Windows setup](packaging/windows/). Upgrade the server and
 apply migrations before connecting Windows agents. Keep ordinary syncs in the
 signed-in user session. Only the installer service needs machine privileges.
 
@@ -58,9 +58,10 @@ it verifies the signed `.deb` and uses APT to install it. Review the transaction
 before confirming. Have your dashboard URL, device ID and pairing code ready.
 
 ```sh
-installer=$(mktemp) && curl -fsSLo "$installer" https://raw.githubusercontent.com/padawarmik/PackMesh/main/packaging/install.sh && bash "$installer" && rm -- "$installer"
+(installer=$(mktemp) || exit 1; trap 'rm -f -- "$installer"' EXIT; curl -fsSLo "$installer" --proto '=https' --proto-redir '=https' https://github.com/padawarmik/PackMesh/releases/latest/download/install.sh && bash "$installer")
 ```
 
+For signed Pacman and APT repositories on GitHub Pages, see the [repository guide](packaging/repos/).
 The wizard runs automatically unless `agent.env` already exists. If you skip
 pairing, run `packmesh-setup` later. For manual **Arch** installation, follow steps 1–3 below.
 

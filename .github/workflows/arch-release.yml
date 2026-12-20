@@ -124,8 +124,36 @@ jobs:
           path: windows-service/target/release/packmesh-installer.exe
           if-no-files-found: error
 
+  downloads:
+    needs: [windows, windows-installer-contract]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-service-package
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-package
+          path: binaries
+      - run: sudo apt-get update && sudo apt-get install -y wixl msitools
+      - run: |
+          bash packaging/windows/msi-test.sh
+          bash packaging/downloads-test.sh
+          bash packaging/downloads.sh downloads "$GITHUB_REPOSITORY"
+          bash packaging/windows/build-msi.sh binaries
+          mv binaries/packmesh-agent-x64.msi downloads/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: downloads
+          path: downloads/
+          if-no-files-found: error
+
   sign-and-publish:
-    needs: [build, debian, windows, windows-installer-contract]
+    needs: [build, debian, downloads]
     concurrency: native-release-${{ github.ref }}
     runs-on: ubuntu-latest
     container: mirror.gcr.io/library/archlinux:latest
@@ -143,12 +171,17 @@ jobs:
           path: repo
       - uses: actions/download-artifact@v4
         with:
-          name: windows-package
+          name: downloads
           path: repo
-      - uses: actions/download-artifact@v4
-        with:
-          name: windows-service-package
-          path: repo
+      - name: Check release links against built assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv repo/notes.md notes.md
+          for file in repo/*.deb repo/*.pkg.tar.zst repo/*.msi repo/install.{sh,ps1}; do
+            test -s "$file"
+            grep -Fq "/${file##*/})" notes.md
+          done
       - name: Import signing key
         shell: bash
         env:
@@ -169,7 +202,7 @@ jobs:
         run: |
           set -euo pipefail
           cd repo
-          for p in ./*.pkg.tar.zst ./*.deb packmesh-agent.exe packmesh-installer.exe packmesh-poll.exe; do gpg --batch --yes --detach-sign --local-user "$GPG_KEY_ID" "$p"; done
+          for p in ./*.pkg.tar.zst ./*.deb packmesh-agent-x64.msi install.sh install.ps1; do gpg --batch --yes --detach-sign --local-user "$GPG_KEY_ID" "$p"; done
           repo-add --sign --key "$GPG_KEY_ID" packmesh.db.tar.gz ./*.pkg.tar.zst
           # Release assets cannot be symlinks; pacman fetches packmesh.db.
           for f in packmesh.db packmesh.db.sig packmesh.files packmesh.files.sig; do cp --remove-destination "$(readlink -f "$f")" "$f"; done
@@ -178,12 +211,114 @@ jobs:
             actual=$(gpg --batch --show-keys --with-colons packmesh-signing-key.asc | awk -F: '$1=="fpr" {print $10}')
             [[ $actual == 1153E6C17239FDBD4D37627FF00879426E21ADC1 ]] || { echo 'Unexpected release key'; exit 1; }
           fi
+          mkdir linux-repo
+          cp ./*.pkg.tar.zst* ./*.deb* packmesh.{db,files}{,.sig} packmesh-signing-key.asc linux-repo/
+          mv linux-repo ..
+          # Keep the short aliases for legacy Pacman clients and agent self-updates.
+          rm -- packmesh.{db,files}.tar.gz{,.sig}
           sha256sum ./* > SHA256SUMS
-          for p in ./*.pkg.tar.zst ./*.deb packmesh-agent.exe packmesh-installer.exe packmesh-poll.exe packmesh.db; do gpg --batch --verify "$p.sig" "$p"; done
+          for p in ./*.pkg.tar.zst ./*.deb packmesh-agent-x64.msi install.sh install.ps1 packmesh.db; do gpg --batch --verify "$p.sig" "$p"; done
           sha256sum -c SHA256SUMS
           ls -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-repo
+          path: linux-repo/
+          if-no-files-found: error
       - name: Publish GitHub release
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" repo/* --verify-tag --generate-notes --latest=${{ needs.build.outputs.latest }} --repo "$GITHUB_REPOSITORY"
+        run: gh release create "$GITHUB_REF_NAME" repo/* --verify-tag --generate-notes --notes-file notes.md --latest=${{ needs.build.outputs.latest }} --repo "$GITHUB_REPOSITORY"
+
+  repositories:
+    needs: [build, sign-and-publish]
+    if: github.event_name == 'pull_request' || (github.ref_type == 'tag' && needs.build.outputs.latest == 'true' && vars.PACKMESH_PAGES == 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-repo
+          path: repo
+      - run: sudo apt-get update && sudo apt-get install -y dpkg-dev gnupg
+      - if: github.event_name == 'pull_request'
+        run: sudo apt-get install -y pacman-package-manager libarchive-tools zstd fakeroot
+      - name: Prepare signed repositories
+        env:
+          GPG_PRIVATE_KEY: ${{ github.ref_type == 'tag' && secrets.GPG_PRIVATE_KEY || '' }}
+          GPG_KEY_ID: ${{ github.ref_type == 'tag' && secrets.GPG_KEY_ID || '' }}
+        run: |
+          set -euo pipefail
+          export GNUPGHOME=$(mktemp -d)
+          trap 'rm -rf -- "$GNUPGHOME"' EXIT
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            gpg --batch --import <<<"$GPG_PRIVATE_KEY"
+            unset GPG_PRIVATE_KEY
+            GPG_KEY_ID=1153E6C17239FDBD4D37627FF00879426E21ADC1
+          else
+            gpg --batch --generate-key <<'EOF'
+          %no-protection
+          Key-Type: eddsa
+          Key-Curve: ed25519
+          Key-Usage: sign
+          Name-Real: Repository Test
+          Expire-Date: 0
+          %commit
+          EOF
+            GPG_KEY_ID=$(gpg --list-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
+            gpg --armor --export "$GPG_KEY_ID" > repo/packmesh-signing-key.asc
+            for file in repo/*.deb repo/*.pkg.tar.zst; do
+              gpg --batch --yes --detach-sign "$file"
+            done
+            # Both databases embed the package signature from the previous job.
+            rm -- repo/packmesh.{db,files}{,.sig}
+            (cd repo && repo-add --sign --key "$GPG_KEY_ID" packmesh.db.tar.gz ./*.pkg.tar.zst)
+          fi
+          bash packaging/repos/build.sh repo site
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            t=$(mktemp -d)
+            trap 'rm -rf -- "$GNUPGHOME" "$t"' EXIT
+            mkdir -p "$t"/{db/local,cache,root,client}
+            chmod 700 "$t/client"
+            gpg --dearmor < site/packmesh-signing-key.asc > "$t/client/pubring.gpg"
+            printf '%s:6:\n' "$GPG_KEY_ID" | gpg --homedir "$t/client" --import-ownertrust
+            cat > "$t/pacman.conf" <<EOF
+          [options]
+          RootDir = $t/root
+          DBPath = $t/db
+          CacheDir = $t/cache
+          LogFile = $t/pacman.log
+          GPGDir = $t/client
+          Architecture = x86_64
+          SigLevel = Required DatabaseRequired
+          [packmesh]
+          Server = file://$PWD/site/arch/x86_64
+          EOF
+            fakeroot pacman --config "$t/pacman.conf" -Sywdd --noconfirm packmesh-agent
+            cmp repo/*.pkg.tar.zst "$t"/cache/*.pkg.tar.zst
+            fakeroot pacman --config "$t/pacman.conf" -Fy
+          fi
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref_type == 'tag'
+        with:
+          path: site
+
+  pages:
+    needs: repositories
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    concurrency: packmesh-pages
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment: github-pages
+    steps:
+      - name: Verify the stable release is still current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$GITHUB_REF_NAME"
+      - uses: actions/deploy-pages@v4

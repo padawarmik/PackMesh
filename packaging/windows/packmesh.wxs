@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <!-- Change Product Id with Version. Keep UpgradeCode and component GUIDs stable. -->
+  <Product Id="E1DE4C21-8C0B-4197-86A5-536C478744C8" Name="PackMesh Agent" Manufacturer="PackMesh"
+           Version="0.10.1" Language="1033" UpgradeCode="20FBDF7C-7BF6-4B37-9060-6EF09ED74E11">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"/>
+    <MajorUpgrade DowngradeErrorMessage="A newer PackMesh Agent is already installed."/>
+    <InstallExecuteSequence>
+      <RemoveExistingProducts After="InstallInitialize"/>
+    </InstallExecuteSequence>
+    <Media Id="1" Cabinet="packmesh.cab" EmbedCab="yes"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="PackMeshDir" Name="PackMesh">
+          <Component Id="Agent" Guid="7E08EBDD-C0B4-40C9-8DC8-768361C221D7" Win64="yes">
+            <File Id="AgentExe" Source="packmesh-agent.exe" KeyPath="yes"/>
+          </Component>
+          <Component Id="Installer" Guid="941BD345-5A5E-4662-B7C9-4D7750A9948B" Win64="yes">
+            <File Id="InstallerExe" Source="packmesh-installer.exe" KeyPath="yes"/>
+          </Component>
+          <Component Id="Poll" Guid="69AF4673-29BC-4111-B68A-1D2BFB6F8150" Win64="yes">
+            <File Id="PollExe" Source="packmesh-poll.exe" KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="PackMesh" Title="PackMesh Agent" Level="1">
+      <ComponentRef Id="Agent"/>
+      <ComponentRef Id="Installer"/>
+      <ComponentRef Id="Poll"/>
+    </Feature>
+  </Product>
+</Wix>
