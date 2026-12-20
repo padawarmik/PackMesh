@@ -122,9 +122,15 @@ pub(super) async fn claim(
         .bind(&name).bind(p.scheduled).fetch_optional(&mut *tx).await.map_err(|_|DB)?;
     // A rollout must not wait for the full inventory interval. Wake once per
     // eligible target; the actual claim still rechecks mode, window and wave.
-    let wake: Option<i64> = if p.scheduled && id.is_none() && !due && !changed {
+    let wake: Option<i64> = if p.scheduled
+        && id.is_none()
+        && !due
+        && !changed
+        && requested_platform(&h)? != Platform::Windows
+    {
         sqlx::query_scalar(
             "SELECT rollout FROM rollout_targets t WHERE t.name=$1 AND t.enrollment=$2
+            AND NOT EXISTS (SELECT FROM device_access WHERE name=$1 AND platform='windows')
             AND NOT t.wake_sent AND t.state='pending' AND t.starts<=extract(epoch FROM now())
             AND t.ends>extract(epoch FROM now()) AND NOT EXISTS (
               SELECT FROM rollout_targets other WHERE other.rollout=t.rollout AND

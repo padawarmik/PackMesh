@@ -72,7 +72,7 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
               "Na już sparowanym urządzeniu uruchom poniższe polecenie jako zwykły użytkownik. Agent 0.8.0 lub nowszy poprosi o sudo. Nie zastąpi istniejącego klucza ani lokalnego okna.",
               "On a paired device, run the command below as a regular user. Agent 0.8.0 or later will prompt for sudo. It will not replace an existing key or local maintenance window.",
             )}</p>
-            {fleet.devices.filter(d => d.paired).map(d => (
+            {fleet.devices.filter(d => d.paired && d.platform !== "windows").map(d => (
               <code className="apply-command" key={d.name}>packmesh-agent trust-rollouts {window.location.origin} {d.name}</code>
             ))}
             <p>{t("Po zatwierdzeniu włącz tryb Auto i poczekaj na kolejny raport agenta.", "After confirming, enable Auto mode and wait for the next agent report.")}</p>

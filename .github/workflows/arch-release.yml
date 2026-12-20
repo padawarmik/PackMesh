@@ -7,7 +7,7 @@ on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+'] # stable only; prereleases are image-only
   pull_request:
-    paths: [packaging/**, src/**, Cargo.toml, Cargo.lock, .github/workflows/arch-release.yml]
+    paths: [windows-agent/**, windows-service/**, packaging/**, src/**, Cargo.toml, Cargo.lock, .github/workflows/arch-release.yml]
 
 permissions:
   contents: read
@@ -88,8 +88,44 @@ jobs:
           path: target/debian/*.deb
           if-no-files-found: error
 
+  windows-installer-contract:
+    if: github.event_name != 'workflow_dispatch' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: pwsh -NoProfile -File packaging/windows/setup-test.ps1
+
+  windows:
+    if: github.event_name != 'workflow_dispatch' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check Windows version
+        run: |
+          python -c "import tomllib; version=lambda p: tomllib.load(open(p,'rb'))['package']['version']; assert version('Cargo.toml') == version('windows-agent/Cargo.toml') == version('windows-service/Cargo.toml')"
+      - run: cargo test --locked --manifest-path windows-agent/Cargo.toml
+      - run: pwsh -NoProfile -File packaging/windows/setup-test.ps1 -PolicyOnly
+      - run: cargo build --locked --release --manifest-path windows-agent/Cargo.toml --bins
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-package
+          path: windows-agent/target/release/packmesh-*.exe
+          if-no-files-found: error
+
+      - run: cargo test --locked --manifest-path windows-service/Cargo.toml
+      - run: cargo build --locked --release --manifest-path windows-service/Cargo.toml --bin packmesh-installer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-service-package
+          path: windows-service/target/release/packmesh-installer.exe
+          if-no-files-found: error
+
   sign-and-publish:
-    needs: [build, debian]
+    needs: [build, debian, windows, windows-installer-contract]
     concurrency: native-release-${{ github.ref }}
     runs-on: ubuntu-latest
     container: mirror.gcr.io/library/archlinux:latest
@@ -104,6 +140,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: debian-package
+          path: repo
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-package
+          path: repo
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-service-package
           path: repo
       - name: Import signing key
         shell: bash
@@ -125,7 +169,7 @@ jobs:
         run: |
           set -euo pipefail
           cd repo
-          for p in ./*.pkg.tar.zst ./*.deb; do gpg --batch --yes --detach-sign --local-user "$GPG_KEY_ID" "$p"; done
+          for p in ./*.pkg.tar.zst ./*.deb packmesh-agent.exe packmesh-installer.exe packmesh-poll.exe; do gpg --batch --yes --detach-sign --local-user "$GPG_KEY_ID" "$p"; done
           repo-add --sign --key "$GPG_KEY_ID" packmesh.db.tar.gz ./*.pkg.tar.zst
           # Release assets cannot be symlinks; pacman fetches packmesh.db.
           for f in packmesh.db packmesh.db.sig packmesh.files packmesh.files.sig; do cp --remove-destination "$(readlink -f "$f")" "$f"; done
@@ -135,7 +179,7 @@ jobs:
             [[ $actual == 1153E6C17239FDBD4D37627FF00879426E21ADC1 ]] || { echo 'Unexpected release key'; exit 1; }
           fi
           sha256sum ./* > SHA256SUMS
-          for p in ./*.pkg.tar.zst ./*.deb packmesh.db; do gpg --batch --verify "$p.sig" "$p"; done
+          for p in ./*.pkg.tar.zst ./*.deb packmesh-agent.exe packmesh-installer.exe packmesh-poll.exe packmesh.db; do gpg --batch --verify "$p.sig" "$p"; done
           sha256sum -c SHA256SUMS
           ls -l
       - name: Publish GitHub release

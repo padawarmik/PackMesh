@@ -57,7 +57,7 @@ pub(super) async fn schedule(State(f): State<Fleet>, Json(s): Json<Schedule>) ->
         "INSERT INTO rollout_targets (rollout,starts,ends,wave,name,enrollment)
         SELECT $1,$2,$3,CASE WHEN pos=1 THEN 1 WHEN pos<=4 THEN 2 ELSE 3 END,d.name,d.token_hash
         FROM unnest($4::text[]) WITH ORDINALITY AS t(name,pos) JOIN device_access d USING(name)
-        WHERE token_hash IS NOT NULL",
+        WHERE token_hash IS NOT NULL AND d.platform IS DISTINCT FROM 'windows'",
     )
     .bind(id)
     .bind(s.starts)
@@ -121,14 +121,14 @@ pub(super) async fn claim(
     let hash = bearer(&h)?;
     let mut tx = locked(&f).await?;
     let paired: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM device_access WHERE name=$1 AND token_hash=$2)",
+        "SELECT EXISTS(SELECT FROM device_access WHERE name=$1 AND token_hash=$2 AND platform IS DISTINCT FROM 'windows' FOR SHARE)",
     )
     .bind(&name)
     .bind(hash.as_slice())
     .fetch_one(&mut *tx)
     .await
     .map_err(|_| DB)?;
-    if !paired {
+    if !paired || requested_platform(&h)? == Platform::Windows {
         return Err(DENIED);
     }
     let profiles = Profiles::parse(&current(&mut tx).await?.1.to_string()).map_err(|_| DB)?;
@@ -176,10 +176,13 @@ pub(super) async fn finish(
 ) -> Api<Status> {
     let hash = bearer(&h)?;
     let mut tx = locked(&f).await?;
+    if requested_platform(&h)? == Platform::Windows {
+        return Err(DENIED);
+    }
     let rows = sqlx::query(
         "UPDATE rollout_targets t SET state=$4,snapshot=$5 FROM device_access d
         WHERE d.name=$1 AND d.token_hash=$2 AND t.name=d.name AND t.enrollment=d.token_hash
-        AND t.rollout=$3 AND t.state='running' AND t.ends>extract(epoch FROM statement_timestamp())",
+        AND d.platform IS DISTINCT FROM 'windows' AND t.rollout=$3 AND t.state='running' AND t.ends>extract(epoch FROM statement_timestamp())",
     )
         .bind(name).bind(hash.as_slice()).bind(id).bind(if result.success {"success"} else {"failed"}).bind(result.snapshot)
         .execute(&mut *tx).await.map_err(|_|DB)?;

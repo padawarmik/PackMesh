@@ -1,5 +1,76 @@
 use packmesh::{Platform, Profiles, valid_apt_name};
 
+#[test]
+fn windows_projects_only_explicit_ids_and_preserves_spelling() {
+    let data = r#"{"groups":{"g":["git","other","aur:paru","flatpak:org.app.Valid","browser","winget:Vendor.App","choco:git","winget:Other.Hidden"]},
+        "devices":{"pc":{"groups":["g"],"exclude":["winget:other.hidden","other"]}},
+        "mappings":{"browser":{"windows":"winget:Mozilla.Firefox"},"other":{"windows":"choco:hidden"}}}"#;
+    let profiles = Profiles::parse(data).unwrap();
+    let windows: Platform = serde_json::from_str(r#""windows""#).unwrap();
+    assert!(!windows.is_apt());
+    let desired = profiles.desired_for("pc", windows).unwrap();
+    assert_eq!(
+        desired.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["choco:git", "winget:Mozilla.Firefox", "winget:Vendor.App"]
+    );
+    let installed = ["winget:mozilla.FIREFOX".into(), "choco:GIT".into()].into();
+    assert_eq!(
+        packmesh::missing_packages(&desired, &installed),
+        ["winget:Vendor.App".into()].into()
+    );
+    for os in [Platform::Arch, Platform::Debian, Platform::Ubuntu] {
+        assert!(
+            profiles
+                .desired_for("pc", os)
+                .unwrap()
+                .is_disjoint(&desired)
+        );
+    }
+    for bad in [
+        "firefox",
+        "winget:App",
+        "winget:..",
+        "winget:Vendor..App",
+        "choco:-x",
+        "choco:ALL",
+        "registry:app",
+        "aur:firefox",
+        "choco:foo bar",
+    ] {
+        assert!(
+            Profiles::parse(&data.replace("winget:Mozilla.Firefox", bad)).is_err(),
+            "{bad}"
+        );
+    }
+    assert!(Profiles::parse(&data.replace("choco:git", "winget:amd64")).is_err());
+}
+
+#[test]
+fn windows_matches_exact_inventory_ids_across_sources_only() {
+    let desired = [
+        "choco:git".into(),
+        "winget:Vendor.App".into(),
+        "choco:note".into(),
+    ]
+    .into();
+    let installed = [
+        "registry:GIT".into(),
+        "choco:vendor.app".into(),
+        "registry:Notepad++".into(),
+        "note".into(),
+    ]
+    .into();
+    assert_eq!(
+        packmesh::missing_packages(&desired, &installed),
+        ["choco:note".into()].into()
+    );
+}
+
+#[test]
+fn chocolatey_id_length_is_bounded() {
+    assert!(!Platform::Windows.supports(&format!("choco:{}", "a".repeat(101))));
+}
+
 const DATA: &str = r#"{
     "groups":{"tools":["firefox","ssh","git","aur:paru","flatpak:org.app.Valid","libc6:i386"]},
     "mappings":{"firefox":{"debian":"firefox-esr","ubuntu":"firefox"},

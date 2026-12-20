@@ -15,7 +15,7 @@ export type Profile = {
   local_files?: string[];
   files?: Record<string, string>;
 };
-export type Platform = "arch" | "debian" | "ubuntu";
+export type Platform = "arch" | "debian" | "ubuntu" | "windows";
 export type Profiles = {
   mappings?: Record<string, Partial<Record<Platform, string>>>;
   groups: Record<string, string[]>;
@@ -100,8 +100,18 @@ function archName(name: string) {
   return nativeName.test(name.startsWith("aur:") ? name.slice(4) : name);
 }
 export function aptName(name: string) {
-  return !/^(aur|flatpak|apt):/.test(name) &&
+  return !/^(aur|flatpak|apt|winget|choco|registry):/.test(name) &&
     /^[a-z0-9][a-z0-9+.-]+(:(amd64|i386|armhf|arm64|armel|ppc64el|s390x|riscv64|mipsel|mips64el))?$/.test(name);
+}
+export function windowsName(name: string) {
+  const match = /^(winget|choco):([A-Za-z0-9._-]{1,255})$/.exec(name);
+  if (!match) return false;
+  const [, source, id] = match;
+  return (source === "choco" ? id.length <= 100 && id.toLowerCase() !== "all" : id.includes(".")) &&
+    id.split(".").every(part => /^[A-Za-z0-9]/.test(part));
+}
+export function packageKey(name: string) {
+  return windowsName(name) ? name.toLowerCase() : name;
 }
 function packages(values: unknown) {
   if (!strings(values)) return false;
@@ -110,12 +120,12 @@ function packages(values: unknown) {
       ? /^flatpak:[a-zA-Z0-9_][a-zA-Z0-9_-]*(\.[a-zA-Z0-9_][a-zA-Z0-9_-]*){2,}$/.test(
           value,
         )
-      : archName(value) || aptName(value);
+      : archName(value) || aptName(value) || windowsName(value);
     if (!valid)
       throw Error(
         t(
-          `Nieprawidłowy pakiet „${value}”. Użyj git, aur:nazwa lub flatpak:org.app.Example.`,
-          `Invalid package “${value}”. Use git, aur:nazwa or flatpak:org.app.Example.`,
+          `Nieprawidłowy pakiet „${value}”. Użyj git, aur:nazwa, flatpak:org.app.Example, winget:Vendor.App lub choco:id.`,
+          `Invalid package “${value}”. Use git, aur:name, flatpak:org.app.Example, winget:Vendor.App or choco:id.`,
         ),
       );
   }
@@ -139,6 +149,7 @@ export function validate(data: unknown): Profiles {
         ));
       for (const [platform, target] of Object.entries(targets)) {
         if (typeof target !== "string" || !(platform === "arch" ? archName(target)
+          : platform === "windows" ? windowsName(target)
           : (platform === "debian" || platform === "ubuntu") && aptName(target)))
           throw Error(t(
             `mappings.${key}.${platform}: nieprawidłowa platforma lub nazwa pakietu.`,
@@ -198,25 +209,36 @@ export function validate(data: unknown): Profiles {
   return data as Profiles;
 }
 function normalizeNative(name: string, platform?: Platform | null) {
-  return platform && platform !== "arch" && aptName(name) ? name.replace(/:amd64$/, "") : name;
+  return isApt(platform) && aptName(name) ? name.replace(/:amd64$/, "") : name;
 }
 export function resolvePackage(profiles: Profiles, pkg: string, platform?: Platform | null) {
+  if (platform === "windows") {
+    const name = profiles.mappings?.[pkg]?.windows ?? pkg;
+    return windowsName(name) ? name : null;
+  }
+  if (windowsName(pkg)) return null;
   if (pkg.startsWith("flatpak:")) return pkg;
   const target = platform ?? "arch";
   const alias = normalizeNative(pkg, target);
   const name = normalizeNative(profiles.mappings?.[alias]?.[target] ?? alias, target);
   return (target === "arch" ? archName(name) : aptName(name)) ? name : null;
 }
+type Sources = Map<string, { name: string; groups: Set<string> }>;
+function sourceFor(sources: Sources, name: string) {
+  const key = packageKey(name);
+  if (!sources.has(key)) sources.set(key, { name, groups: new Set() });
+  return sources.get(key)!;
+}
 function desired(profiles: Profiles, name: string, platform?: Platform | null) {
   const profile = profiles.devices[name];
-  const excluded = new Set(profile.exclude?.map((pkg) => normalizeNative(pkg, platform)));
-  const sources = new Map<string, Set<string>>();
+  const excluded = new Set(profile.exclude?.map((pkg) => packageKey(normalizeNative(pkg, platform))));
+  const sources: Sources = new Map();
   function add(raw: string, group?: string) {
     if (excluded.has(normalizeNative(raw, platform))) return;
     const pkg = resolvePackage(profiles, raw, platform);
-    if (!pkg || excluded.has(pkg)) return;
-    if (!sources.has(pkg)) sources.set(pkg, new Set());
-    if (group) sources.get(pkg)!.add(group);
+    if (!pkg || excluded.has(packageKey(pkg))) return;
+    const source = sourceFor(sources, pkg);
+    if (group) source.groups.add(group);
   }
   for (const group of profile.groups)
     for (const pkg of profiles.groups[group]) add(pkg, group);
@@ -224,7 +246,7 @@ function desired(profiles: Profiles, name: string, platform?: Platform | null) {
   return sources;
 }
 export function managed(profiles: Profiles, name: string, platform?: Platform | null) {
-  return new Set(desired(profiles, name, platform).keys());
+  return new Set([...desired(profiles, name, platform).values()].map(source => source.name));
 }
 export function current(device: Device, revision: number) {
   return device.paired && (device.revision === revision || device.projected === true);
@@ -235,27 +257,27 @@ export function compare(
   devices: Device[],
   revision: number,
 ) {
-  const sources = new Map<string, Set<string>>();
+  const sources: Sources = new Map();
   const reports = devices.map((device) => {
     const wanted = desired(profiles, device.name, device.platform);
-    for (const [pkg, groups] of wanted) {
-      if (!sources.has(pkg)) sources.set(pkg, new Set());
-      for (const group of groups) sources.get(pkg)!.add(group);
+    for (const { name, groups } of wanted.values()) {
+      const source = sourceFor(sources, name);
+      for (const group of groups) source.groups.add(group);
     }
     return {
       wanted,
-      missing: new Set(device.missing),
+      missing: new Set(device.missing.map(packageKey)),
       fresh: current(device, revision),
     };
   });
   return [...sources]
-    .map(([name, groups]) => ({
+    .map(([key, { name, groups }]) => ({
       name,
       groups: [...groups],
       states: reports.map(({ wanted, missing, fresh }): PackageState => {
-        if (!wanted.has(name)) return "outside";
+        if (!wanted.has(key)) return "outside";
         if (!fresh) return "unknown";
-        return missing.has(name) ? "missing" : "present";
+        return missing.has(key) ? "missing" : "present";
       }),
     }))
     .sort(
@@ -275,7 +297,7 @@ const updateLabels = {
 export function agentReport({ agent_version, update_status, platform }: Pick<Device, "agent_version" | "update_status" | "platform">) {
   const version = agent_version?.replace(/^v/, "");
   const label = `Agent ${version ? `v${version}` : t("(brak wersji)", "(no version)")}`;
-  if (isApt(platform) && !update_status) return `${label}: ${t("aktualizuj ręcznie", "update manually")}`;
+  if (!supportsSelfUpdate(platform) && !update_status) return `${label}: ${t("aktualizuj ręcznie", "update manually")}`;
   const match = version?.match(/^0\.(\d+)\.(\d+)(-.*)?(?:\+.*)?$/);
   const [, minor, patch, prerelease] = match ?? [];
   const legacy = match && (Number(minor) < 7 ||
@@ -309,7 +331,17 @@ export function isApt(platform?: Platform | null) {
   return platform === "debian" || platform === "ubuntu";
 }
 export function upgradeLabel(platform?: Platform | null) {
+  if (platform === "windows") return "Windows";
   return isApt(platform) ? `${platform === "debian" ? "Debian" : "Ubuntu"} · APT` : "Arch Linux · pacman -Syu";
+}
+export function supportsSelfUpdate(platform?: Platform | null) {
+  return !platform || platform === "arch";
+}
+export function windowsScope() {
+  return t(
+    "Windows: tryb automatyczny dotyczy tylko pakietów WinGet i Chocolatey. Wpisy rejestru służą wyłącznie do odczytu.",
+    "Windows: automatic mode applies only to WinGet and Chocolatey packages. Registry entries are read only.",
+  );
 }
 export function aptScope() {
   return t(
@@ -338,13 +370,15 @@ export function updateGuide() {
 }
 
 export function autoWarning({ devices }: Profiles, reports: Pick<Device, "name" | "platform">[] = []) {
-  const apt = new Set(reports.filter(d => isApt(d.platform)).map(d => d.name));
+  const platforms = new Map(reports.map(d => [d.name, d.platform]));
+  const arch = (name: string) => supportsSelfUpdate(platforms.get(name));
   const names = Object.keys(devices).filter((name) => devices[name].mode === "auto");
-  const updates = Object.keys(devices).filter((name) => devices[name].auto_update && !apt.has(name));
+  const updates = Object.keys(devices).filter((name) => devices[name].auto_update && arch(name));
   const warnings = [];
   for (const [group, scope] of [
-    [names.filter(n => !apt.has(n)), autoScope()],
-    [names.filter(n => apt.has(n)), aptScope()],
+    [names.filter(arch), autoScope()],
+    [names.filter(n => isApt(platforms.get(n))), aptScope()],
+    [names.filter(n => platforms.get(n) === "windows"), windowsScope()],
   ] as const) {
     if (group.length) warnings.push(`${t("Tryb automatyczny", "Automatic mode")}: ${group.join(", ")}\n\n${scope}\n${legacyWarning()}`);
   }
@@ -358,14 +392,14 @@ export function formPackages(data: FormData, key: string) {
 }
 
 export function initialAutoUpdate(device?: Profile, platform?: Platform | null) {
-  return !isApt(platform) && (device === undefined || device.auto_update === true);
+  return supportsSelfUpdate(platform) && (device === undefined || device.auto_update === true);
 }
 
 export function deviceFromForm(data: FormData, device?: Profile, platform?: Platform | null): Profile {
   return {
     ...device,
     mode: data.get("mode") as Mode,
-    auto_update: !isApt(platform) && data.has("auto_update"),
+    auto_update: supportsSelfUpdate(platform) && data.has("auto_update"),
     groups: data.getAll("groups").map(String),
     include: formPackages(data, "include"),
     exclude: formPackages(data, "exclude"),
@@ -392,8 +426,9 @@ export function dashboardProfiles(revision: number, profiles: Profiles): Profile
   return { ...profiles, groups: { ...availableTemplates(profiles.groups), ...profiles.groups } };
 }
 
-export function applyCommand(origin: string, name: string) {
+export function applyCommand(origin: string, name: string, windows = false) {
   if (!/^[A-Za-z0-9_-]+$/.test(name)) return null;
+  if (windows) return `& 'C:\\Program Files\\PackMesh\\packmesh-agent.exe' sync '${origin.replaceAll("'", "''")}' '${name}' --apply`;
   return `packmesh-agent sync ${origin} ${name} --apply`;
 }
 

@@ -9,7 +9,7 @@ import {
   updateGuide,
   bulkEdit,
   applyCommand,
-  autoScope, aptScope, isApt,
+  autoScope, aptScope, isApt, windowsScope,
   availableTemplates,
   modeLabels,
   type Mode,
@@ -27,18 +27,19 @@ function PackageHint() {
   return (
     <p>
       {t("Oddziel spacją lub nowym wierszem:", "Separate with spaces or newlines:")} <code>git</code>, <code>aur:nazwa</code>{" "}
-      {t("lub", "or")} <code>flatpak:org.app.Example</code>.
+      <code>flatpak:org.app.Example</code>, <code>winget:Vendor.App</code> {t("lub", "or")} <code>choco:id</code>.
     </p>
   );
 }
 export function ProfileForm({ panel, profiles, report, publish, search }: Props) {
+  const windows = report?.platform === "windows";
   const apt = isApt(report?.platform);
   const name = "name" in panel ? panel.name : undefined;
   const device =
     panel.kind === "device" && name ? profiles.devices[name] : undefined;
   const [id, setId] = useState(name ?? "");
   const [mode, setMode] = useState<Mode>(device?.mode ?? "read_only");
-  const command = applyCommand(window.location.origin, id.trim());
+  const command = applyCommand(window.location.origin, id.trim(), windows);
   const templates = availableTemplates(profiles.groups);
   const groups = device && name ? initialGroups(profiles, name, report) : [];
   const [preview, setPreview] = useState<Profiles>();
@@ -121,9 +122,9 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
             {t("Treść pozostaje na urządzeniu.", "The contents stay on the device.")}
           </p>
           <details>
-            <summary>{t("Mapowanie nazw pakietów · Arch, Debian i Ubuntu", "Package name mappings · Arch, Debian and Ubuntu")}</summary>
+            <summary>{t("Mapowanie nazw pakietów · Arch, Debian, Ubuntu i Windows", "Package name mappings · Arch, Debian, Ubuntu and Windows")}</summary>
             <p>{t("Obok", "Alongside")} <code>groups</code> {t("i", "and")} <code>devices</code> {t("dodaj np.:", "add, for example:")}</p>
-            <pre>{'"mappings": {\n  "firefox": { "debian": "firefox-esr", "ubuntu": "firefox" }\n}'}</pre>
+            <pre>{'"mappings": {\n  "firefox": { "debian": "firefox-esr", "ubuntu": "firefox", "windows": "winget:Mozilla.Firefox" }\n}'}</pre>
             <p>{t(
               "Klucz to nazwa bez prefiksu. Podaj co najmniej jedną platformę. Dla",
               "Use a name without a prefix as the key. Specify at least one platform. For",
@@ -131,8 +132,8 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
               <code>arch</code> {t("możesz użyć też", "you can also use")} <code>aur:nazwa</code>.
               {t("Dla APT wpisz nazwę małymi literami, np.", "For APT, enter a lowercase name, for example")} <code>libc6:i386</code>, {t("bez", "without")} <code>apt:</code>.</p>
             <p>{t(
-              "Mapowanie działa raz dla grup i pakietów dodatkowych. Bez wpisu nazwa pozostaje bez zmian. Wykluczenia dotyczą obu nazw. APT pomija AUR i nieprawidłowe nazwy, Arch pomija nazwy z architekturą. Flatpak nie podlega mapowaniu. Dostępność w APT nie jest sprawdzana.",
-              "Mappings apply once to groups and additional packages. Unmapped names stay unchanged. Exclusions apply to both names. APT skips AUR packages and invalid names. Arch skips names with architecture suffixes. Flatpak packages are not mapped. APT availability is not checked.",
+              "Mapowanie działa raz dla grup i pakietów dodatkowych. Windows uwzględnia po mapowaniu tylko winget:Vendor.App lub choco:id. Linux pomija te pakiety. Wykluczenia dotyczą obu nazw. APT pomija AUR i nieprawidłowe nazwy, Arch pomija nazwy z architekturą. Flatpak nie podlega mapowaniu. Dostępność w APT nie jest sprawdzana.",
+              "Mappings apply once to groups and additional packages. After mapping, Windows accepts only winget:Vendor.App or choco:id. Linux skips these packages. Exclusions apply to both names. APT skips AUR packages and invalid names. Arch skips names with architecture suffixes. Flatpak packages are not mapped. APT availability is not checked.",
             )}</p>
           </details>
           <textarea
@@ -238,26 +239,28 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
               {mode === "read_only" && (
                 <p>{t("Agent tylko raportuje stan pakietów i plików.", "The agent only reports package and file status.")}</p>
               )}
-              {mode === "auto" && <p>{apt ? aptScope() : autoScope()}</p>}
+              {mode === "auto" && <p>{windows ? windowsScope() : apt ? aptScope() : autoScope()}</p>}
               {mode === "manual" &&
                 (command ? (
                   <>
                     <p>
                       {t("Po opublikowaniu profilu uruchom na urządzeniu", "After publishing the profile, run this command on")}{" "}
-                      <strong>{id.trim()}</strong> {t(
+                      <strong>{id.trim()}</strong> {windows ? t("jako użytkownik, który sparował agenta:", "as the user who paired the agent:") : <>{t(
                         "jako użytkownik, który sparował agenta, bez",
                         "as the user who paired the agent, without",
-                      )} <code>sudo</code>:
+                      )} <code>sudo</code>:</>}
                     </p>
                     <code className="apply-command">{command}</code>
                     <p>
-                      {t("Wpisz", "Type")} <code>yes</code>{t(", aby zatwierdzić pojedynczą zmianę. Enter ją pominie.", " to approve one change. Press Enter to skip it.")}
+                      {t("Wpisz", "Type")} <code>{windows ? "y" : "yes"}</code>{t(", aby zatwierdzić pojedynczą zmianę. Enter ją pominie.", " to approve one change. Press Enter to skip it.")}
                     </p>
                   </>
                 ) : (
                   <p>{t("Wpisz identyfikator urządzenia, aby zobaczyć polecenie.", "Enter a device ID to see the command.")}</p>
                 ))}
-              {apt ? (
+              {windows ? (
+                <p>{t("W systemie Windows aktualizuj agenta PackMesh ręcznie.", "On Windows, update the PackMesh agent manually.")}</p>
+              ) : apt ? (
                 <p>{t("Na Debianie i Ubuntu agenta PackMesh aktualizuj ręcznie.", "On Debian and Ubuntu, update the PackMesh agent manually.")}</p>
               ) : <>
                 <label>
@@ -302,8 +305,15 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                   "Katalog nie przeszukuje APT. Mapowania ustawisz w edytorze JSON.",
                   "The catalog does not search APT. Set mappings in the JSON editor.",
                 )}</p>}
-              <PackageSearch search={search} field="include" />
-              <PackageHint />
+              {windows ? <p>
+                {t("Wpisz", "Enter")} <code>winget:Vendor.App</code> {t("lub", "or")} <code>choco:id</code>. {t(
+                  "Windows pomija pakiety linuksowe bez mapowania. Mapowania ustawisz w edytorze JSON.",
+                  "Windows skips unmapped Linux packages. Set mappings in the JSON editor.",
+                )}
+              </p> : <>
+                <PackageSearch search={search} field="include" />
+                <PackageHint />
+              </>}
               <div className="extra-packages">
                 <label>
                   {t("Dodatkowe pakiety", "Additional packages")}

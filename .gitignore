@@ -1,3 +1,5 @@
 /target/
+/windows-agent/target/
+/windows-service/target/
 .env
 .env.*

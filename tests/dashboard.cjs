@@ -88,6 +88,8 @@ const [, , origin, home] = process.argv;
         await page.getByText(/Synchronizacja #\d+ · Zakończono/).waitFor();
         assert.equal(await draft.inputValue(), "nano");
         await page.getByText("Wygeneruj kod").click();
+        await page.getByText("Windows (PowerShell)", { exact: true }).click({ timeout: 3000 });
+        await page.getByText("Windows wymaga HTTPS.", { exact: true }).waitFor({ timeout: 3000 });
         await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
         await page.getByText("Kopiuj instalator").click({timeout:3000});
         await page.getByText("Skopiowano").waitFor();
