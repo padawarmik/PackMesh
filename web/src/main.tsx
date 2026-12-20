@@ -125,10 +125,8 @@ function App() {
     </main>
   );
 }
-function PairCommand({ name }: { name: string }) {
+function CopyCommand({ command, label }: { command: string; label: string }) {
   const [copied, setCopied] = useState<boolean>();
-  const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
-  const command = `packmesh-agent provision ${quote(window.location.origin)} ${quote(name)}`;
   async function copy() {
     try {
       await navigator.clipboard.writeText(command);
@@ -139,17 +137,9 @@ function PairCommand({ name }: { name: string }) {
   }
   return (
     <>
-      <p>
-        {t(
-          "Na urządzeniu z zainstalowanym agentem wklej polecenie bez sudo. Agent sparuje urządzenie i wyśle pierwszy raport z nazwą hosta, bez instalowania pakietów.",
-          "On the device with the agent installed, paste this command without sudo. It pairs the device and sends the first report with the hostname without installing packages.",
-        )}
-      </p>
       <code className="apply-command">{command}</code>
       <button className="outline" onClick={copy}>
-        {copied
-          ? t("Skopiowano", "Copied")
-          : t("Kopiuj polecenie", "Copy command")}
+        {copied ? t("Skopiowano", "Copied") : label}
       </button>
       {copied === false && (
         <p role="status">
@@ -162,6 +152,50 @@ function PairCommand({ name }: { name: string }) {
     </>
   );
 }
+function PairCommand({ name }: { name: string }) {
+  const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
+  const command = `packmesh-agent provision ${quote(window.location.origin)} ${quote(name)}`;
+  return (
+    <>
+      <h3>{t("Zainstaluj i sparuj", "Install and pair")}</h3>
+      <p>
+        {t(
+          "Uruchom jako zwykły użytkownik. Na Arch i CachyOS instalator aktualizuje też cały system. Sprawdź zmiany przed zatwierdzeniem.",
+          "Run as a regular user. On Arch and CachyOS the installer also upgrades the entire system. Review changes before confirming.",
+        )}
+      </p>
+      <CopyCommand
+        label={t("Kopiuj instalator", "Copy installer command")}
+        command={
+          'installer=$(mktemp) && curl -fsSLo "$installer" https://raw.githubusercontent.com/padawarmik/PackMesh/main/packaging/install.sh && bash "$installer" && rm -- "$installer"'
+        }
+      />
+      <p>
+        {t(
+          "W kreatorze wpisz adres HTTPS serwera i ID urządzenia:",
+          "In the wizard, enter the HTTPS server URL and device ID:",
+        )}{" "}
+        <code>{window.location.origin}</code> · <code>{name}</code>.{" "}
+        {t(
+          "Jeśli konfiguracja już istnieje, instalator pominie kreator.",
+          "The installer skips the wizard if a configuration already exists.",
+        )}
+      </p>
+      <h3>{t("Tylko sparuj", "Pair only")}</h3>
+      <p>
+        {t(
+          "Na urządzeniu z zainstalowanym agentem wklej polecenie bez sudo. Agent sparuje urządzenie i wyśle pierwszy raport z nazwą hosta, bez instalowania pakietów.",
+          "On the device with the agent installed, paste this command without sudo. It pairs the device and sends the first report with the hostname without installing packages.",
+        )}
+      </p>
+      <CopyCommand
+        command={command}
+        label={t("Kopiuj polecenie", "Copy command")}
+      />
+    </>
+  );
+}
+
 function Modal({
   close,
   children,

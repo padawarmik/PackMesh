@@ -91,8 +91,12 @@ const [, , origin, home] = process.argv;
         await page.getByText("Windows (PowerShell)", { exact: true }).click({ timeout: 3000 });
         await page.getByText("Windows wymaga HTTPS.", { exact: true }).waitFor({ timeout: 3000 });
         await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-        await page.getByText("Kopiuj polecenie").click();
+        await page.getByText("Kopiuj instalator").click({timeout:3000});
         await page.getByText("Skopiowano").waitFor();
+        const installer = await page.evaluate(() => navigator.clipboard.readText());
+        assert(installer === 'installer=$(mktemp) && curl -fsSLo "$installer" https://raw.githubusercontent.com/padawarmik/PackMesh/main/packaging/install.sh && bash "$installer" && rm -- "$installer"');
+        await page.getByText("Kopiuj polecenie").click();
+        await page.getByText("Skopiowano").nth(1).waitFor();
         assert(await page.evaluate(() => navigator.clipboard.readText()) === `packmesh-agent provision '${origin}' 'laptop'`);
       }
       await page.getByRole("button", { name: "Zamknij", exact: true }).click();

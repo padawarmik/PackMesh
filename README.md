@@ -104,7 +104,8 @@ sudo pacman -U ./packmesh-agent-0.1.1-1-x86_64.pkg.tar.zst
 
 Choose PL or EN on the sign-in screen or dashboard. The browser remembers your choice.
 The new device form preselects automatic agent updates (Arch only). Existing
-profiles retain their settings. For an installed agent, copy the provision command
+profiles retain their settings. The pairing dialog offers the installer command above for new machines.
+For an installed agent, copy the provision command
 beside the pairing code and enter the code separately when prompted. This sends
 a first report but does not enable scheduled syncs. If using the setup wizard,
 enter the code there instead.
