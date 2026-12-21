@@ -114,7 +114,7 @@ fn sync_rechecks_after_install_and_reports_remaining_gaps() {
     assert_eq!(outcome.body["operation_id"], 12);
     assert_eq!(outcome.body["apply_failed"], true);
     assert_eq!(outcome.body["inventory"][0]["version"], "2");
-    assert_eq!(outcome.body["agent_version"], "0.10.0");
+    assert_eq!(outcome.body["agent_version"], env!("CARGO_PKG_VERSION"));
 }
 #[test]
 fn manual_prompts_for_each_and_failed_scan_never_reports() {

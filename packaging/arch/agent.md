@@ -165,7 +165,7 @@ replacement (0600). To undo, move that backup back over the target.
 
 ## Packaged installation
 
-Run `packmesh-setup` as your regular user after installing the package. Enter the HTTPS origin, exact device ID and one-time code. The wizard pairs the agent, enables the bundled user timer and starts a sync. Do not copy separate units from the source checkout. To disable the timer run `systemctl --user disable --now packmesh-agent.timer`.
+Run `packmesh-setup` as your regular user after installing the package. Enter the HTTPS origin, exact device ID and one-time code. The wizard verifies or creates the pairing, reports inventory and enables and checks the bundled user timer. Rerun it to repair missing settings or a disabled timer. Subsequent polls follow the published mode. Do not copy separate units from the source checkout. To disable the timer run `systemctl --user disable --now packmesh-agent.timer`.
 
 ## Manual installation from source only
 

@@ -41,17 +41,29 @@ try {
     Check ($LASTEXITCODE -eq 0) 'Fixture key generation failed'
     $pin = ((& $gpg @opts --with-colons --list-keys | Where-Object { $_ -like 'fpr:*' }) -split ':')[9]
     & $gpg @opts --output "$work/packmesh-signing-key.asc" --armor --export
-    foreach ($asset in 'packmesh-agent.exe','packmesh-installer.exe','packmesh-poll.exe') {
-        [IO.File]::WriteAllText("$work/$asset", $asset)
-        & $gpg @opts --detach-sign "$work/$asset"
+    $asset = 'packmesh-agent-x64.msi'
+    [IO.File]::WriteAllText("$work/$asset", $asset)
+    & $gpg @opts --detach-sign "$work/$asset"
+    Check ($LASTEXITCODE -eq 0) 'Signing failed'
+    # Intercept the only machine operation; never launch msiexec.
+    $script:calls = 0
+    $script:result = 0
+    function Start-Process($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru) {
+        $script:calls++
+        Check ($FilePath -ceq 'C:\Windows\System32\msiexec.exe' -and $Wait -and $PassThru) 'Unsafe MSI launch'
+        Check ($ArgumentList -ceq ('/i "' + $work + '\packmesh-agent-x64.msi" /qn /norestart')) 'Wrong arguments'
+        [pscustomobject]@{ ExitCode = $script:result }
     }
-    Confirm-Release $gpg $work $pin
-    Reject { Confirm-Release $gpg $work ('A' * 40) }
-    foreach ($asset in 'packmesh-agent.exe','packmesh-installer.exe','packmesh-poll.exe') {
-        [IO.File]::WriteAllText("$work/$asset", 'altered')
-        Reject { Confirm-Release $gpg $work $pin }
-        [IO.File]::WriteAllText("$work/$asset", $asset)
-    }
+    Install-Release $gpg $work $pin
+    Check ($script:calls -eq 1) 'Verified MSI not installed'
+    $script:result = 1603
+    Reject { Install-Release $gpg $work $pin }
+    Reject { Install-Release $gpg $work ('A' * 40) }
+    [IO.File]::WriteAllText("$work/$asset", 'altered')
+    Reject { Install-Release $gpg $work $pin }
+    Remove-Item -LiteralPath "$work/$asset.sig"
+    Reject { Install-Release $gpg $work $pin }
+    Check ($script:calls -eq 2) 'Unverified MSI reached msiexec'
 } finally {
     & gpgconf --homedir $work --kill gpg-agent
     Remove-Item -LiteralPath $work -Recurse -Force

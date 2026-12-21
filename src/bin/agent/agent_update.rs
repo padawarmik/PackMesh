@@ -198,6 +198,16 @@ fn private_dir(parent: &Path) -> io::Result<tempfile::TempDir> {
         .tempdir_in(parent)
 }
 
+fn agent_keyring(etc: &Path) -> io::Result<std::path::PathBuf> {
+    let scoped = etc.join("packmesh/gnupg");
+    if scoped.try_exists()? {
+        Ok(scoped)
+    } else {
+        // Existing repository installs enrolled the key with pacman-key.
+        Ok(etc.join("pacman.d/gnupg"))
+    }
+}
+
 pub(super) fn install(version: &str) -> io::Result<()> {
     // Socket activation can start the replacement binary for an older caller.
     stable(version)?;
@@ -205,7 +215,7 @@ pub(super) fn install(version: &str) -> io::Result<()> {
     let work = private_dir(Path::new("/run"))?;
     let system = System {
         root: Path::new("/"),
-        home: Path::new("/etc/pacman.d/gnupg"),
+        home: &agent_keyring(Path::new("/etc"))?,
         db: Path::new("/var/lib/pacman"),
         pin: PIN,
     };

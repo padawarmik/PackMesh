@@ -230,3 +230,13 @@ fn isolated_transaction() {
     );
     assert_eq!(fs::read_to_string(root.join("payload")).unwrap(), "1.10.0");
 }
+
+#[test]
+fn prefer_scoped_keyring_for_new_installs() {
+    let root = tempfile::tempdir().unwrap();
+    let etc = root.path();
+    assert_eq!(agent_keyring(etc).unwrap(), etc.join("pacman.d/gnupg"));
+    let scoped = etc.join("packmesh/gnupg");
+    fs::create_dir_all(&scoped).unwrap();
+    assert_eq!(agent_keyring(etc).unwrap(), scoped);
+}

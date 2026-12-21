@@ -127,6 +127,48 @@ fn ask(prompt: &str) -> Result<String> {
 fn confirm(prompt: &str) -> Result<bool> {
     Ok(ask(&format!("{prompt} [t/N]"))?.eq_ignore_ascii_case("t"))
 }
+pub(super) fn report_options(
+    saved: Option<&str>,
+    base: &str,
+    device: &str,
+) -> Result<(bool, bool)> {
+    let system = std::env::var(SYSTEM).as_deref() != Ok("0");
+    let health = std::env::var(HEALTH);
+    if let Some(text) = saved {
+        let cfg = Settings::parse(Some(text))
+            .map_err(|_| "unsupported agent.env; check settings before provisioning")?;
+        if cfg.base != base || cfg.device != device {
+            return Err("agent.env already targets a different server or device".into());
+        }
+        // The installer does not source agent.env. Never override an explicit opt-out.
+        return Ok((
+            system && cfg.system,
+            cfg.health && health.as_deref() != Ok("0"),
+        ));
+    }
+    Ok((system, health.as_deref() == Ok("1")))
+}
+
+pub(super) fn enable_timer() -> Result<()> {
+    let run = |args: &[&str]| {
+        Command::new("systemctl")
+            .arg("--user")
+            .args(args)
+            .arg(TIMER)
+            .output()
+    };
+    if !run(&["enable", "--now"])?.status.success() {
+        return Err("could not enable and start packmesh-agent.timer".into());
+    }
+    for (check, expected) in [("is-enabled", "enabled"), ("is-active", "active")] {
+        let out = run(&[check])?;
+        if !out.status.success() || out.stdout.trim_ascii() != expected.as_bytes() {
+            return Err(format!("{TIMER} is not {expected}").into());
+        }
+    }
+    Ok(())
+}
+
 fn timer() -> &'static str {
     match Command::new("systemctl")
         .args(["--user", "is-active", TIMER])

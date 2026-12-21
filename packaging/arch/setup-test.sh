@@ -5,12 +5,21 @@ cmp packmesh-agent.timer ../../deploy/systemd/packmesh-agent.timer
 grep -Fxq 'OnUnitActiveSec=30s' packmesh-agent.timer
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-packmesh-agent() { [[ $1 == pair ]]; }
-systemctl() { :; }
-export -f packmesh-agent systemctl
-export HOME="$work/home"
-mkdir -p "$HOME/.config/packmesh"
+export HOME=$work
+packmesh-agent() {
+    [[ $* == 'provision https://mesh.example.org laptop' && ! -v FAIL_PROVISION ]] || exit 1
+    echo called >> "$HOME/calls"
+}
+export -f packmesh-agent
 output=$(printf 'https://mesh.example.org\nlaptop\n' | bash packmesh-setup)
 [[ $output == *'installed package'* ]]
-[[ $(<"$HOME/.config/packmesh/agent.env") == $'PACKMESH_URL=https://mesh.example.org\nPACKMESH_DEVICE=laptop' ]]
-echo 'PASS: automatic inventory disclosed without extra settings'
+mkdir -p "$HOME/.config/packmesh"
+printf '# existing\n' > "$HOME/.config/packmesh/agent.env"
+bash packmesh-setup https://mesh.example.org laptop </dev/null
+[[ $(<"$HOME/.config/packmesh/agent.env") == '# existing' ]]
+if FAIL_PROVISION=1 bash packmesh-setup https://mesh.example.org laptop; then exit 1; fi
+for args in 'https://mesh.example.org' 'http://mesh.example.org laptop' 'https://mesh.example.org ../bad'; do
+    if bash packmesh-setup $args </dev/null; then exit 1; fi
+done
+[[ $(wc -l < "$HOME/calls") == 2 ]]
+echo 'PASS: installer target, interactive setup, provisioning failures and retries'

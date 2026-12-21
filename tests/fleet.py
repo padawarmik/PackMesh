@@ -409,7 +409,7 @@ with open(os.path.join(os.environ['HOME'], 'calls'), 'a') as calls:
             print('enable: lock contended', file=calls)
         finally:
             os.close(fd)
-print('active')
+print('enabled' if sys.argv[2] == 'is-enabled' else 'active')
 ''')
         ctl.chmod(0o700)
         master, slave = pty.openpty()
@@ -466,6 +466,22 @@ print('active')
                     ui.kill()
         assert next(d for d in api(state, admin)['devices'] if d['name']=='laptop')['revision'] is None
         print('Terminal: authenticated read-only status, edits, cancellation and timer passed')
+        # Repair a token-only installation without a code, then recover from a real 401.
+        settings.unlink()
+        provision = [agent, 'provision', origin, 'laptop']
+        subprocess.run(provision, input=b'', env=env, check=True)
+        assert settings.stat().st_mode & 0o777 == 0o600
+        first = laptop_state()
+        assert first['revision'] == 5 and first['reported_mode'] is None
+        assert first['agent_version'] == version and first['connection'] == 'online'
+        assert [row['name'] for row in api(inventory, admin)['inventory']] == ['git']
+        api(pair.removesuffix('/pair'), admin, status=204, method='DELETE')
+        code = api(pair, admin, {})['code']
+        settings.write_text(saved)
+        subprocess.run(provision, input=code.encode(), env=env, check=True)
+        assert settings.read_text() == saved
+        assert laptop_state()['revision'] == 5 and laptop_state()['system'] is None
+        print('Provision: authenticated retry, confirmed inventory and revoked token recovery passed')
     sync = [agent, "sync", origin, "laptop"]
     for exe, output in [("dpkg", "amd64"), ("dpkg-query", "install ok installed\tgit\tamd64\t1.0\ninstall ok installed\tlibc6\ti386\t2.0"), ("apt-mark", "libc6:i386")]:
         stub = Path(tmp) / exe

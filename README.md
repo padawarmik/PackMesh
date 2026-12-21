@@ -7,7 +7,7 @@ or remote shell commands are needed.
 
 ## Quick Start
 
-For Windows x64, see [Windows setup](packaging/windows/). Upgrade the server and
+For Windows x64, download [install.ps1](https://github.com/padawarmik/PackMesh/releases/latest/download/install.ps1) and see [Windows setup](packaging/windows/). Upgrade the server and
 apply migrations before connecting Windows agents. Keep ordinary syncs in the
 signed-in user session. Only the installer service needs machine privileges.
 
@@ -51,18 +51,29 @@ itself runs without privilege escalation; Auto does not use sudo.
 
 ### Install and pair with one command
 
-Run as your regular user in a terminal. The [installer](packaging/install.sh)
-detects the distribution. On Arch it verifies the signing key, adds the repository
-and asks Pacman to **upgrade the system** and install the agent. On Debian/Ubuntu
-it verifies the signed `.deb` and uses APT to install it. Review the transaction
-before confirming. Have your dashboard URL, device ID and pairing code ready.
+In the dashboard, publish the device, generate a code and click **Copy installer command**.
+Paste it into a terminal as your regular user. The command includes the HTTPS server and
+exact device ID, never the code. Enter the code privately if prompted. The installer
+sends a first inventory report, saves missing settings and enables and checks the user
+timer. Subsequent polls follow the published profile, including Auto. Start with a
+read-only profile if you only want inventory.
+
+The [installer](packaging/install.sh) verifies the signed native package. It does not
+run a system upgrade. On Arch it installs only the agent, with a PackMesh-specific
+keyring in `/etc/packmesh/gnupg`, without adding a repository, modifying global
+Pacman trust or refreshing sync databases. Missing dependencies stop installation.
+On Debian/Ubuntu, review the APT transaction including any required dependencies.
+
+Without the dashboard command, the same installer prompts for the URL and ID:
 
 ```sh
-installer=$(mktemp) && curl -fsSLo "$installer" https://raw.githubusercontent.com/padawarmik/PackMesh/main/packaging/install.sh && bash "$installer" && rm -- "$installer"
+(installer=$(mktemp) || exit 1; trap 'rm -f -- "$installer"' EXIT; curl -fsSLo "$installer" --proto '=https' --proto-redir '=https' https://github.com/padawarmik/PackMesh/releases/latest/download/install.sh && bash "$installer")
 ```
 
-The wizard runs automatically unless `agent.env` already exists. If you skip
-pairing, run `packmesh-setup` later. For manual **Arch** installation, follow steps 1–3 below.
+For signed Pacman and APT repositories on GitHub Pages, see the [repository guide](packaging/repos/).
+Rerun the same command to repair a missing `agent.env` or disabled timer. A valid
+pairing is reused. Existing settings for a different server or device are not overwritten.
+The steps below are an **alternative manual Arch installation**, not required by the script.
 
 ### 1. Trust the package signing key once
 
@@ -79,8 +90,8 @@ curl -fsSLo packmesh-signing-key.asc https://github.com/padawarmik/PackMesh/rele
 
 ### 2. Install the package
 
-**Recommended:** append this block once to `/etc/pacman.conf` for updates
-with the rest of the system:
+To opt into updates with your normal system upgrades, append this block once to
+`/etc/pacman.conf`:
 
 ```ini
 [packmesh]
@@ -88,27 +99,20 @@ SigLevel = Required TrustedOnly
 Server = https://github.com/padawarmik/PackMesh/releases/latest/download
 ```
 
-```sh
-sudo pacman -Syu packmesh-agent
-```
-
-**One-time install instead:** skip the repository block, download the `.pkg.tar.zst`
-and its matching `.sig` from [v0.1.1](https://github.com/padawarmik/PackMesh/releases/tag/v0.1.1)
-into the same directory, then run there:
+Install `packmesh-agent` during your next regular full upgrade. Alternatively, skip
+the repository and download the latest `.pkg.tar.zst` and adjacent `.sig` into a
+fresh directory. Verify them and install the single package there:
 
 ```sh
-sudo pacman -U ./packmesh-agent-0.1.1-1-x86_64.pkg.tar.zst
+sudo pacman -U ./packmesh-agent-*-x86_64.pkg.tar.zst
 ```
 
 ### 3. Pair and check the first report
 
 Choose PL or EN on the sign-in screen or dashboard. The browser remembers your choice.
 The new device form preselects automatic agent updates (Arch only). Existing
-profiles retain their settings. The pairing dialog offers the installer command above for new machines.
-For an installed agent, copy the provision command
-beside the pairing code and enter the code separately when prompted. This sends
-a first report but does not enable scheduled syncs. If using the setup wizard,
-enter the code there instead.
+profiles retain their settings. After manual installation, run the wizard below.
+If you already ran the dashboard installer, skip the wizard and check the timer.
 
 In the dashboard, assign groups to your device, publish the profile and generate
 a one-time code (valid for 10 minutes). Run the wizard **without sudo** and enter
@@ -149,8 +153,7 @@ Full system upgrades use [signed dashboard schedules or local maintenance window
 does not distribute `.deb` files. To remove, revoke access, disable the user
 timer as below and use `sudo apt remove packmesh-agent`.
 
-**Arch update:** use `sudo pacman -Syu` with the repository enabled, or repeat the
-one-time install with a newer signed package. **Remove:** revoke the device in
+**Arch update:** rerun the installer, or use your normal system upgrade if you opted into the repository. **Remove:** revoke the device in
 the dashboard, then run the following. Private files in `~/.config/packmesh/`
 remain on disk. Remove the `[packmesh]` block if you no longer want the repository.
 

@@ -33,21 +33,17 @@ EOF
 cat > "$work/sudo" <<'EOF'
 #!/bin/bash
 echo "$*" >> "$HOME/calls"
-[[ $* == 'apt-get --no-remove install '* && -f $4 && ! -v FAIL_APT ]]
+[[ $* == 'apt-get --no-remove --no-install-recommends install '* && -f $5 && ! -v FAIL_APT ]]
 EOF
 dpkg-deb -x "$1" "$work/root"
 cp "$work/root/usr/bin/packmesh-setup" "$work/"
 cat > "$work/packmesh-agent" <<'EOF'
 #!/bin/bash
-[[ $* == 'pair https://mesh.example.org laptop' ]] || exit 1
+[[ $* == 'provision https://mesh.example.org laptop' ]] || exit 1
 mkdir -p "$HOME/.config/packmesh"
 echo setup >> "$HOME/calls"
 EOF
-cat > "$work/systemctl" <<'EOF'
-#!/bin/bash
-echo "$*" >> "$HOME/units"
-EOF
-chmod +x "$work/"{sudo,curl,packmesh-agent,systemctl}
+chmod +x "$work/"{sudo,curl,packmesh-agent}
 # Substitute fixtures only in a private copy. Production has no pin/OS override.
 sed 's|/etc/os-release|"$HOME/os-release"|' packaging/install.sh > "$work/install"
 printf 'ID=linuxmint\nID_LIKE="ubuntu debian"\n' > "$work/os-release"
@@ -56,15 +52,14 @@ if bash "$work/install"; then exit 1; fi
 sed -i "s/^fingerprint=.*/fingerprint=$pin/" "$work/install"
 printf 'https://mesh.example.org\nlaptop\n' | bash "$work/install"
 [[ $(tail -1 "$work/calls") == setup ]]
-grep -Fxq -- '--user enable --now packmesh-agent.timer' "$HOME/units"
-grep -Fxq -- '--user start packmesh-agent.service' "$HOME/units"
-grep -Fxq PACKMESH_DEVICE=laptop "$HOME/.config/packmesh/agent.env"
+printf '# existing\n' > "$HOME/.config/packmesh/agent.env"
 : > "$work/calls"
-bash "$work/install"
+bash "$work/install" https://mesh.example.org laptop </dev/null
+[[ $(wc -l < "$work/calls") == 2 && $(tail -1 "$work/calls") == setup ]]
+[[ $(<"$HOME/.config/packmesh/agent.env") == '# existing' ]]
+: > "$work/calls"
+if FAIL_APT=1 bash "$work/install" https://mesh.example.org laptop; then exit 1; fi
 [[ $(wc -l < "$work/calls") == 1 ]]
-rm "$HOME/.config/packmesh/agent.env"
-if FAIL_APT=1 bash "$work/install"; then exit 1; fi
-[[ $(wc -l < "$work/calls") == 2 ]]
 rm "$work/calls"
 printf tampered >> "$work/assets/$deb"
 (cd "$work/assets" && sha256sum ./*.deb* > SHA256SUMS)
