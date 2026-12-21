@@ -264,6 +264,13 @@ impl Plan {
 }
 use serde_json::{Value, json};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+fn report_hint(code: Option<&str>) -> &'static str {
+    match code {
+        Some("invalid-inventory") => ": server rejected installed package inventory",
+        Some("invalid-report") => ": server rejected report fields or missing packages",
+        _ => "",
+    }
+}
 struct Outcome {
     body: Value,
     failed: bool,

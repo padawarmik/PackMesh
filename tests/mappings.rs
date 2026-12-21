@@ -29,6 +29,7 @@ fn windows_projects_only_explicit_ids_and_preserves_spelling() {
     for bad in [
         "firefox",
         "winget:App",
+        "winget:Microsoft.VCRedist.2015+.x64",
         "winget:..",
         "winget:Vendor..App",
         "choco:-x",

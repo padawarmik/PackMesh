@@ -44,6 +44,8 @@ def api(path, token=None, body=None, status=200, method=None, platform=None):
         response = error
     with response:
         assert response.status == status, (path, response.status, status)
+        if status == 400:
+            return response.headers.get('X-PackMesh-Error')
         if status == 200 and path != "/healthz":
             return json.load(response)
 
@@ -582,7 +584,8 @@ win_plan = api(win + '/plan', tokens[1], platform='windows')
 assert win_plan['platform'] == 'windows' and win_plan['packages'] == ['choco:Git', 'winget:Mozilla.Firefox']
 assert win_plan['auto_update'] is None and not any(win_plan[k] for k in ('rollouts', 'central_rollouts', 'flatpak_auto'))
 win_items = [entry | {'source': source, 'name': name} for source, name in
-             [('winget', 'mozilla.FIREFOX'), ('choco', 'vim'), ('registry', 'Example App (x64)'), ('registry', 'VLC')]]
+             [('winget', 'Microsoft.VCRedist.2015+.x64'), ('winget', 'Microsoft.VCRedist.2015+.x86'),
+              ('winget', 'mozilla.FIREFOX'), ('choco', 'vim'), ('registry', 'Example App (x64)'), ('registry', 'VLC')]]
 win_report = {'revision': 6, 'inventory': win_items, 'missing': ['choco:git']}
 api(win + '/report', tokens[1], win_report, 400)
 for invalid in [{'inventory': items}, {'inventory': win_items + [win_items[0] | {'name': 'Mozilla.Firefox'}]},
@@ -590,6 +593,11 @@ for invalid in [{'inventory': items}, {'inventory': win_items + [win_items[0] | 
     api(win + '/report', tokens[1], win_report | invalid, 400, platform='windows')
 api(win + '/report', tokens[1], win_report, 204, platform='windows')
 assert api('/v1/admin/devices/pc4/inventory', admin)['inventory'] == win_items
+for bad in ['Vendor.App --force', 'Vendor..App', 'Vendor.App/extra', 'Vendor.App:extra']:
+    invalid = win_report | {'inventory': [win_items[0] | {'name': bad}]}
+    assert api(win + '/report', tokens[1], invalid, 400, platform='windows') == 'invalid-inventory'
+assert api(win + '/report', tokens[1], win_report | {'missing': ['winget:Microsoft.VCRedist.2015+.x64']},
+           400, platform='windows') == 'invalid-report'
 assert next(d for d in api(state, admin)['devices'] if d['name'] == 'pc4')['missing'] == ['choco:Git']
 api(rollouts, admin, schedule, 400)
 api(win + '/rollouts/claim', tokens[1], {}, 401)

@@ -383,6 +383,7 @@ fn valid_inventory(items: &[InstalledPackage], platform: Platform) -> bool {
     }
     let mut names = Packages::new();
     let mut registry = Packages::new();
+    let mut winget = Packages::new();
     for item in items {
         if item
             .update
@@ -401,7 +402,24 @@ fn valid_inventory(items: &[InstalledPackage], platform: Platform) -> bool {
             "pacman" | "foreign" if platform == Platform::Arch => item.name.clone(),
             "apt" if platform.is_apt() && packmesh::valid_apt_name(&item.name) => item.name.clone(),
             "flatpak" if platform != Platform::Windows => format!("flatpak:{}", item.name),
-            "winget" | "choco" if platform == Platform::Windows => {
+            // Exported IDs such as Microsoft.VCRedist.2015+.x64 are not install targets.
+            "winget" if platform == Platform::Windows => {
+                if !item.name.contains('.')
+                    || !item.name.split('.').all(|part| {
+                        part.as_bytes()
+                            .first()
+                            .is_some_and(u8::is_ascii_alphanumeric)
+                            && part
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"_-+".contains(&b))
+                    })
+                    || !winget.insert(item.name.to_ascii_lowercase())
+                {
+                    return false;
+                }
+                continue;
+            }
+            "choco" if platform == Platform::Windows => {
                 format!("{}:{}", item.source, item.name.to_ascii_lowercase())
             }
             // Registry display names are inventory only, not installation IDs.
@@ -457,16 +475,22 @@ async fn report(
     h: HeaderMap,
     Path(name): Path<String>,
     Json(r): Json<Report>,
-) -> Api<Status> {
+) -> axum::response::Result<Status> {
     let (revision, profiles, packages) = authorized(&f, &h, &name).await?;
     if revision != r.revision {
-        return Err(Status::CONFLICT);
+        return Err(Status::CONFLICT.into());
     }
     let platform = requested_platform(&h)?;
+    if r.inventory
+        .as_deref()
+        .is_some_and(|items| !valid_inventory(items, platform))
+    {
+        return Err((INVALID, [("X-PackMesh-Error", "invalid-inventory")]).into());
+    }
     let missing_count = r.missing.len();
     let missing = if platform == Platform::Windows {
         if r.maintenance.is_some() || r.flatpak_status.is_some() {
-            return Err(INVALID);
+            return Err((INVALID, [("X-PackMesh-Error", "invalid-report")]).into());
         }
         // Accept case-insensitive IDs but store the spelling from the published plan.
         let requested: Packages = r.missing.iter().map(|id| id.to_ascii_lowercase()).collect();
@@ -481,9 +505,6 @@ async fn report(
     if (platform != Platform::Arch && r.update_status.is_some())
         || r.maintenance.as_ref().is_some_and(|window| !window.valid())
         || (r.apply_failed && r.operation_id.is_none())
-        || r.inventory
-            .as_deref()
-            .is_some_and(|items| !valid_inventory(items, platform))
         || !matches!(
             r.flatpak_status.as_deref(),
             None | Some("blocked" | "not_verified" | "failed")
@@ -504,7 +525,7 @@ async fn report(
         || !missing.is_subset(&packages)
         || r.system.as_ref().is_some_and(|s| !s.valid())
     {
-        return Err(INVALID);
+        return Err((INVALID, [("X-PackMesh-Error", "invalid-report")]).into());
     }
     let mut tx = f.pool.begin().await.map_err(|_| DB)?;
     let result = sqlx::query(
@@ -527,7 +548,7 @@ async fn report(
     .await
     .map_err(|_| DB)?;
     if result.rows_affected() == 0 {
-        return Err(Status::CONFLICT);
+        return Err(Status::CONFLICT.into());
     }
     if let Some(id) = r.operation_id
         && !operations::finish(
