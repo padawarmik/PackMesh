@@ -30,9 +30,10 @@ Reject { Check-Target 'https://fleet.example/path' 'pc' }
 Reject { Check-Target 'https://fleet.example' 'pc --apply' }
 # Real detached signatures, ephemeral keys and local fixtures only.
 $work = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
-$key = [Security.Cryptography.RSA]::Create()
-$key.KeySize = 3072
+# Windows PowerShell exposes a read-only KeySize on the default RSA provider.
+$key = [Security.Cryptography.RSACryptoServiceProvider]::new(3072)
 try {
+    Check ($key.KeySize -eq 3072) 'Expected a 3072-bit fixture key'
     $null = New-Item -ItemType Directory -Path $work
     $pin = [BitConverter]::ToString($key.ExportParameters($false).Modulus).Replace('-', '')
     $asset = 'packmesh-agent-x64.msi'
