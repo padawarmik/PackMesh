@@ -1,3 +1,4 @@
+import { windowsInstall } from "./windows-install.ts";
 import { language, setLanguage, t, locale } from "./i18n.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -152,6 +153,27 @@ function CopyCommand({ command, label }: { command: string; label: string }) {
     </>
   );
 }
+function WindowsCommand({ name }: { name: string }) {
+  const command = windowsInstall(window.location.origin, name);
+  return (
+    <details>
+      <summary>Windows x64 (PowerShell)</summary>
+      <a href="https://github.com/padawarmik/PackMesh/tree/main/packaging/windows" target="_blank" rel="noreferrer">
+        {t("Wymagania, uprawnienia i ponowne parowanie", "Prerequisites, permissions and re-pairing")}
+      </a>
+      {command ? (
+        <>
+          <p>{t(
+            "Tylko nowa instalacja. Wymaga GnuPG dla całego systemu. Uruchom w Windows PowerShell x64 jako zwykły użytkownik. Zatwierdź UAC dla usługi i zadania w tle. Wpisz kod w pierwszym oknie. Domyślnie usługa nie może instalować pakietów.",
+            "Fresh installs only. Requires machine-wide GnuPG. Run in x64 Windows PowerShell as a standard user. Approve UAC for the service and background task. Enter the code in the original window. Package installs are disabled by default.",
+          )}</p>
+          <CopyCommand label={t("Kopiuj instalator Windows", "Copy Windows installer")} command={command} />
+        </>
+      ) : <p>{t("Windows wymaga zgodnego adresu HTTPS i identyfikatora urządzenia.", "Windows requires a supported HTTPS origin and device ID.")}</p>}
+    </details>
+  );
+}
+
 function PairCommand({ name }: { name: string }) {
   const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
   const target = `${quote(window.location.origin)} ${quote(name)}`;
@@ -850,19 +872,7 @@ function Dashboard({
                 <h2 id="title">
                   {t("Parowanie:", "Pairing:")} {panel.name}
                 </h2>
-                <details>
-                  <summary>Windows (PowerShell)</summary>
-                  <a href="https://github.com/padawarmik/PackMesh/releases/latest/download/install.ps1">install.ps1</a>{" · "}
-                  <a href="https://github.com/padawarmik/PackMesh/tree/main/packaging/windows" target="_blank" rel="noreferrer">
-                    {t("Instalacja i uprawnienia", "Installation and permissions")}
-                  </a>
-                  {window.location.protocol === "https:" ? (
-                    <>
-                      <p>{t("Po instalacji uruchom jako zwykły użytkownik w katalogu skryptu:", "After installation, run as a standard user from the script directory:")}</p>
-                      <code className="apply-command">{`.\\install.ps1 -Server '${window.location.origin}' -Device '${panel.name.replaceAll("'", "''")}'`}</code>
-                    </>
-                  ) : <p>{t("Windows wymaga HTTPS.", "Windows requires HTTPS.")}</p>}
-                </details>
+                <WindowsCommand name={panel.name} />
                 <strong>Linux</strong>
                 <PairCommand name={panel.name} />
                 <p>
