@@ -7,7 +7,7 @@ version=$(awk -F'"' '/^version = /{print $2;exit}' Cargo.toml)
 rel=$(awk -F= '/^pkgrel=/{print $2}' packaging/arch/PKGBUILD)
 base="https://github.com/$repo/releases/download/v$version"
 mkdir -p "$out"
-sed "s|/PackMesh/main/packaging/arch|/PackMesh/v$version/packaging/arch|;s|/releases/latest/download|/releases/download/v$version|" packaging/install.sh > "$out/install.sh"
+sed "s|unset PACKMESH_RELEASE_TAG|export PACKMESH_RELEASE_TAG=v$version|;s|/PackMesh/main/packaging/arch|/PackMesh/v$version/packaging/arch|;s|/releases/latest/download|/releases/download/v$version|" packaging/install.sh > "$out/install.sh"
 cp packaging/windows/setup.ps1 "$out/install.ps1"
 cat > "$out/notes.md" <<EOF
 ## Download the agent (x64)
@@ -18,7 +18,7 @@ cat > "$out/notes.md" <<EOF
 | Arch / CachyOS | [install.sh]($base/install.sh) | [Pacman]($base/packmesh-agent-$version-$rel-x86_64.pkg.tar.zst) |
 | Debian / Ubuntu | [install.sh]($base/install.sh) | [DEB]($base/packmesh-agent_${version}-1_amd64.deb) |
 
-Use the Windows script for service configuration and pairing. Arch setup performs a full system upgrade using the latest stable repository.
+Use the Windows script for service configuration and pairing. On Linux, use the dashboard command to install or repair the agent and enable background sync without a system upgrade.
 
 [Checksums]($base/SHA256SUMS) · [Signing key]($base/packmesh-signing-key.asc) · Verify each download with its adjacent .sig before running it.
 

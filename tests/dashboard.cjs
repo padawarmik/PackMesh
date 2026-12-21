@@ -94,10 +94,8 @@ const [, , origin, home] = process.argv;
         await page.getByText("Kopiuj instalator").click({timeout:3000});
         await page.getByText("Skopiowano").waitFor();
         const installer = await page.evaluate(() => navigator.clipboard.readText());
-        assert(installer === '(installer=$(mktemp) || exit 1; trap \'rm -f -- "$installer"\' EXIT; curl -fsSLo "$installer" --proto \'=https\' --proto-redir \'=https\' https://github.com/padawarmik/PackMesh/releases/latest/download/install.sh && bash "$installer")');
-        await page.getByText("Kopiuj polecenie").click();
-        await page.getByText("Skopiowano").nth(1).waitFor();
-        assert(await page.evaluate(() => navigator.clipboard.readText()) === `packmesh-agent provision '${origin}' 'laptop'`);
+        assert(installer === '(installer=$(mktemp) || exit 1; trap \'rm -f -- "$installer"\' EXIT; curl -fsSLo "$installer" --proto \'=https\' --proto-redir \'=https\' https://github.com/padawarmik/PackMesh/releases/latest/download/install.sh && bash "$installer" ' + `'${origin}' 'laptop')`);
+        assert.equal(await page.getByText("Kopiuj polecenie").count(), 0);
       }
       await page.getByRole("button", { name: "Zamknij", exact: true }).click();
       await page.locator('nav [aria-label="Aktualizacje"]').click();

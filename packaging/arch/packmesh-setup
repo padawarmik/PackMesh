@@ -5,29 +5,21 @@ if (( EUID == 0 )); then
     printf 'Run packmesh-setup as your normal user, without sudo.\n' >&2
     exit 1
 fi
-dir=$HOME/.config/packmesh
-cfg=$dir/agent.env
-if [[ -e $cfg || -L $cfg ]]; then
-    printf 'Configuration already exists: %s. Not overwriting it.\n' "$cfg" >&2
-    exit 1
-fi
-read -r -p 'PackMesh URL (https://...): ' url
+case $# in
+    0) read -r -p 'PackMesh URL (https://...): ' url
+       read -r -p 'Device ID from the dashboard: ' device ;;
+    2) url=$1; device=$2 ;;
+    *) printf 'Usage: packmesh-setup [HTTPS_URL DEVICE]\n' >&2; exit 1 ;;
+esac
 url=${url%/}
 if [[ ! $url =~ ^https://[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?$ ]]; then
     printf 'Expected an HTTPS origin without a path.\n' >&2
     exit 1
 fi
-read -r -p 'Device ID from the dashboard: ' device
 if [[ ! $device =~ ^[a-zA-Z0-9_-]+$ ]]; then
     printf 'Invalid device ID.\n' >&2
     exit 1
 fi
 printf 'Scheduled and on-demand syncs report system details and all installed package names, versions, sources and dependency flags to server admins and viewers.\n'
 printf 'Pair only with a trusted server. Its admins can enable automatic Arch package installation through the local installer for wheel users.\n'
-packmesh-agent pair "$url" "$device"
-set -C
-printf 'PACKMESH_URL=%s\nPACKMESH_DEVICE=%s\n' "$url" "$device" > "$cfg"
-systemctl --user daemon-reload
-systemctl --user enable --now packmesh-agent.timer
-systemctl --user start packmesh-agent.service
-printf 'Paired. The first check completed.\n'
+packmesh-agent provision "$url" "$device"

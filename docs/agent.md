@@ -107,17 +107,22 @@ trust boundary: any wheel member can directly request a newer signed agent
 from an existing stable release, regardless of pairing or dashboard policy.
 The installer checks both signatures against the pinned primary key and local
 trust, then installs only the verified local package without sync repositories.
+The bootstrap uses `/etc/packmesh/gnupg`; older repository installations continue
+to use the system Pacman keyring when the dedicated keyring is absent.
 
 ## Provision a new machine
 
-Upgrade the server and dashboard before using this flow. Start without a timer.
+Upgrade the server and dashboard first. Use the dashboard installer for a new machine or repair. With the Linux package already installed (0.10.1+), use the same provisioning step directly:
 
 1. Publish an empty read-only device and issue a pairing code. On the machine run
    `packmesh-agent provision https://mesh.example.org laptop` with the device ID.
    Enter the code privately. This pairs and previews **without installing**, even
    in Auto. It reports inventory and, unless `PACKMESH_REPORT_SYSTEM=0`, system
    facts including the hostname. Ordinary syncs replace that report without
-   hostname. If reporting fails after pairing, the token is already saved.
+   hostname. After a successful preview, the agent creates missing settings and
+   enables and checks the user timer. Later polls follow the published mode.
+   If setup fails after pairing, retry the same command: it verifies the saved
+   credential and preserves matching settings. A conflicting target stops setup.
 2. Refresh and open the device before the next sync. For paired devices with no
    assigned groups, the editor automatically checks existing groups named
    `distro-arch-linux`, `hardware-laptop`, `host-work-1`, etc. Exact values come
@@ -127,7 +132,7 @@ Upgrade the server and dashboard before using this flow. Start without a timer.
    package plan. Existing assignments are never silently changed.
 3. Choose Manual and publish. Run `packmesh-agent sync https://mesh.example.org laptop --apply`.
    Review the fetched revision, missing packages and file IDs before approving
-   individual changes. Enable a timer separately if desired.
+   individual changes.
 
 ## Device modes (0.3.0+)
 

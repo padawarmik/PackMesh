@@ -20,3 +20,19 @@ grep -Fq "($base/packmesh-agent-$version-$rel-x86_64.pkg.tar.zst)" "$work/notes.
 base=https://github.com/padawarmik/PackMesh/releases/latest/download
 grep -Fq "$base/install.sh" web/src/main.tsx
 grep -Fq "$base/install.ps1" web/src/main.tsx
+grep -Fq "PACKMESH_RELEASE_TAG=v$version" "$work/install.sh"
+grep -Fq "arch_sha=$(sha256sum packaging/arch/install.sh | cut -d' ' -f1)" "$work/install.sh"
+if grep -Fq 'performs a full system upgrade' "$work/notes.md"; then exit 1; fi
+# Exercise the generated bootstrap without touching a package manager.
+printf 'ID=cachyos\n' > "$work/os-release"
+printf '%s\n' 'printf "%s\\n" "$PACKMESH_RELEASE_TAG" "$@" > "$HOME/args"' > "$work/fixture"
+fixture_sha=$(sha256sum "$work/fixture" | cut -d' ' -f1)
+sed -e 's|/etc/os-release|"$HOME/os-release"|' -e "s/arch_sha=.*/arch_sha=$fixture_sha/" "$work/install.sh" > "$work/bootstrap"
+curl() {
+    [[ ${!#} == "https://raw.githubusercontent.com/padawarmik/PackMesh/v$version/packaging/arch/install.sh" ]] || exit 1
+    cp "$HOME/fixture" "$2"
+}
+export -f curl
+export version
+HOME=$work bash "$work/bootstrap" https://mesh.example.org BEAST </dev/null
+[[ $(<"$work/args") == "v$version"$'\nhttps://mesh.example.org\nBEAST' ]]

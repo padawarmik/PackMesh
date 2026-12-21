@@ -3,6 +3,9 @@ set -euo pipefail
 fail() { printf '%s\n' "$1" >&2; exit 1; }
 (( EUID != 0 )) || fail 'Run as your regular user, without sudo.'
 [[ $(uname -m) == x86_64 ]] || fail 'Only x86_64 is supported.'
+if (( $# != 0 )); then
+    [[ $# == 2 && $1 =~ ^https://[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?/?$ && $2 =~ ^[a-zA-Z0-9_-]+$ ]] || fail 'Usage: install.sh [HTTPS_URL DEVICE]'
+fi
 ID= ID_LIKE=
 source /etc/os-release
 work=$(mktemp -d)
@@ -14,9 +17,10 @@ case " $ID $ID_LIKE " in
     *' arch '*|*' archlinux '*|*' cachyos '*|*' manjaro '*)
         fetch install.sh https://raw.githubusercontent.com/padawarmik/PackMesh/main/packaging/arch
         # Never execute an unreviewed replacement from the moving branch.
-        arch_sha=50b41c7353e588f7dc3fd8acb3132d1d5727161aedc0cea6374f8f79386a78b1
+        arch_sha=27c9caf0ae03dd8bf04357991c84c847dd6e4b6ce8ba68a6ac27813a9901c2a3
         (cd "$work" && printf '%s  install.sh\n' "$arch_sha" | sha256sum -c -)
-        bash "$work/install.sh"
+        unset PACKMESH_RELEASE_TAG
+        bash "$work/install.sh" "$@"
         exit 0 ;;
     *' debian '*|*' ubuntu '*) ;;
     *) fail "Unsupported distribution: $ID" ;;
@@ -50,9 +54,5 @@ installed=$(dpkg-query -W -f='${Version}' packmesh-agent 2>/dev/null || true)
 if [[ -n $installed ]] && dpkg --compare-versions "$installed" gt "$version"; then
     fail "Refusing to downgrade packmesh-agent from $installed to $version."
 fi
-sudo apt-get --no-remove install "$file"
-if [[ -e $HOME/.config/packmesh/agent.env || -L $HOME/.config/packmesh/agent.env ]]; then
-    echo 'Keeping existing configuration.'
-else
-    packmesh-setup
-fi
+sudo apt-get --no-remove --no-install-recommends install "$file"
+packmesh-setup "$@"

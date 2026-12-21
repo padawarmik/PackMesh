@@ -42,11 +42,33 @@ impl Dir {
             .map_err(|_| "another sync is active".into())
     }
 
+    // `enable --now` can start the first poll before provision finishes checking the timer.
+    pub async fn lock_for_poll(&self) -> Result<()> {
+        use std::{fs::TryLockError, time::Duration};
+        for _ in 0..50 {
+            match self.0.try_lock() {
+                Ok(()) => return Ok(()),
+                Err(TryLockError::WouldBlock) => {
+                    tokio::time::sleep(Duration::from_millis(100)).await
+                }
+                Err(TryLockError::Error(err)) => return Err(err.into()),
+            }
+        }
+        self.lock()
+    }
+
     pub fn settings(&self) -> Result<Option<String>> {
         let path = self.path().join("agent.env");
         match fs::symlink_metadata(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             _ => Ok(Some(std::io::read_to_string(checked_open(&path, false)?)?)),
+        }
+    }
+
+    pub fn saved_token(&self, key: &str) -> Result<Option<String>> {
+        match fs::symlink_metadata(self.path().join(key)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            _ => self.token(key).map(Some),
         }
     }
 
@@ -73,6 +95,14 @@ impl Dir {
             let _ = fs::remove_file(temp);
         }
         result?;
+        Ok(())
+    }
+
+    pub fn create_settings(&self, data: &[u8]) -> Result<()> {
+        let mut file = tempfile::NamedTempFile::new_in(self.path())?;
+        file.write_all(data)?;
+        file.as_file().sync_all()?;
+        file.persist_noclobber(self.path().join("agent.env"))?;
         Ok(())
     }
 }

@@ -80,6 +80,24 @@ fn router() -> Router {
 }
 
 #[tokio::test]
+async fn pair_refuses_to_enroll_while_config_is_locked() {
+    let url = server(router()).await;
+    tokio::task::spawn_blocking(move || {
+        let home = Home::new();
+        let path = home.0.join(".config/packmesh");
+        fs::create_dir_all(&path).unwrap();
+        let dir = fs::File::open(&path).unwrap();
+        dir.try_lock().unwrap();
+        let out = home.agent(&["pair", &url, "pc"]);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("another sync is active"));
+        assert!(fs::read_dir(path).unwrap().next().is_none());
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn pair_privately_and_scope_credentials() {
     let url = server(router()).await;
     tokio::task::spawn_blocking(move || {
@@ -525,6 +543,38 @@ async fn reject_unsafe_origins_redirects_and_writable_config() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn first_poll_waits_for_provision_to_release_config() {
+    use std::{sync::mpsc, time::Duration};
+    let (send, claims) = mpsc::channel();
+    let url = server(router().route(
+        "/v1/devices/pc/claim",
+        post(move || async move {
+            send.send(()).unwrap();
+            Json(Value::Null)
+        }),
+    ))
+    .await;
+    tokio::task::spawn_blocking(move || {
+        let home = Home::new();
+        assert!(home.agent(&["pair", &url, "pc"]).status.success());
+        let dir = fs::File::open(home.0.join(".config/packmesh")).unwrap();
+        dir.try_lock().unwrap();
+        let poll = std::thread::spawn(move || home.agent(&["poll", &url, "pc"]));
+        assert_eq!(
+            claims.recv_timeout(Duration::from_millis(500)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+        drop(dir);
+        let out = poll.join().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        claims.try_recv().unwrap();
+    })
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn poll_identifies_running_version_even_when_idle() {
     let (send, recv) = std::sync::mpsc::channel();
@@ -796,10 +846,131 @@ async fn read_only_self_update_reports_running_version_until_next_sync() {
 }
 
 #[tokio::test]
-async fn provision_pairs_and_previews_even_auto_without_installing() {
-    use axum::{http::StatusCode, routing::get};
+async fn provision_only_replaces_rejected_credentials_and_requires_report_ack() {
+    use axum::{
+        http::{HeaderMap, StatusCode},
+        routing::get,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    for status in [
+        StatusCode::SERVICE_UNAVAILABLE,
+        StatusCode::NOT_FOUND,
+        StatusCode::OK,
+        StatusCode::UNAUTHORIZED,
+        StatusCode::FORBIDDEN,
+    ] {
+        let pairs = Arc::new(AtomicUsize::new(0));
+        let count = pairs.clone();
+        let (send, reports) = std::sync::mpsc::channel();
+        let app = Router::new()
+            .route(
+                "/v1/pair",
+                post(move || async move {
+                    let n = count.fetch_add(1, Ordering::SeqCst);
+                    Json(json!({"token":format!("private-token-{n}")}))
+                }),
+            )
+            .route(
+                "/v1/devices/pc/packages",
+                get(move |headers: HeaderMap| async move {
+                    assert_eq!(headers["authorization"], "Bearer private-token-0");
+                    (status, "not JSON")
+                }),
+            )
+            .route(
+                "/v1/devices/pc/plan",
+                get(|| async {
+                    Json(json!({"revision": 1,"protocol":1,"packages":[],"files":{}}))
+                }),
+            )
+            .route(
+                "/v1/devices/pc/report",
+                post(move |headers: HeaderMap| async move {
+                    send.send(headers["authorization"].clone()).unwrap();
+                    StatusCode::CONFLICT
+                }),
+            );
+        let url = server(app).await;
+        tokio::task::spawn_blocking(move || {
+            let home = Home::new();
+            for (name, script) in [
+                ("pacman", "exit 0"),
+                ("systemctl", "echo called > $HOME/calls"),
+            ] {
+                let path = home.0.join(name);
+                fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            assert!(home.agent(&["pair", &url, "pc"]).status.success());
+            let out = home.agent(&["provision", &url, "pc"]);
+            assert!(!out.status.success());
+            if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+                assert_eq!(pairs.load(Ordering::SeqCst), 2);
+                assert_eq!(reports.try_recv().unwrap(), "Bearer private-token-1");
+                assert!(String::from_utf8_lossy(&out.stderr).contains("report failed"));
+            } else {
+                assert_eq!(pairs.load(Ordering::SeqCst), 1);
+                assert!(reports.try_recv().is_err());
+            }
+            assert!(!home.0.join(".config/packmesh/agent.env").exists());
+            assert!(!home.0.join("calls").exists());
+        })
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn provision_rejects_conflicting_or_unsafe_settings_before_pairing() {
     let (send, recv) = std::sync::mpsc::channel();
-    let app = router()
+    let url = server(Router::new().fallback(move || async move {
+        send.send(()).unwrap();
+        axum::http::StatusCode::BAD_REQUEST
+    }))
+    .await;
+    tokio::task::spawn_blocking(move || {
+        let home = Home::new();
+        let dir = home.0.join(".config/packmesh");
+        fs::create_dir_all(&dir).unwrap();
+        let env = dir.join("agent.env");
+        for (base, device) in [(&url[..], "other"), ("https://example.org", "pc")] {
+            let saved = format!("PACKMESH_URL={base}\nPACKMESH_DEVICE={device}\n");
+            fs::write(&env, &saved).unwrap();
+            assert!(!home.agent(&["provision", &url, "pc"]).status.success());
+            assert_eq!(fs::read_to_string(&env).unwrap(), saved);
+            assert!(recv.try_recv().is_err());
+        }
+        fs::remove_file(&env).unwrap();
+        std::os::unix::fs::symlink(home.0.join("missing"), &env).unwrap();
+        assert!(!home.agent(&["provision", &url, "pc"]).status.success());
+        assert!(recv.try_recv().is_err());
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn provision_pairs_and_previews_even_auto_without_installing() {
+    use axum::{
+        http::{HeaderMap, StatusCode},
+        routing::get,
+    };
+    let (send, recv) = std::sync::mpsc::channel();
+    let (pairs, paired) = std::sync::mpsc::channel();
+    let (checks, checked) = std::sync::mpsc::channel();
+    let app = Router::new()
+        .route("/v1/pair", post(move || async move {
+            pairs.send(()).unwrap();
+            Json(json!({"token":"private-token"}))
+        }))
+        .route("/v1/devices/pc/packages", get(move |headers: HeaderMap| async move {
+            assert_eq!(headers["authorization"], "Bearer private-token");
+            checks.send(()).unwrap();
+            Json(json!(["git"]))
+        }))
         .route(
             "/v1/devices/pc/plan",
             get(|| async {
@@ -823,15 +994,46 @@ async fn provision_pairs_and_previews_even_auto_without_installing() {
         )
         .unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
-        for setting in [None, Some("0")] {
-            let out = home.agent_with_system(&["provision", &url, "pc"], setting);
+        let ctl = home.0.join("systemctl");
+        fs::write(&ctl, r#"#!/bin/sh
+echo "$*" >> "$HOME/calls"
+case "$2" in
+    enable) exit 0;;
+    is-enabled) echo enabled;;
+    is-active) echo active;;
+    *) exit 1;;
+esac
+"#).unwrap();
+        fs::set_permissions(ctl, fs::Permissions::from_mode(0o700)).unwrap();
+        let settings = home.0.join(".config/packmesh/agent.env");
+        let custom = format!("# preserved\nPACKMESH_URL={url}\nPACKMESH_DEVICE=pc\nOTHER=keep\nPACKMESH_REPORT_SYSTEM=0\n");
+        for retry in [false, true] {
+            if retry {
+                fs::write(&settings, &custom).unwrap();
+            }
+            let out = home.agent(&["provision", &url, "pc"]);
             assert!(out.status.success(), "{out:?}");
+            assert!(!String::from_utf8_lossy(&out.stderr).contains("--apply"));
             assert!(String::from_utf8_lossy(&out.stderr).contains("Revision 7: missing [\"git\"]"));
             let report = recv.try_recv().unwrap();
+            assert_eq!(fs::metadata(&settings).unwrap().permissions().mode() & 0o777, 0o600);
+            let saved = fs::read_to_string(&settings).unwrap();
+            if retry {
+                assert_eq!(saved, custom);
+                assert!(paired.try_recv().is_err());
+                checked.try_recv().unwrap();
+            } else {
+                paired.try_recv().unwrap();
+            }
+            assert!(saved.contains(&format!("PACKMESH_URL={url}\nPACKMESH_DEVICE=pc\n")));
+            assert!(!saved.contains("private-token") && !saved.contains("secret-code"));
+            assert_eq!(fs::read_to_string(home.0.join("calls")).unwrap(),
+                "--user enable --now packmesh-agent.timer\n--user is-enabled packmesh-agent.timer\n--user is-active packmesh-agent.timer\n");
+            fs::remove_file(home.0.join("calls")).unwrap();
             assert_eq!(report["missing"], json!(["git"]));
             assert!(report.get("update_status").is_none());
             assert!(report.get("mode").is_none());
-            if setting.is_none() {
+            if !retry {
                 assert_eq!(
                     report["system"]["hostname"],
                     fs::read_to_string("/proc/sys/kernel/hostname")
@@ -841,6 +1043,30 @@ async fn provision_pairs_and_previews_even_auto_without_installing() {
             } else {
                 assert!(report.get("system").is_none());
             }
+        }
+        fs::write(&settings, custom.replace("REPORT_SYSTEM=0", "REPORT_HEALTH=0")).unwrap();
+        let timeout = home.0.join("timeout");
+        fs::write(&timeout, "#!/bin/sh\necho called > $HOME/health\n").unwrap();
+        fs::set_permissions(timeout, fs::Permissions::from_mode(0o700)).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_packmesh-agent"))
+            .env_clear().env("HOME", &home.0).env("PATH", &home.0)
+            .env("PACKMESH_TEST_PLATFORM", "arch").env("PACKMESH_REPORT_HEALTH", "1")
+            .args(["provision", &url, "pc"]).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(recv.try_recv().unwrap()["system"].is_object());
+        assert!(!home.0.join("health").exists());
+
+        let ctl = home.0.join("systemctl");
+        let saved = fs::read(&settings).unwrap();
+        for script in ["exit 1", "echo disabled", "case $2 in is-enabled) echo enabled;; *) echo inactive;; esac"] {
+            fs::write(&ctl, format!("#!/bin/sh\n{script}\n")).unwrap();
+            let out = home.agent(&["provision", &url, "pc"]);
+            assert!(!out.status.success());
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains("Server accepted") && stderr.contains("packmesh-agent.timer"));
+            assert!(!stderr.contains("enabled and active"));
+            assert_eq!(fs::read(&settings).unwrap(), saved);
+            assert!(paired.try_recv().is_err());
         }
     })
     .await

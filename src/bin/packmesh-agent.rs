@@ -100,6 +100,36 @@ fn token_name(base: &str, device: &str) -> String {
     format!("{:x}.token", Sha256::digest(format!("{base}/{device}")))
 }
 
+async fn provision_token(
+    client: &Client,
+    dir: &files::Dir,
+    key: &str,
+    endpoint: &str,
+) -> Result<Option<String>> {
+    let Some(token) = dir.saved_token(key)? else {
+        return Ok(None);
+    };
+    if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("invalid saved token".into());
+    }
+    let reply = client
+        .get(format!("{endpoint}/packages"))
+        .header("X-PackMesh-Platform", platform()?.as_str())
+        .bearer_auth(&token)
+        .send()
+        .await?;
+    if matches!(
+        reply.status(),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+    ) {
+        eprintln!("Server rejected the saved token. A new pairing code is required.");
+        return Ok(None);
+    }
+    response::<Packages>(reply).await?;
+    eprintln!("Existing pairing verified.");
+    Ok(Some(token))
+}
+
 async fn remote(client: &Client, args: &[String]) -> Result<()> {
     let [action, url, device, flags @ ..] = args else {
         return Err(USAGE.into());
@@ -110,8 +140,27 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
     let base = origin(url)?;
     let key = token_name(&base, device);
     let provision = action == "provision";
-    if action == "pair" || provision {
-        let dir = files::Dir::config(true)?;
+    let dir = if action == "pair" || provision {
+        files::Dir::config(true)?
+    } else {
+        files::Dir::config(false).map_err(|_| "not paired or unsafe config directory")?
+    };
+    if action == "poll" {
+        dir.lock_for_poll().await?;
+    } else if action != "trust-rollouts" {
+        dir.lock()?;
+    }
+    let saved = if provision { dir.settings()? } else { None };
+    let (report_system, report_health) = cli::report_options(saved.as_deref(), &base, device)?;
+    let endpoint = format!("{base}/v1/devices/{device}");
+    let existing = if provision {
+        provision_token(client, &dir, &key, &endpoint).await?
+    } else {
+        None
+    };
+    let token = if let Some(token) = existing {
+        token
+    } else if action == "pair" || provision {
         let pair: Credential = response(
             client
                 .post(format!("{base}/v1/pair"))
@@ -133,13 +182,14 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
         if !provision {
             return Ok(());
         }
-        eprintln!("Paired. Running a preview only.");
+        eprintln!("Paired.");
+        pair.token
+    } else {
+        dir.token(&key)?
+    };
+    if provision {
+        eprintln!("Running a preview only.");
     }
-    let dir = files::Dir::config(false).map_err(|_| "not paired or unsafe config directory")?;
-    if action != "trust-rollouts" {
-        dir.lock()?;
-    }
-    let token = dir.token(&key)?;
     if action == "trust-rollouts" {
         if !base.starts_with("https://") {
             return Err("HTTPS required".into());
@@ -170,7 +220,6 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
             return Err("apply requires an interactive terminal".into());
         }
     }
-    let endpoint = format!("{base}/v1/devices/{device}");
     let claim = |scheduled: bool, since: Option<&packmesh::PollStamp>| {
         client.post(format!("{endpoint}/claim"))
             .bearer_auth(&token)
@@ -208,6 +257,8 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
     }
     let mut run = Run {
         id: operation,
+        report_system,
+        report_health,
         provision,
         failure: "plan_failed",
         ..Default::default()
@@ -244,15 +295,25 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
             .await;
     }
     if provision && outcome.is_ok() {
-        eprintln!(
-            "Refresh the dashboard, review groups, select Manual and publish. Then run packmesh-agent sync {base} {device} --apply"
-        );
+        eprintln!("Server accepted the first inventory report.");
+        if dir.settings()? != saved {
+            return Err("agent.env changed during provisioning; check settings and retry".into());
+        }
+        if saved.is_none() {
+            dir.create_settings(
+                format!("PACKMESH_URL={base}\nPACKMESH_DEVICE={device}\n").as_bytes(),
+            )?;
+        }
+        cli::enable_timer()?;
+        eprintln!("User timer packmesh-agent.timer is enabled and active.");
     }
     outcome
 }
 
 #[derive(Default)]
 struct Run {
+    report_system: bool,
+    report_health: bool,
     provision: bool,
     id: Option<i64>,
     apply_failed: bool,
@@ -376,7 +437,7 @@ async fn sync(
     if result.is_ok() && !provision {
         report["mode"] = json!(plan.mode);
     }
-    if env::var("PACKMESH_REPORT_SYSTEM").as_deref() != Ok("0") {
+    if run.report_system {
         // Flatpak-only and empty plans may not have scanned native packages.
         let count = scan
             .native_count
@@ -394,7 +455,7 @@ async fn sync(
     } else {
         inventory::collect()?
     };
-    if report["system"].is_object() && env::var("PACKMESH_REPORT_HEALTH").as_deref() == Ok("1") {
+    if report["system"].is_object() && run.report_health {
         if plan.platform.is_apt() {
             health::apt(&mut report);
         } else {
