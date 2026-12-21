@@ -12,7 +12,7 @@ Choose [Windows](#windows-x64) or [Linux](#linux). Publish the device and genera
 ### Windows x64
 
 For a **new installation**, review [Windows prerequisites](packaging/windows/) first.
-Use machine-wide GnuPG and a migrated HTTPS server. Run in **non-elevated x64 Windows PowerShell**
+Use a migrated HTTPS server. Windows verifies the MSI with .NET; no GnuPG is needed. Run in **non-elevated x64 Windows PowerShell**
 as the target user. Replace `https://fleet.example.org` and `laptop` throughout, or copy the
 prefilled command from the pairing dialog. Approve UAC for the service and scheduled task,
 then enter the code privately in the original terminal. Check the first report in the dashboard.
@@ -20,7 +20,7 @@ The command checks the pinned installer SHA-256 before execution. The default lo
 is empty; see the manual setup for package permissions or pairing an existing installation.
 
 ```powershell
-& { $ErrorActionPreference='Stop'; $id=[Security.Principal.WindowsIdentity]::GetCurrent(); if ([Security.Principal.WindowsPrincipal]::new($id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use a non-elevated terminal' }; $p=Start-Process 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList ('-NoProfile -Command "$ErrorActionPreference=''Stop''; $file=Join-Path ''C:\Program Files'' ([guid]::NewGuid().ToString() + ''.ps1''); try { Invoke-WebRequest -UseBasicParsing ''https://github.com/padawarmik/PackMesh/releases/download/v0.10.1/install.ps1'' -OutFile $file; if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne ''38929ce7e5c91e5917d18e712643efc61a9b373239c22d322dd9c5a177c388ad'') { throw ''Invalid installer hash'' }; & $file -Server ''https://fleet.example.org'' -Device ''laptop'' -UserSid ' + $id.User.Value + ' } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }"'); if ($p.ExitCode -ne 0) { throw 'Machine setup failed' }; & 'C:\Program Files\PackMesh\packmesh-agent.exe' provision 'https://fleet.example.org' 'laptop'; if ($LASTEXITCODE) { throw 'Provisioning failed' } }
+& { $ErrorActionPreference='Stop'; $id=[Security.Principal.WindowsIdentity]::GetCurrent(); if ([Security.Principal.WindowsPrincipal]::new($id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use a non-elevated terminal' }; $p=Start-Process 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList ('-NoProfile -Command "$ErrorActionPreference=''Stop''; $file=Join-Path ''C:\Program Files'' ([guid]::NewGuid().ToString() + ''.ps1''); try { Invoke-WebRequest -UseBasicParsing ''https://github.com/padawarmik/PackMesh/releases/download/v0.10.2/install.ps1'' -OutFile $file; if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne ''5451494d0fe8c0745fbe93424d36bdc8424569110ac1b805b42f90116939dcc1'') { throw ''Invalid installer hash'' }; & $file -Server ''https://fleet.example.org'' -Device ''laptop'' -UserSid ' + $id.User.Value + ' } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }"'); if ($p.ExitCode -ne 0) { throw 'Machine setup failed' }; & 'C:\Program Files\PackMesh\packmesh-agent.exe' provision 'https://fleet.example.org' 'laptop'; if ($LASTEXITCODE) { throw 'Provisioning failed' } }
 ```
 
 Windows targets use exact package manager IDs. For example, add this property

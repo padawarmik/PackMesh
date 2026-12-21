@@ -164,8 +164,8 @@ function WindowsCommand({ name }: { name: string }) {
       {command ? (
         <>
           <p>{t(
-            "Tylko nowa instalacja. Wymaga GnuPG dla całego systemu. Uruchom w Windows PowerShell x64 jako zwykły użytkownik. Zatwierdź UAC dla usługi i zadania w tle. Wpisz kod w pierwszym oknie. Domyślnie usługa nie może instalować pakietów.",
-            "Fresh installs only. Requires machine-wide GnuPG. Run in x64 Windows PowerShell as a standard user. Approve UAC for the service and background task. Enter the code in the original window. Package installs are disabled by default.",
+            "Tylko nowa instalacja. Uruchom w Windows PowerShell x64 jako zwykły użytkownik. Zatwierdź UAC dla usługi i zadania w tle. Wpisz kod w pierwszym oknie. Domyślnie usługa nie może instalować pakietów.",
+            "Fresh installs only. Run in x64 Windows PowerShell as a standard user. Approve UAC for the service and background task. Enter the code in the original window. Package installs are disabled by default.",
           )}</p>
           <CopyCommand label={t("Kopiuj instalator Windows", "Copy Windows installer")} command={command} />
         </>

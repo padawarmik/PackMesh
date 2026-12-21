@@ -108,7 +108,7 @@ jobs:
         run: |
           python -c "import tomllib; version=lambda p: tomllib.load(open(p,'rb'))['package']['version']; assert version('Cargo.toml') == version('windows-agent/Cargo.toml') == version('windows-service/Cargo.toml')"
       - run: cargo test --locked --manifest-path windows-agent/Cargo.toml
-      - run: pwsh -NoProfile -File packaging/windows/setup-test.ps1 -PolicyOnly
+      - run: powershell.exe -NoProfile -File packaging/windows/setup-test.ps1
       - run: cargo build --locked --release --manifest-path windows-agent/Cargo.toml --bins
       - uses: actions/upload-artifact@v4
         with:
@@ -160,7 +160,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - run: pacman -Syu --noconfirm --needed gnupg github-cli
+      - run: pacman -Syu --noconfirm --needed gnupg github-cli openssl
       - uses: actions/download-artifact@v4
         with:
           name: package
@@ -182,6 +182,31 @@ jobs:
             test -s "$file"
             grep -Fq "/${file##*/})" notes.md
           done
+      - name: Sign versioned MSI digest for native Windows verification
+        shell: bash
+        env:
+          WINDOWS_SIGNING_KEY: ${{ github.ref_type == 'tag' && secrets.WINDOWS_SIGNING_KEY || '' }}
+        run: |
+          set -euo pipefail
+          key=${WINDOWS_SIGNING_KEY:-}
+          unset WINDOWS_SIGNING_KEY
+          cd repo
+          asset=packmesh-agent-x64.msi
+          version=$(awk -F"'" '/^    [$]version = /{print $2}' install.ps1)
+          [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            [[ -n $key && $version == "$GITHUB_REF_NAME" ]]
+            modulus=$(openssl rsa -noout -modulus <<<"$key")
+            grep -Fxq "    \$pin = '${modulus#Modulus=}'" install.ps1
+          else
+            key=$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072)
+          fi
+          digest=$(sha256sum "$asset")
+          printf '%s:%s' "$version" "${digest%% *}" > ../windows-digest
+          openssl dgst -sha256 -sign /dev/stdin -out "$asset.rsa" ../windows-digest <<<"$key"
+          openssl pkey -pubout -out ../windows-public.pem <<<"$key"
+          unset key
+          openssl dgst -sha256 -verify ../windows-public.pem -signature "$asset.rsa" ../windows-digest
       - name: Import signing key
         shell: bash
         env:

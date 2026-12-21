@@ -11,7 +11,8 @@ for file in install.sh install.ps1; do
 done
 bash -n "$work/install.sh"
 grep -Fq "$base" "$work/install.sh"
-grep -Fq "$base" "$work/install.ps1"
+grep -Fq "\$version = 'v$version'" "$work/install.ps1"
+grep -Fq "https://github.com/padawarmik/PackMesh/releases/download/\$version" "$work/install.ps1"
 grep -Fq "Version=\"$version\"" packaging/windows/packmesh.wxs
 grep -Fq "($base/packmesh-agent-x64.msi)" "$work/notes.md"
 grep -Fq "($base/packmesh-agent_${version}-1_amd64.deb)" "$work/notes.md"
@@ -19,7 +20,7 @@ rel=$(awk -F= '/^pkgrel=/{print $2}' packaging/arch/PKGBUILD)
 grep -Fq "($base/packmesh-agent-$version-$rel-x86_64.pkg.tar.zst)" "$work/notes.md"
 base=https://github.com/padawarmik/PackMesh/releases/latest/download
 grep -Fq "$base/install.sh" web/src/main.tsx
-grep -Fq "$base/install.ps1" web/src/main.tsx
+grep -Fq "/releases/download/v$version/install.ps1" web/src/windows-install.ts
 grep -Fq "PACKMESH_RELEASE_TAG=v$version" "$work/install.sh"
 grep -Fq "arch_sha=$(sha256sum packaging/arch/install.sh | cut -d' ' -f1)" "$work/install.sh"
 if grep -Fq 'performs a full system upgrade' "$work/notes.md"; then exit 1; fi
