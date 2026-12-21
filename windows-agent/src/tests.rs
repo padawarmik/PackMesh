@@ -1,6 +1,14 @@
 use super::*;
 
 #[test]
+fn report_diagnostics_only_display_known_reasons() {
+    assert!(report_hint(Some("invalid-inventory")).contains("inventory"));
+    assert!(report_hint(Some("invalid-report")).contains("fields"));
+    assert_eq!(report_hint(Some("untrusted")), "");
+    assert_eq!(report_hint(None), "");
+}
+
+#[test]
 fn exact_silent_targets_only() {
     for input in [
         "winget:a",

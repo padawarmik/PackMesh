@@ -369,12 +369,18 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
         reason = "report_failed";
         let body = serde_json::to_vec(&outcome.body)?;
         ensure!(body.len() <= 8 * 1024 * 1024, "report exceeds 8 MiB");
-        let status = post("report")
+        let response = post("report")
             .header("Content-Type", "application/json")
             .body(body)
-            .send()?
-            .status();
-        ensure!(status == StatusCode::NO_CONTENT, "report failed: {status}");
+            .send()?;
+        let status = response.status();
+        if status != StatusCode::NO_CONTENT {
+            let code = response
+                .headers()
+                .get("X-PackMesh-Error")
+                .and_then(|v| v.to_str().ok());
+            bail!("report failed: {status}{}", report_hint(code));
+        }
         Ok(outcome.failed)
     })();
     if result.is_err()
