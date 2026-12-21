@@ -1,5 +1,4 @@
 # Portable contract tests: run with pwsh -NoProfile -File packaging/windows/setup-test.ps1
-param([switch]$PolicyOnly)
 $ErrorActionPreference = 'Stop'
 function Check($condition, $message) { if (!$condition) { throw $message } }
 function Reject([scriptblock]$action) {
@@ -29,22 +28,19 @@ foreach ($bad in 'choco:ALL','winget:Foo','winget:x..y','cmd:foo','choco:-x',"ch
 Check-Target 'https://fleet.example:8443' 'pc-1'
 Reject { Check-Target 'https://fleet.example/path' 'pc' }
 Reject { Check-Target 'https://fleet.example' 'pc --apply' }
-if ($PolicyOnly) { return }
 # Real detached signatures, ephemeral keys and local fixtures only.
 $work = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
-$gpg = (Get-Command gpg -CommandType Application | Select-Object -First 1).Source
+$key = [Security.Cryptography.RSA]::Create()
+$key.KeySize = 3072
 try {
     $null = New-Item -ItemType Directory -Path $work
-    if ($env:OS -ne 'Windows_NT') { chmod 700 $work }
-    $opts = @('--no-options','--homedir',$work,'--batch','--pinentry-mode','loopback','--passphrase','fixture')
-    & $gpg @opts --quick-gen-key fixture ed25519 sign 1d
-    Check ($LASTEXITCODE -eq 0) 'Fixture key generation failed'
-    $pin = ((& $gpg @opts --with-colons --list-keys | Where-Object { $_ -like 'fpr:*' }) -split ':')[9]
-    & $gpg @opts --output "$work/packmesh-signing-key.asc" --armor --export
+    $pin = [BitConverter]::ToString($key.ExportParameters($false).Modulus).Replace('-', '')
     $asset = 'packmesh-agent-x64.msi'
     [IO.File]::WriteAllText("$work/$asset", $asset)
-    & $gpg @opts --detach-sign "$work/$asset"
-    Check ($LASTEXITCODE -eq 0) 'Signing failed'
+    $hash = (Get-FileHash "$work/$asset").Hash.ToLowerInvariant()
+    $data = [Text.Encoding]::ASCII.GetBytes("v1:$hash")
+    $signature = $key.SignData($data, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    [IO.File]::WriteAllBytes("$work/$asset.rsa", $signature)
     # Intercept the only machine operation; never launch msiexec.
     $script:calls = 0
     $script:result = 0
@@ -54,17 +50,19 @@ try {
         Check ($ArgumentList -ceq ('/i "' + $work + '\packmesh-agent-x64.msi" /qn /norestart')) 'Wrong arguments'
         [pscustomobject]@{ ExitCode = $script:result }
     }
-    Install-Release $gpg $work $pin
+    Install-Release $work $pin 'v1'
     Check ($script:calls -eq 1) 'Verified MSI not installed'
+    Reject { Install-Release $work $pin 'v2' }
     $script:result = 1603
-    Reject { Install-Release $gpg $work $pin }
-    Reject { Install-Release $gpg $work ('A' * 40) }
+    Reject { Install-Release $work $pin 'v1' }
+    $script:result = 0
+    Reject { Install-Release $work ('A' * 768) 'v1' }
     [IO.File]::WriteAllText("$work/$asset", 'altered')
-    Reject { Install-Release $gpg $work $pin }
-    Remove-Item -LiteralPath "$work/$asset.sig"
-    Reject { Install-Release $gpg $work $pin }
+    Reject { Install-Release $work $pin 'v1' }
+    Remove-Item -LiteralPath "$work/$asset.rsa"
+    Reject { Install-Release $work $pin 'v1' }
     Check ($script:calls -eq 2) 'Unverified MSI reached msiexec'
 } finally {
-    & gpgconf --homedir $work --kill gpg-agent
+    $key.Dispose()
     Remove-Item -LiteralPath $work -Recurse -Force
 }

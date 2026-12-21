@@ -1,15 +1,15 @@
-# Windows x64 setup (0.10.1)
+# Windows x64 setup (0.10.2)
 
-Use a Windows machine with Windows and Program Files on C:, a trusted machine-wide GnuPG installation, and a PackMesh 0.10.1 HTTPS server. Review [the service requirements](../../windows-service/README.md) first, including WinGet for the user and Microsoft.WinGet.Client for LocalSystem, or optional Chocolatey 2.x. Never disable UAC or change execution policy for this installer.
+Use a Windows machine with Windows and Program Files on C:, and a PackMesh 0.10.2 HTTPS server. Review [the service requirements](../../windows-service/README.md) first, including WinGet for the user and Microsoft.WinGet.Client for LocalSystem, or optional Chocolatey 2.x. Never disable UAC or change execution policy for this installer.
 
 1. As the intended user, run `whoami /user` and note the local or domain user SID. Create and publish the device in the dashboard.
-2. Obtain `install.ps1` from release `v0.10.1` and compare it to [setup.ps1](setup.ps1) from a trusted checkout of that tag. The script is the trust anchor: do not pipe a download into PowerShell. Review it and keep the administrator's copy in an administrator-controlled directory. In elevated x64 Windows PowerShell, run the MSI installation once, substituting your actual values:
+2. Obtain `install.ps1` from release `v0.10.2` and compare it to [setup.ps1](setup.ps1) from a trusted checkout of that tag. The script is the trust anchor: do not pipe a download into PowerShell. Review it and keep the administrator's copy in an administrator-controlled directory. In elevated x64 Windows PowerShell, run the MSI installation once, substituting your actual values:
 
 ```powershell
 .\install.ps1 -Server https://fleet.example.org -Device laptop -UserSid 'S-1-5-21-1-2-3-1001'
 ```
 
-Setup stages the MSI, detached `.sig` and public key under an administrators/SYSTEM-only directory, imports into an isolated keyring and requires a valid signature from `1153E6C17239FDBD4D37627FF00879426E21ADC1` before running Windows Installer silently without a reboot. Only exit 0 continues to policy, service and limited user task setup. This is OpenPGP, not Authenticode. Running the MSI alone neither checks the signature nor configures the machine.
+Setup uses .NET to verify the MSI before running Windows Installer. No GnuPG is required. The installer pins the RSA-3072 public modulus (exponent 65537). GitHub Actions signs the ASCII string `vX.Y.Z:<lowercase MSI SHA-256>` without a newline using RSA PKCS#1 v1.5 with SHA-256 and the `WINDOWS_SIGNING_KEY` PEM secret. The `.rsa` file is a raw signature, not Authenticode. Only exit 0 continues to policy, service and limited user task setup. Running the MSI alone skips verification and configuration.
 
 The default policy permits no installs. To allow reviewed packages, append e.g. `-Packages 'winget:Git.Git','choco:vlc'`. This grants the selected account direct local permission to request these installs even outside PackMesh. Approval covers future package code and dependencies. Change `policy.json` as administrator and restart PackMeshInstaller to apply edits.
 
@@ -39,6 +39,6 @@ bash packaging/windows/msi-test.sh
 pwsh -NoProfile -File packaging/windows/setup-test.ps1
 ```
 
-The build checks `msiextract` output byte for byte before replacing `release/packmesh-agent-x64.msi`. Publish that file, its detached GPG signature `packmesh-agent-x64.msi.sig`, `packmesh-signing-key.asc` and an unchanged copy of `setup.ps1` named `install.ps1`. On version bumps change the WiX Product Id and Version, script tag and version assertions together; preserve UpgradeCode and component GUIDs.
+The build checks `msiextract` output byte for byte before replacing `release/packmesh-agent-x64.msi`. Publish that file, its detached `.rsa` signature, its optional offline GPG signature `packmesh-agent-x64.msi.sig`, `packmesh-signing-key.asc` and an unchanged copy of `setup.ps1` named `install.ps1`. On version bumps change the WiX Product Id and Version, script tag, dashboard URL, SHA-256 pin, README command and version assertions together; preserve UpgradeCode and component GUIDs.
 
-The MSI test uses fixtures and inspects the generated tables. The PowerShell test needs GnuPG and uses an ephemeral key and a stand-in for msiexec; bad/missing signature diagnostics are expected. `-PolicyOnly` skips signature tests. Before release, test on a disposable Windows VM: reject a modified MSI, check protected ownership and user read/execute only, verify service and limited polling, pair without elevation, and exercise upgrade, downgrade rejection and removal with an existing policy.
+The MSI test uses fixtures and inspects the generated tables. The PowerShell test uses an ephemeral key and a stand-in for msiexec; bad/missing signature diagnostics are expected. Before release, test on a disposable Windows VM: reject a modified MSI, check protected ownership and user read/execute only, verify service and limited polling, pair without elevation, and exercise upgrade, downgrade rejection and removal with an existing policy.

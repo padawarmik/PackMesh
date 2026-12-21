@@ -8,23 +8,21 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-function Confirm-Release($Gpg, $Root, $Pin) {
-    $homeDir = Join-Path $Root ([guid]::NewGuid().ToString('N'))
-    $null = New-Item -ItemType Directory -Path $homeDir
-    $opts = @('--no-options','--homedir',$homeDir,'--batch','--no-autostart')
+function Install-Release($Root, $Pin, $Version) {
+    $asset = Join-Path $Root 'packmesh-agent-x64.msi'
+    $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+    $data = [Text.Encoding]::ASCII.GetBytes("${Version}:$hash")
+    $signature = [IO.File]::ReadAllBytes("$asset.rsa")
+    $parameters = New-Object Security.Cryptography.RSAParameters
+    $parameters.Modulus = [byte[]]$(for ($i=0; $i -lt $Pin.Length; $i+=2) { [Convert]::ToByte($Pin.Substring($i,2),16) })
+    $parameters.Exponent = [byte[]](1,0,1)
+    $rsa = [Security.Cryptography.RSA]::Create()
     try {
-        & $Gpg @opts --import "$Root/packmesh-signing-key.asc"
-        if ($LASTEXITCODE) { throw 'Signing key import failed.' }
-        $asset = 'packmesh-agent-x64.msi'
-        $lines = & $Gpg @opts --status-fd 1 --verify "$Root/$asset.sig" "$Root/$asset"
-        if ($LASTEXITCODE -or !($lines -cmatch ('^\[GNUPG:\] VALIDSIG ' + [regex]::Escape($Pin) + ' '))) {
-            throw "Invalid signature for $asset"
+        $rsa.ImportParameters($parameters)
+        if (!$rsa.VerifyData($data, $signature, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)) {
+            throw 'Invalid Windows package signature.'
         }
-    } finally { Remove-Item -LiteralPath $homeDir -Recurse -Force }
-}
-
-function Install-Release($Gpg, $Root, $Pin) {
-    Confirm-Release $Gpg $Root $Pin
+    } finally { $rsa.Dispose() }
     $arguments = '/i "' + $Root + '\packmesh-agent-x64.msi" /qn /norestart'
     $process = Start-Process -FilePath 'C:\Windows\System32\msiexec.exe' -ArgumentList $arguments -Wait -PassThru
     if ($process.ExitCode -ne 0) {
@@ -66,9 +64,6 @@ if ($PSCmdlet.ParameterSetName -eq 'Pair') {
 }
 if (!$admin) { throw 'Open an administrator terminal for initial machine setup.' }
 $policy = New-Policy $UserSid $Packages
-$gpg = @('C:\Program Files\GnuPG\bin\gpg.exe','C:\Program Files (x86)\GnuPG\bin\gpg.exe') |
-    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-if (!$gpg) { throw 'Install machine-wide GnuPG first.' }
 if (Test-Path -LiteralPath $root) { throw 'Existing installation: refusing to overwrite.' }
 $null = New-Item -ItemType Directory -Path $root
 $acl = Get-Acl -LiteralPath $root
@@ -78,11 +73,13 @@ Set-Acl -LiteralPath $root -AclObject $acl
 $stage = Join-Path $root ([guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $stage
 try {
-    $base = 'https://github.com/padawarmik/PackMesh/releases/download/v0.10.1'
-    foreach ($file in 'packmesh-signing-key.asc','packmesh-agent-x64.msi','packmesh-agent-x64.msi.sig') {
+    $pin = '95BF65EDF1A64CDA46581917E9DC04F494D77B50EA8B8841BEE827D217260760EA61A39917AA04FE2D320CBA77B41B53E9D8B75E3E9C6F7A12093CD6987B43DE5963CE6DE60A0179190439480D8F21B27E67DF3277236AF3A165CB0D5B6F6841174F8030F5101A9847685799D47E4C7E5A758C931321405D103A8F6FC7801692F911AB7CC266FE8A8110593F8CBCEF6470BA3849695973DC8DE2A7CAD631166585533CD653D74B0D20B461E01E69C7260504F3CDB35B7C895356325E06BD8E477001D34BCCFEDD776F7D1908507D9DFAE25DBF697364C1A274664EA16634394EF0D3AFBA2D759EFA69F6FE2E2C2405F89D4DFFB413E250F20DCC011EEB1397A583DE0A1CF3D786F5219DC17EA96BA7748FA3CF269505CC10E5E612869A7793660B9B141A8DAADF58594036DF8BBEB9416890C3371ED1A966585D49424AAABE3E71B25229E021DD7E86703119DF8B1816182F278A68AD028902CDC38A73F1699BCFB8CF39968F383EF9D3DE037C88B29B1A6AB5980DA88B69C06165C829A43C97'
+    $version = 'v0.10.2'
+    $base = "https://github.com/padawarmik/PackMesh/releases/download/$version"
+    foreach ($file in 'packmesh-agent-x64.msi','packmesh-agent-x64.msi.rsa') {
         Invoke-WebRequest -UseBasicParsing -Uri "$base/$file" -OutFile "$stage\$file"
     }
-    Install-Release $gpg $stage '1153E6C17239FDBD4D37627FF00879426E21ADC1'
+    Install-Release $stage $pin $version
 } finally { Remove-Item -LiteralPath $stage -Recurse -Force }
 foreach ($file in 'packmesh-agent.exe','packmesh-installer.exe','packmesh-poll.exe') {
     if (!(Test-Path -LiteralPath "$root\$file" -PathType Leaf)) { throw "MSI did not install $file" }

@@ -20,7 +20,7 @@ cat > "$out/notes.md" <<EOF
 
 Use the Windows script for service configuration and pairing. On Linux, use the dashboard command to install or repair the agent and enable background sync without a system upgrade.
 
-[Checksums]($base/SHA256SUMS) · [Signing key]($base/packmesh-signing-key.asc) · Verify each download with its adjacent .sig before running it.
+[Checksums]($base/SHA256SUMS) · [Signing key]($base/packmesh-signing-key.asc) · Windows setup verifies the [MSI signature]($base/packmesh-agent-x64.msi.rsa) with .NET. Use the dashboard command to verify install.ps1. OpenPGP .sig files remain available.
 
 Signing fingerprint: 1153E6C17239FDBD4D37627FF00879426E21ADC1
 
