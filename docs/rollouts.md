@@ -101,6 +101,9 @@ show `expired` (outcome unknown, not proof of failure); check their journals
 before scheduling again. Success means the package manager exited successfully, not that
 the host rebooted or passed a health check.
 
+Accepted schedules appear in the operation history as `rollout #ID` with the
+administrator's OIDC subject.
+
 Admin API (same OIDC session, Origin and `X-PackMesh: 1` as profile edits):
 `POST /v1/admin/rollouts` takes `starts`, `ends` and ordered `devices` and
 returns `id`. `GET /v1/admin/rollouts/{id}` returns the window and `waves`,

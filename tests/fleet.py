@@ -626,6 +626,8 @@ def scheduled_poll(i):
 
 assert scheduled_poll(0) is None
 rid = api(rollouts, admin, schedule)['id']
+audit = api(state, admin)['operations'][0]
+assert (audit['action'], audit['actor'], audit['result']) == (f'rollout #{rid}', api(state, admin)['user'], 'ok')
 api('/v1/devices/pc5/rollouts/claim', tokens[0], {}, 401, platform='windows')
 started = scheduled_poll(0)
 assert started is not None, 'eligible rollout should wake an idle agent'

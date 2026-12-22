@@ -14,7 +14,7 @@ source=(packmesh-agent packmesh-setup packmesh-agent.service packmesh-agent.time
         packmesh-install.socket packmesh-install@.service)
 sha256sums=('c6cea2480fc279dfa11bb4f03380a7ede1978f07b191fdf6e44b2269537ff957'
             '100613ac00ac4434092fd30e2e045b387c3028a827d45f269c2e9b5338f7c171'
-            '4ee26ac7acb9d21adaec124da0af18e7cd3c7f1edd4bbeaa7e1a20cfd208552f'
+            '34b494f595bafb0363672dc414c29c3ca0a86c57b49a0db5ecf12051c15d31f0'
             'd7514f1194894a39bfc84f8455c6eb05baef96217155328ca71bdac1f6054801'
             '23ba2ef8602e5cb01730c3491e0c475079bea208807fba939b3130eb74ea32fa'
             '1c2559d4f617d3b43e6330517e5bbe8bf1c3897fec1cc4b1ef2b094a539bc19c'

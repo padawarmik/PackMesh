@@ -1,11 +1,13 @@
-use super::{Packages, Result, installer};
-use std::process::{Command, Stdio};
+use super::{Packages, Result, installer, inventory::bounded};
+use std::process::Stdio;
 
 const REMOTE: &str = "packmesh-verified";
 const SOURCE: &str = "https://dl.flathub.org/repo/flathub.flatpakrepo";
 
 fn run(args: &[&str]) -> Result<String> {
-    let output = Command::new("flatpak")
+    // Downloads may be slow; metadata queries should not be.
+    let limit = if args[0] == "install" { "3600" } else { "120" };
+    let output = bounded(limit, "flatpak")
         .env("LC_ALL", "C")
         .args(args)
         .stdin(Stdio::null())
