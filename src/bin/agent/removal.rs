@@ -26,55 +26,7 @@ fn validate_native(r: &Removal, apt: bool) -> Result<()> {
         }
         _ => return Err("invalid native removal source or name".into()),
     }
-    let base = name.split(':').next().unwrap_or_default();
-    if matches!(
-        base,
-        "base"
-            | "base-files"
-            | "base-passwd"
-            | "filesystem"
-            | "glibc"
-            | "libc6"
-            | "bash"
-            | "sh"
-            | "dash"
-            | "coreutils"
-            | "util-linux"
-            | "systemd"
-            | "init"
-            | "dbus"
-            | "sudo"
-            | "doas"
-            | "polkit"
-            | "pam"
-            | "shadow"
-            | "passwd"
-            | "pacman"
-            | "apt"
-            | "dpkg"
-            | "flatpak"
-            | "grub"
-            | "mkinitcpio"
-            | "dracut"
-            | "networkmanager"
-            | "network-manager"
-            | "openssh"
-            | "openssh-server"
-            | "ca-certificates"
-            | "linux"
-            | "packmesh"
-    ) || [
-        "packmesh-",
-        "linux-",
-        "systemd-",
-        "grub-",
-        "initramfs-",
-        "libpam-",
-    ]
-    .iter()
-    .any(|prefix| base.starts_with(prefix))
-        || base.ends_with("-keyring")
-    {
+    if packmesh::protected_package(name) {
         return Err("protected system package".into());
     }
     Ok(())

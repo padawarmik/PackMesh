@@ -807,7 +807,8 @@ remove = '/v1/admin/devices/laptop/remove'
 target = {'name': 'vlc', 'source': 'pacman', 'version': '1'}
 report = {'revision': api(state, admin)['revision'], 'missing': [], 'mode': 'auto',
           'inventory': [target | {'dependency': False}, target | {'name': 'git', 'dependency': False},
-                        target | {'name': 'libfoo', 'dependency': True}]}
+                        target | {'name': 'libfoo', 'dependency': True},
+                        target | {'name': 'polkit', 'dependency': False}]}
 api(device + '/report', key, report, 204)
 api(remove, admin, target, 409)
 poll = {'scheduled': True, 'since': before, 'removal': True}
@@ -816,7 +817,7 @@ if first['operation_id']:
     api(device + '/report', key, report | {'operation_id': first['operation_id']}, 204)
 assert laptop_state()['removal_supported']
 api(remove, key, target, 401)
-for invalid in [{'name': 'git'}, {'name': 'libfoo'}, {'version': '2'}, {'source': 'foreign'}]:
+for invalid in [{'name': 'git'}, {'name': 'libfoo'}, {'name': 'polkit'}, {'version': '2'}, {'source': 'foreign'}]:
     api(remove, admin, target | invalid, 409)
 op = api(remove, admin, target)
 api(remove, admin, target, 409)

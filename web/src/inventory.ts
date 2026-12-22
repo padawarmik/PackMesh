@@ -13,11 +13,21 @@ export type Report = {
   last_seen: number | null;
   inventory: Installed[] | null;
 };
-const essentials = new Set([
-  "packmesh-agent", "base", "base-files", "base-passwd", "bash", "coreutils", "filesystem",
-  "glibc", "libc6", "systemd", "systemd-sysv", "init", "pacman", "apt", "dpkg", "sudo",
-  "linux", "grub", "mkinitcpio", "networkmanager", "network-manager", "openssh", "openssh-server",
-]);
+// Mirrors src/protected.rs. The server and the device installer enforce it.
+export const protectedNames = [
+  "base", "base-files", "base-passwd", "filesystem", "glibc", "libc6", "bash", "sh",
+  "dash", "coreutils", "util-linux", "systemd", "init", "dbus", "sudo", "doas",
+  "polkit", "pam", "shadow", "passwd", "pacman", "apt", "dpkg", "flatpak",
+  "grub", "mkinitcpio", "dracut", "networkmanager", "network-manager", "openssh", "openssh-server", "ca-certificates",
+  "linux", "packmesh",
+];
+export const protectedPrefixes = ["packmesh-", "linux-", "systemd-", "grub-", "initramfs-", "libpam-"];
+export const protectedSuffixes = ["-keyring"];
+function protectedPackage(name: string) {
+  const base = name.split(":")[0];
+  return protectedNames.includes(base) || protectedPrefixes.some(p => base.startsWith(p)) ||
+    protectedSuffixes.some(s => base.endsWith(s));
+}
 
 export function removalFilter(fleet: Fleet, name: string, seen: Report["last_seen"]) {
   const device = fleet.devices.find(d => d.name === name);
@@ -39,8 +49,7 @@ export function removalFilter(fleet: Fleet, name: string, seen: Report["last_see
         /^[A-Za-z0-9][A-Za-z0-9._+-]{0,255}$/.test(item.version) && item.version.toLowerCase() !== "unknown";
     }
     if (!["pacman", "foreign", "apt", "flatpak"].includes(item.source)) return false;
-    const base = item.name.split(":")[0];
-    if (essentials.has(base) || base.startsWith("linux-")) return false;
+    if (protectedPackage(item.name)) return false;
     if (item.source === "flatpak") return !desired.has(`flatpak:${item.name}`);
     const native = item.name.replace(/:amd64$/, "");
     return !desired.has(native) && !desired.has(`aur:${native}`);
