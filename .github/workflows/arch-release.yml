@@ -7,7 +7,7 @@ on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+'] # stable only; prereleases are image-only
   pull_request:
-    paths: [windows-agent/**, windows-service/**, packaging/**, src/**, Cargo.toml, Cargo.lock, .github/workflows/arch-release.yml]
+    paths: [agent-gui/**, windows-agent/**, windows-service/**, packaging/**, src/**, Cargo.toml, Cargo.lock, .github/workflows/arch-release.yml]
 
 permissions:
   contents: read
@@ -49,7 +49,8 @@ jobs:
         run: |
           set -euo pipefail
           cargo build --release --locked --bin packmesh-agent
-          cp target/release/packmesh-agent packaging/arch/
+          cargo build --release --locked --manifest-path agent-gui/Cargo.toml
+          cp target/release/packmesh-agent agent-gui/target/release/packmesh-gui packaging/arch/
           cd packaging/arch
           useradd -m builder
           chown -R builder: .
@@ -106,7 +107,7 @@ jobs:
           persist-credentials: false
       - name: Check Windows version
         run: |
-          python -c "import tomllib; version=lambda p: tomllib.load(open(p,'rb'))['package']['version']; assert version('Cargo.toml') == version('windows-agent/Cargo.toml') == version('windows-service/Cargo.toml')"
+          python -c "import tomllib; version=lambda p: tomllib.load(open(p,'rb'))['package']['version']; assert version('Cargo.toml') == version('windows-agent/Cargo.toml') == version('windows-service/Cargo.toml') == version('agent-gui/Cargo.toml')"
       - run: cargo test --locked --manifest-path windows-agent/Cargo.toml
       - run: powershell.exe -NoProfile -File packaging/windows/setup-test.ps1
       - run: cargo build --locked --release --manifest-path windows-agent/Cargo.toml --bins
@@ -124,6 +125,14 @@ jobs:
           path: windows-service/target/release/packmesh-installer.exe
           if-no-files-found: error
 
+      - run: cargo test --locked --manifest-path agent-gui/Cargo.toml
+      - run: cargo build --locked --release --manifest-path agent-gui/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-gui-package
+          path: agent-gui/target/release/packmesh-gui.exe
+          if-no-files-found: error
+
   downloads:
     needs: [windows, windows-installer-contract]
     runs-on: ubuntu-latest
@@ -134,6 +143,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: windows-service-package
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-gui-package
           path: binaries
       - uses: actions/download-artifact@v4
         with:

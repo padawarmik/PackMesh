@@ -1,5 +1,29 @@
 # PackMesh agent (Linux)
 
+## Desktop app (0.13.0+)
+
+Open **PackMesh** from the application menu or run `packmesh-gui`. The window
+shows what still needs configuration: pairing, server access, the timer, the
+last run, reporting settings and missing check tools. It can pair a new device,
+switch the timer and reports, and send a report. *Sync now* never installs or
+removes packages. Missing tools are shown as a command to run yourself.
+
+The tray icon is opt-in under *Settings* and starts at sign-in. Its dot is green
+when nothing needs attention, amber for missing configuration and red for
+problems. The status is checked every two minutes with the same read-only
+request as the interactive terminal. GNOME needs an AppIndicator extension.
+
+The app only runs the installed agent and never reads its token. The same
+commands work in scripts, as the regular user:
+
+```sh
+packmesh-agent status
+packmesh-agent configure system|health|timer on|off
+```
+
+`status` prints JSON without credentials. The app needs a graphical session with
+OpenGL; servers need no extra packages.
+
 ## Interactive terminal (0.9.0+)
 
 Run `packmesh-agent` without arguments as the regular user. Enter a menu number

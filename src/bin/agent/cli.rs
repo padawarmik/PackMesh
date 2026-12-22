@@ -11,6 +11,34 @@ const SYSTEM: &str = "PACKMESH_REPORT_SYSTEM";
 const HEALTH: &str = "PACKMESH_REPORT_HEALTH";
 const TIMER: &str = "packmesh-agent.timer";
 
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Problem {
+    Unconfigured,
+    Unpaired,
+    Denied,
+    NotFound,
+    Server,
+    Timeout,
+    Network,
+    System,
+}
+
+impl Problem {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Unconfigured => "Brak konfiguracji",
+            Self::Unpaired => "Brak bezpiecznego pliku parowania",
+            Self::Denied => "Odmowa dostępu · sprawdź parowanie",
+            Self::NotFound => "Nie znaleziono urządzenia",
+            Self::Server => "Nieprawidłowa odpowiedź serwera",
+            Self::Timeout => "Przekroczono czas połączenia",
+            Self::Network => "Błąd połączenia · sprawdź sieć i TLS",
+            Self::System => "Nieznany system",
+        }
+    }
+}
+
 // Only edit plain EnvironmentFile assignments. Never source the file or display unknown values.
 #[derive(Default)]
 struct Settings {
@@ -72,12 +100,12 @@ impl Settings {
         )
     }
 
-    async fn check(&self, client: &Client, dir: &Dir) -> std::result::Result<(), &'static str> {
+    async fn check(&self, client: &Client, dir: &Dir) -> std::result::Result<(), Problem> {
         if self.device.is_empty() {
-            return Err("Brak konfiguracji");
+            return Err(Problem::Unconfigured);
         }
         let Ok(token) = dir.token(&token_name(&self.base, &self.device)) else {
-            return Err("Brak bezpiecznego pliku parowania");
+            return Err(Problem::Unpaired);
         };
         // Unlike /plan and /claim, /packages never reserves work or offers an update.
         Err(
@@ -85,7 +113,7 @@ impl Settings {
                 .get(format!("{}/v1/devices/{}/packages", self.base, self.device))
                 .header(
                     "X-PackMesh-Platform",
-                    super::platform().map_err(|_| "Nieznany system")?.as_str(),
+                    super::platform().map_err(|_| Problem::System)?.as_str(),
                 )
                 .bearer_auth(token)
                 .send()
@@ -95,14 +123,12 @@ impl Settings {
                     StatusCode::OK if super::response::<super::Packages>(r).await.is_ok() => {
                         return Ok(());
                     }
-                    StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                        "Odmowa dostępu · sprawdź parowanie"
-                    }
-                    StatusCode::NOT_FOUND => "Nie znaleziono urządzenia",
-                    _ => "Nieprawidłowa odpowiedź serwera",
+                    StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Problem::Denied,
+                    StatusCode::NOT_FOUND => Problem::NotFound,
+                    _ => Problem::Server,
                 },
-                Err(e) if e.is_timeout() => "Przekroczono czas połączenia",
-                Err(_) => "Błąd połączenia · sprawdź sieć i TLS",
+                Err(e) if e.is_timeout() => Problem::Timeout,
+                Err(_) => Problem::Network,
             },
         )
     }
@@ -111,7 +137,7 @@ impl Settings {
         self.check(client, dir)
             .await
             .err()
-            .unwrap_or("Połączono · dostęp potwierdzony")
+            .map_or("Połączono · dostęp potwierdzony", Problem::label)
     }
 }
 
@@ -251,7 +277,7 @@ pub async fn session(client: &Client) -> Result<()> {
                     ..Settings::default()
                 };
                 if let Err(reason) = candidate.check(client, &dir).await {
-                    println!("{reason}");
+                    println!("{}", reason.label());
                     if !confirm("Nie potwierdzono dostępu. Sparować kodem z panelu?")? {
                         continue;
                     }
@@ -357,5 +383,161 @@ pub async fn session(client: &Client) -> Result<()> {
         saved = dir.settings()?;
         cfg = Settings::parse(saved.as_deref())?;
         status = cfg.status(client, &dir).await;
+    }
+}
+
+// Optional tools behind the health checks. Paths match what the checks execute.
+fn missing_tools(apt: bool, exists: impl Fn(&str) -> bool) -> Vec<&'static str> {
+    let tools: &[(&str, &str)] = if apt {
+        &[(
+            "/usr/lib/python3/dist-packages/apt/__init__.py",
+            "python3-apt",
+        )]
+    } else {
+        &[
+            ("/usr/bin/checkupdates", "pacman-contrib"),
+            ("/usr/bin/fakeroot", "fakeroot"),
+            ("/usr/bin/arch-audit", "arch-audit"),
+        ]
+    };
+    tools
+        .iter()
+        .filter(|(path, _)| !exists(path))
+        .map(|(_, package)| *package)
+        .collect()
+}
+
+// Result and Unix time of the last finished service run, or None if it never ran.
+fn last_run(text: &str) -> Option<(bool, u64)> {
+    let field = |key: &str| text.lines().find_map(|l| l.strip_prefix(key));
+    let at = field("ExecMainExitTimestamp=@")?.parse().ok()?;
+    Some((field("Result=")? == "success", at))
+}
+
+/// Machine-readable state for the desktop app. Read-only and never prints the token.
+pub async fn status_json(client: &Client) -> Result<()> {
+    let platform = super::platform()?;
+    let (cfg, connection) = match Dir::config(false) {
+        Ok(dir) => {
+            let cfg = Settings::parse(dir.settings()?.as_deref())?;
+            let connection = cfg.check(client, &dir).await.err();
+            (cfg, connection)
+        }
+        // A missing directory is a fresh install; unsafe permissions must stay an error.
+        Err(e) => {
+            let home = std::env::var_os("HOME").ok_or("HOME required")?;
+            if std::path::Path::new(&home)
+                .join(".config/packmesh")
+                .try_exists()?
+            {
+                return Err(e);
+            }
+            (Settings::parse(None)?, Some(Problem::Unconfigured))
+        }
+    };
+    let systemctl = |args: &[&str]| {
+        Command::new("systemctl")
+            .arg("--user")
+            .args(args)
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            .unwrap_or_default()
+    };
+    let run = last_run(&systemctl(&[
+        "show",
+        "packmesh-agent.service",
+        "--timestamp=unix",
+        "--property=Result,ExecMainExitTimestamp",
+    ]));
+    println!(
+        "{}",
+        serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "platform": platform.as_str(),
+            "server": cfg.base,
+            "device": cfg.device,
+            "problem": connection,
+            "polling": systemctl(&["is-active", TIMER]) == "active",
+            "configurable": true,
+            "report_system": cfg.system,
+            "report_health": cfg.system && cfg.health,
+            "missing_tools": missing_tools(platform.is_apt(), |p| std::path::Path::new(p).exists()),
+            "last_run_ok": run.map(|r| r.0),
+            "last_run": run.map(|r| r.1),
+        })
+    );
+    Ok(())
+}
+
+/// Change one local setting without a terminal: `configure system|health|timer on|off`.
+pub async fn configure(key: &str, value: &str) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    if std::fs::metadata("/proc/self")?.uid() == 0 {
+        return Err("run without sudo".into());
+    }
+    let on = match value {
+        "on" => true,
+        "off" => false,
+        _ => return Err(super::USAGE.into()),
+    };
+    let dir = Dir::config(false).map_err(|_| "not configured or unsafe config directory")?;
+    dir.lock_for_poll().await?;
+    let saved = dir.settings()?.ok_or("not configured")?;
+    let mut cfg = Settings::parse(Some(&saved))?;
+    match key {
+        "timer" if on => {
+            // The first poll takes the same lock.
+            drop(dir);
+            return enable_timer();
+        }
+        "timer" => {
+            let ok = Command::new("systemctl")
+                .args(["--user", "disable", "--now", TIMER])
+                .output()?
+                .status
+                .success();
+            return if ok {
+                Ok(())
+            } else {
+                Err("could not disable packmesh-agent.timer".into())
+            };
+        }
+        "system" => {
+            cfg.system = on;
+            cfg.health &= on;
+        }
+        "health" if on && !cfg.system => return Err("enable system reporting first".into()),
+        "health" => cfg.health = on,
+        _ => return Err(super::USAGE.into()),
+    }
+    dir.replace("agent.env", cfg.render().as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_run_needs_a_finished_service() {
+        assert_eq!(
+            last_run("Result=success\nExecMainExitTimestamp=@17"),
+            Some((true, 17))
+        );
+        assert_eq!(
+            last_run("ExecMainExitTimestamp=@17\nResult=exit-code"),
+            Some((false, 17))
+        );
+        assert_eq!(last_run("Result=success\nExecMainExitTimestamp="), None);
+        assert_eq!(last_run(""), None);
+    }
+
+    #[test]
+    fn missing_tools_are_named_by_package() {
+        assert_eq!(
+            missing_tools(false, |p| p == "/usr/bin/fakeroot"),
+            ["pacman-contrib", "arch-audit"]
+        );
+        assert_eq!(missing_tools(true, |_| false), ["python3-apt"]);
+        assert!(missing_tools(true, |_| true).is_empty());
     }
 }

@@ -17,6 +17,12 @@ jobs:
       - run: cargo +stable fmt --all --check
       - run: cargo +stable clippy --workspace --locked --all-targets -- -D warnings
       - run: cargo +stable test --workspace --locked
+      - name: Check the desktop app
+        working-directory: agent-gui
+        run: |
+          cargo +stable fmt --check
+          cargo +stable clippy --locked --all-targets -- -D warnings
+          cargo +stable test --locked
       - run: bash tests/postgres.sh
         env:
           POSTGRES_IMAGE: mirror.gcr.io/library/postgres:17.7-alpine

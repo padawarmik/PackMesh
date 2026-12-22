@@ -1,17 +1,18 @@
 pkgname=packmesh-agent
-pkgver=0.12.0
+pkgver=0.13.0
 pkgrel=1
-pkgdesc='PackMesh Linux agent, pairing wizard and per-user sync timer'
+pkgdesc='PackMesh Linux agent, desktop app, pairing wizard and per-user sync timer'
 arch=('x86_64')
 url='https://github.com/padawarmik/PackMesh'
 license=('LicenseRef-PackMesh')
 depends=('bash' 'coreutils' 'glibc' 'libgcc' 'pacman' 'systemd' 'ca-certificates' 'curl' 'gnupg')
 optdepends=('pacman-contrib: isolated update checks' 'fakeroot: checkupdates database sync' 'arch-audit: Arch Security Tracker reports'
-            'paru: AUR support' 'flatpak: user Flatpak support' 'sudo: interactive manual Pacman installation')
+            'paru: AUR support' 'flatpak: user Flatpak support' 'sudo: interactive manual Pacman installation'
+            'libglvnd: desktop app' 'libxkbcommon: desktop app' 'xdg-utils: open the dashboard from the desktop app')
 options=('!debug' '!lto')
 install=packmesh-agent.install
 source=(packmesh-agent packmesh-setup packmesh-agent.service packmesh-agent.timer agent.md pacman.conf
-        packmesh-install.socket packmesh-install@.service)
+        packmesh-install.socket packmesh-install@.service packmesh-gui packmesh.desktop packmesh.svg)
 sha256sums=('c6cea2480fc279dfa11bb4f03380a7ede1978f07b191fdf6e44b2269537ff957'
             '100613ac00ac4434092fd30e2e045b387c3028a827d45f269c2e9b5338f7c171'
             '34b494f595bafb0363672dc414c29c3ca0a86c57b49a0db5ecf12051c15d31f0'
@@ -19,9 +20,14 @@ sha256sums=('c6cea2480fc279dfa11bb4f03380a7ede1978f07b191fdf6e44b2269537ff957'
             '23ba2ef8602e5cb01730c3491e0c475079bea208807fba939b3130eb74ea32fa'
             '1c2559d4f617d3b43e6330517e5bbe8bf1c3897fec1cc4b1ef2b094a539bc19c'
             '0442a491bad58feae587dd467c272a3025faa1a70abf80d46d51e2e7e8453bc9'
-            'f004415f8a9a6571c48b04e3c39e72834ac27c6134ace4ee8e9037a7987f995e')
+            'f004415f8a9a6571c48b04e3c39e72834ac27c6134ace4ee8e9037a7987f995e'
+            'SKIP'
+            'b2924fcaf80f185635be971cbbc068cfa108373742289864f39ebbcbe6145219'
+            'd460f32a5cbf06244d6832cb7b73536a90ba769a8b8a71d879be0e462fca57e9')
 package() {
-    install -Dm755 -t "$pkgdir/usr/bin" packmesh-agent packmesh-setup
+    install -Dm755 -t "$pkgdir/usr/bin" packmesh-agent packmesh-setup packmesh-gui
+    install -Dm644 -t "$pkgdir/usr/share/applications" packmesh.desktop
+    install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" packmesh.svg
     install -Dm644 -t "$pkgdir/usr/lib/systemd/user" packmesh-agent.service packmesh-agent.timer
     local units="$pkgdir/usr/lib/systemd/system"
     install -Dm644 -t "$units" packmesh-install.socket packmesh-install@.service

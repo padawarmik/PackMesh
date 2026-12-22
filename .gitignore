@@ -3,3 +3,4 @@
 /windows-service/target/
 .env
 .env.*
+/agent-gui/target/

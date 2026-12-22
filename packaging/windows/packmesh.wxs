@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <!-- Change Product Id with Version. Keep UpgradeCode and component GUIDs stable. -->
-  <Product Id="36B579A0-1D4C-4F21-8D2E-1DBA23C032DD" Name="PackMesh Agent" Manufacturer="PackMesh"
-           Version="0.12.0" Language="1033" UpgradeCode="20FBDF7C-7BF6-4B37-9060-6EF09ED74E11">
+  <Product Id="DEF7F7FA-13F0-479B-AF11-C744BDB1D02D" Name="PackMesh Agent" Manufacturer="PackMesh"
+           Version="0.13.0" Language="1033" UpgradeCode="20FBDF7C-7BF6-4B37-9060-6EF09ED74E11">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"/>
     <MajorUpgrade DowngradeErrorMessage="A newer PackMesh Agent is already installed."/>
     <InstallExecuteSequence>
@@ -21,13 +21,19 @@
           <Component Id="Poll" Guid="69AF4673-29BC-4111-B68A-1D2BFB6F8150" Win64="yes">
             <File Id="PollExe" Source="packmesh-poll.exe" KeyPath="yes"/>
           </Component>
+          <Component Id="Gui" Guid="7D1D9443-C130-4F61-9A60-1C666FF66FA8" Win64="yes">
+            <File Id="GuiExe" Source="packmesh-gui.exe" KeyPath="yes"/>
+            <Shortcut Id="GuiShortcut" Directory="ProgramMenuFolder" Name="PackMesh" Target="[PackMeshDir]packmesh-gui.exe" WorkingDirectory="PackMeshDir"/>
+          </Component>
         </Directory>
       </Directory>
+      <Directory Id="ProgramMenuFolder"/>
     </Directory>
     <Feature Id="PackMesh" Title="PackMesh Agent" Level="1">
       <ComponentRef Id="Agent"/>
       <ComponentRef Id="Installer"/>
       <ComponentRef Id="Poll"/>
+      <ComponentRef Id="Gui"/>
     </Feature>
   </Product>
 </Wix>

@@ -3,7 +3,7 @@ set -euo pipefail
 [[ $# == 1 && -n $1 && $1 != /* ]] || { echo "Usage: $0 relative-release-dir" >&2; exit 2; }
 source_file="$PWD/packaging/windows/packmesh.wxs"
 cd -- "$1"
-files=(packmesh-{agent,installer,poll}.exe)
+files=(packmesh-{agent,installer,poll,gui}.exe)
 for exe in "${files[@]}"; do
     [[ -f $exe && -s $exe && ! -L $exe ]] || { echo "Missing or invalid $exe" >&2; exit 1; }
 done

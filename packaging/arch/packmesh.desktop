@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=PackMesh
+Comment=Status and settings of the PackMesh agent
+Comment[pl]=Stan i ustawienia agenta PackMesh
+Exec=packmesh-gui
+Icon=packmesh
+Categories=System;Settings;
+StartupWMClass=packmesh
