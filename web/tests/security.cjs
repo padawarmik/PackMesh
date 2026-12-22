@@ -19,6 +19,8 @@ const path = require("node:path");
     ]) devices.push({...devices[0], name: platform, platform, system: {security: {
       source: platform === "windows" ? "windows_update" : "apt", status, patches,
     }}});
+    devices.push({...devices[0], name: "BEAST", revision: 1, reported_mode: "read_only",
+      system: {os: "CachyOS", security: {source: "arch_audit", status: "disabled", patches: []}}});
     const fleet = { admin: false, user: "viewer", devices, revision: 1, history: [], operations: [],
       profiles: { groups: {}, devices: Object.fromEntries(devices.map(d => [d.name, {groups: []}])) } };
     const calls = [];
@@ -63,7 +65,19 @@ const path = require("node:path");
     assert.equal(await page.locator("dialog[open]").count(), 0);
     await page.goBack();
     await page.getByText("9.0.1225-1").waitFor();
-    console.log("Security: coverage, legacy, filters, PL/EN, mobile, device links, reload and back passed");
+    await page.goto("http://packmesh.test/#overview");
+    const card = page.locator(".card").filter({hasText: "BEAST"});
+    await card.getByText(/Checks disabled/).waitFor();
+    assert(!calls.includes("BEAST"));
+    await card.click();
+    const panel = page.locator(".agent-status");
+    await panel.getByText(/arch-audit/).waitFor();
+    await page.getByLabel("Language").selectOption("pl");
+    await panel.getByText(/\[3\] Stan aktualizacji/).waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await panel.getByRole("link").click();
+    await page.getByText("9.0.1225-1").waitFor();
+    console.log("Security and agent diagnostics: coverage, legacy, filters, PL/EN, mobile, device links, reload and back passed");
   } finally {
     await browser.close();
   }

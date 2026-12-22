@@ -37,15 +37,7 @@ import {
 import { Card, Comparison, Reports, DeviceSummary, status } from "./Devices";
 const brand = (
   <div className="brand">
-    <svg
-      viewBox="0 0 32 34"
-      fill="none"
-      stroke="#78e7c2"
-      strokeWidth="2.5"
-      strokeLinejoin="round"
-    >
-      <path d="M16 2 29 9.5 16 17 3 9.5Z M3 9.5V24l13 7.5L29 24V9.5M16 17v14.5M9.5 6l13 7.5v7.4L16 25l-6.5-4v-7.5L22.5 6" />
-    </svg>
+    <img src="/favicon.svg" alt="" />
     <span>PackMesh</span>
   </div>
 );
@@ -672,7 +664,7 @@ function Dashboard({
               <Changes name={selected.name} seen={selected.last_seen} load={client.changes} />
             )}
             <div hidden={tab !== "profile"}>
-              <DeviceSummary device={selected} fleet={fleet} />
+              <DeviceSummary device={selected} fleet={fleet} load={client.inventory} />
               {selected.operation && selected.operation.action !== "remove" && (
                 <p role="status">
                   {t("Synchronizacja #", "Sync #")}
