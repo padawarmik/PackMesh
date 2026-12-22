@@ -16,7 +16,7 @@ pub(super) async fn offer(
         return Ok(None);
     }
     let target = Version::parse(TARGET).map_err(|_| DB)?;
-    let mut tx = pool.begin().await.map_err(|_| DB)?;
+    let mut tx = pool.begin().await.map_err(|e| db(e))?;
     // Lock candidates against report/re-pair until the decision commits. Once
     // selected, only the requester's row is needed, even after a restart.
     let rows: Vec<(String, String)> = sqlx::query_as(
@@ -32,7 +32,7 @@ pub(super) async fn offer(
     .bind(TARGET)
     .fetch_all(&mut *tx)
     .await
-    .map_err(|_| DB)?;
+    .map_err(|e| db(e))?;
     let mut eligible = rows.iter().filter(|(device, version)| {
         profiles.auto_update(device)
             && Version::parse(version).is_ok_and(|v| v.cmp_precedence(&target).is_lt())
@@ -52,7 +52,7 @@ pub(super) async fn offer(
     .bind(TARGET)
     .execute(&mut *tx)
     .await
-    .map_err(|_| DB)?;
+    .map_err(|e| db(e))?;
     sqlx::query(
         "UPDATE operations SET result='offered', started_at=now(), finished_at=now()
          WHERE canary_version=$1 AND device=$2 AND result='selected'",
@@ -61,7 +61,7 @@ pub(super) async fn offer(
     .bind(name)
     .execute(&mut *tx)
     .await
-    .map_err(|_| DB)?;
+    .map_err(|e| db(e))?;
     let approved = sqlx::query_scalar(
         "SELECT result='confirmed' OR (device=$2 AND result='offered')
          FROM operations WHERE canary_version=$1",
@@ -70,8 +70,8 @@ pub(super) async fn offer(
     .bind(name)
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| DB)?;
-    tx.commit().await.map_err(|_| DB)?;
+    .map_err(|e| db(e))?;
+    tx.commit().await.map_err(|e| db(e))?;
     Ok(Some(approved))
 }
 
@@ -99,6 +99,6 @@ pub(super) async fn observe(
     .bind(result)
     .execute(conn)
     .await
-    .map_err(|_| DB)?;
+    .map_err(|e| db(e))?;
     Ok(())
 }

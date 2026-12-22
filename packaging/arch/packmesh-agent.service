@@ -3,6 +3,8 @@ Description=Sync the published PackMesh device mode and report inventory
 
 [Service]
 Type=oneshot
+# Oneshot units have no default limit. Allow a full upgrade (2 h) plus installs.
+TimeoutStartSec=4h
 EnvironmentFile=%h/.config/packmesh/agent.env
 ExecStart=/usr/bin/packmesh-agent poll ${PACKMESH_URL} ${PACKMESH_DEVICE}
 NoNewPrivileges=yes

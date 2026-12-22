@@ -1,12 +1,20 @@
 use super::{Packages, Result};
 use serde_json::{Value, json};
-use std::{io::ErrorKind, process::Command};
+use std::process::Command;
+
+// A hung child would keep the oneshot service active and stop the timer from polling.
+pub(super) fn bounded(seconds: &str, program: &str) -> Command {
+    let mut cmd = Command::new("/usr/bin/timeout");
+    cmd.args(["-k", "5", seconds, program]);
+    cmd
+}
 
 pub(super) fn query(program: &str, args: &[&str]) -> Result<Option<String>> {
-    let output = match Command::new(program).args(args).output() {
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        result => result?,
-    };
+    let output = bounded("60", program).args(args).output()?;
+    // timeout(1) reports a missing program as 127.
+    if output.status.code() == Some(127) {
+        return Ok(None);
+    }
     // Pacman exits 1 when no packages match a query filter.
     let empty_filter = matches!(args, ["-Qmq" | "-Qdq"])
         && output.status.code() == Some(1)
@@ -122,6 +130,13 @@ fn snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hung_queries_end_and_missing_programs_are_absent() {
+        let status = bounded("1", "sleep").arg("60").status().unwrap();
+        assert_eq!(status.code(), Some(124));
+        assert!(query("packmesh-no-such-program", &[]).unwrap().is_none());
+    }
 
     #[test]
     fn invalid_rows_discard_the_snapshot() {

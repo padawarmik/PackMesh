@@ -27,6 +27,33 @@ const DB: Status = Status::SERVICE_UNAVAILABLE;
 const INVALID: Status = Status::BAD_REQUEST;
 const DENIED: Status = Status::UNAUTHORIZED;
 
+// Error text can quote connection settings or row values, so log only its kind.
+fn describe(error: &sqlx::Error) -> String {
+    match error {
+        sqlx::Error::Database(e) => {
+            format!("SQLSTATE {}", e.code().as_deref().unwrap_or("unknown"))
+        }
+        sqlx::Error::Io(e) => format!("I/O error: {:?}", e.kind()),
+        sqlx::Error::Tls(_) => "TLS error".into(),
+        sqlx::Error::PoolTimedOut => "timed out waiting for a connection".into(),
+        sqlx::Error::PoolClosed => "connection pool closed".into(),
+        _ => "unexpected driver error".into(),
+    }
+}
+// Call through a closure: passing the function itself would lose the caller location.
+#[track_caller]
+fn db(error: sqlx::Error) -> Status {
+    let at = std::panic::Location::caller();
+    eprintln!("database error at {at}: {}", describe(&error));
+    DB
+}
+#[track_caller]
+fn stored<E>(_: E) -> Status {
+    let at = std::panic::Location::caller();
+    eprintln!("invalid stored data at {at}");
+    DB
+}
+
 #[derive(Clone)]
 struct Fleet {
     rollout_key: Option<Arc<ed25519_dalek::SigningKey>>,
@@ -65,10 +92,13 @@ async fn current(conn: &mut PgConnection) -> Api<(i64, Value)> {
     )
     .fetch_optional(conn)
     .await
-    .map_err(|_| DB)?;
+    .map_err(|e| db(e))?;
     match row {
         None => Ok((0, json!({"groups":{},"devices":{}}))),
-        Some((revision, text)) => Ok((revision, serde_json::from_str(&text).map_err(|_| DB)?)),
+        Some((revision, text)) => Ok((
+            revision,
+            serde_json::from_str(&text).map_err(|e| stored(e))?,
+        )),
     }
 }
 
@@ -87,12 +117,12 @@ pub async fn publish(pool: &PgPool, expected: Option<i64>, actor: &str, value: V
     }
     let profiles = Profiles::parse(&text).map_err(|_| INVALID)?;
     let names: Vec<_> = profiles.devices().collect();
-    let mut tx = pool.begin().await.map_err(|_| DB)?;
+    let mut tx = pool.begin().await.map_err(|e| db(e))?;
     // Serialize the revision check and revoke removed devices before exposing the new snapshot.
     sqlx::query("SELECT pg_advisory_xact_lock('profile_revisions'::regclass::bigint)")
         .execute(&mut *tx)
         .await
-        .map_err(|_| DB)?;
+        .map_err(|e| db(e))?;
     if let Some(revision) = expected
         && current(&mut tx).await?.0 != revision
     {
@@ -104,14 +134,14 @@ pub async fn publish(pool: &PgPool, expected: Option<i64>, actor: &str, value: V
     .bind(text)
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| DB)?;
+    .map_err(|e| db(e))?;
     sqlx::query("DELETE FROM device_access WHERE NOT (name = ANY($1))")
         .bind(names)
         .execute(&mut *tx)
         .await
-        .map_err(|_| DB)?;
+        .map_err(|e| db(e))?;
     operations::record(&mut tx, actor, &format!("publish #{revision}"), None).await?;
-    tx.commit().await.map_err(|_| DB)?;
+    tx.commit().await.map_err(|e| db(e))?;
     Ok(revision)
 }
 
@@ -141,9 +171,9 @@ async fn revision(State(f): State<Fleet>, Path(id): Path<i64>) -> Api<Json<Value
             .bind(id)
             .fetch_optional(&f.pool)
             .await
-            .map_err(|_| DB)?
+            .map_err(|e| db(e))?
             .ok_or(Status::NOT_FOUND)?;
-    Ok(Json(serde_json::from_str(&text).map_err(|_| DB)?))
+    Ok(Json(serde_json::from_str(&text).map_err(|e| stored(e))?))
 }
 async fn events(
     State(f): State<Fleet>,
@@ -169,21 +199,21 @@ async fn state(
     State(f): State<Fleet>,
     axum::Extension(user): axum::Extension<oidc::User>,
 ) -> Api<Json<Value>> {
-    let mut tx = f.pool.begin().await.map_err(|_| DB)?;
+    let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
         .await
-        .map_err(|_| DB)?;
+        .map_err(|e| db(e))?;
     let (revision, profiles) = current(&mut tx).await?;
     let history: Vec<i64> = sqlx::query_scalar(
         "SELECT revision FROM profile_revisions ORDER BY revision DESC LIMIT 100",
     )
     .fetch_all(&mut *tx)
     .await
-    .map_err(|_| DB)?;
+    .map_err(|e| db(e))?;
     let operations:String=sqlx::query_scalar("SELECT coalesce(jsonb_agg(o ORDER BY id DESC),'[]')::text FROM (SELECT * FROM operations ORDER BY id DESC LIMIT 100) o")
-        .fetch_one(&mut *tx).await.map_err(|_|DB)?;
-    let operations: Value = serde_json::from_str(&operations).map_err(|_| DB)?;
+        .fetch_one(&mut *tx).await.map_err(|e| db(e))?;
+    let operations: Value = serde_json::from_str(&operations).map_err(|e| stored(e))?;
     let devices:Vec<(String,Option<Vec<String>>)>=sqlx::query_as("SELECT json_build_object('name', d.name, 'paired', a.token_hash IS NOT NULL,
         'connection', CASE WHEN a.last_seen IS NULL THEN 'never' WHEN a.last_seen < now()-make_interval(secs=>2*$2::int) THEN 'offline' ELSE 'online' END,
         'removal_supported', coalesce(a.removal_supported,false),
@@ -193,20 +223,20 @@ async fn state(
           ARRAY(SELECT CASE WHEN item->>'source' IN ('flatpak','winget','choco','registry') THEN (item->>'source') || ':' ELSE '' END || (item->>'name')
                 FROM jsonb_array_elements(a.inventory) item) END
         FROM jsonb_object_keys($1::jsonb->'devices') AS d(name) LEFT JOIN device_access a USING(name) ORDER BY d.name")
-        .bind(profiles.to_string()).bind(operations::INTERVAL).bind(revision).fetch_all(&mut *tx).await.map_err(|_|DB)?;
-    tx.commit().await.map_err(|_| DB)?;
+        .bind(profiles.to_string()).bind(operations::INTERVAL).bind(revision).fetch_all(&mut *tx).await.map_err(|e| db(e))?;
+    tx.commit().await.map_err(|e| db(e))?;
     // Reconcile desired packages with the last inventory, never acknowledging
     // a new revision or mode on behalf of an agent.
-    let desired = Profiles::parse(&profiles.to_string()).map_err(|_| DB)?;
+    let desired = Profiles::parse(&profiles.to_string()).map_err(|e| stored(e))?;
     let mut summaries = Vec::with_capacity(devices.len());
     for (row, inventory) in devices {
-        let mut device: Value = serde_json::from_str(&row).map_err(|_| DB)?;
+        let mut device: Value = serde_json::from_str(&row).map_err(|e| stored(e))?;
         if let Some(items) = inventory {
             let packages = desired
                 .desired_for(
                     device["name"].as_str().ok_or(DB)?,
                     serde_json::from_value::<Option<Platform>>(device["platform"].clone())
-                        .map_err(|_| DB)?
+                        .map_err(|e| stored(e))?
                         .unwrap_or_default(),
                 )
                 .ok_or(DB)?;
@@ -228,20 +258,20 @@ async fn issue(
     axum::Extension(user): axum::Extension<oidc::User>,
     Path(name): Path<String>,
 ) -> Api<Json<Value>> {
-    let mut tx = f.pool.begin().await.map_err(|_| DB)?;
+    let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
     sqlx::query("SELECT pg_advisory_xact_lock_shared('profile_revisions'::regclass::bigint)")
         .execute(&mut *tx)
         .await
-        .map_err(|_| DB)?;
+        .map_err(|e| db(e))?;
     if current(&mut tx).await?.1["devices"].get(&name).is_none() {
         return Err(Status::NOT_FOUND);
     }
     let code = secret()?;
     sqlx::query("INSERT INTO device_access (name,code_hash,expires_at) VALUES ($1,$2,now()+interval '10 minutes')
         ON CONFLICT(name) DO UPDATE SET code_hash=EXCLUDED.code_hash, expires_at=EXCLUDED.expires_at")
-        .bind(&name).bind(digest(&code).as_slice()).execute(&mut *tx).await.map_err(|_|DB)?;
+        .bind(&name).bind(digest(&code).as_slice()).execute(&mut *tx).await.map_err(|e| db(e))?;
     operations::record(&mut tx, &user.subject, "issue code", Some(&name)).await?;
-    tx.commit().await.map_err(|_| DB)?;
+    tx.commit().await.map_err(|e| db(e))?;
     f.changes.send_replace(());
     Ok(Json(json!({"code":code})))
 }
@@ -250,14 +280,14 @@ async fn revoke(
     axum::Extension(user): axum::Extension<oidc::User>,
     Path(name): Path<String>,
 ) -> Api<Status> {
-    let mut tx = f.pool.begin().await.map_err(|_| DB)?;
+    let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
     sqlx::query("DELETE FROM device_access WHERE name=$1")
         .bind(&name)
         .execute(&mut *tx)
         .await
-        .map_err(|_| DB)?;
+        .map_err(|e| db(e))?;
     operations::record(&mut tx, &user.subject, "revoke", Some(&name)).await?;
-    tx.commit().await.map_err(|_| DB)?;
+    tx.commit().await.map_err(|e| db(e))?;
     f.changes.send_replace(());
     Ok(Status::NO_CONTENT)
 }
@@ -267,16 +297,16 @@ struct Pair {
     code: String,
 }
 async fn pair(State(f): State<Fleet>, Json(p): Json<Pair>) -> Api<Json<Value>> {
-    let mut tx = f.pool.begin().await.map_err(|_| DB)?;
+    let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
     let token = secret()?;
     let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,removal_supported=false,last_attempt=NULL,last_seen=NULL,platform=NULL,revision=NULL,system_info=NULL,inventory=NULL,attempted_version=NULL,version_attempt_at=NULL,maintenance=NULL,update_status=NULL,flatpak_status=NULL,agent_version=NULL,reported_mode=NULL,missing='{}'
         WHERE name=$1 AND code_hash=$2 AND expires_at>now()")
-        .bind(&p.device).bind(digest(&p.code).as_slice()).bind(digest(&token).as_slice()).execute(&mut *tx).await.map_err(|_|DB)?;
+        .bind(&p.device).bind(digest(&p.code).as_slice()).bind(digest(&token).as_slice()).execute(&mut *tx).await.map_err(|e| db(e))?;
     if result.rows_affected() != 1 {
         return Err(DENIED);
     }
     operations::record(&mut tx, "agent", "pair", Some(&p.device)).await?;
-    tx.commit().await.map_err(|_| DB)?;
+    tx.commit().await.map_err(|e| db(e))?;
     f.changes.send_replace(());
     Ok(Json(
         json!({"token":token, "rollout_key":f.rollout_public_key()}),
@@ -307,8 +337,8 @@ async fn authorized(f: &Fleet, h: &HeaderMap, name: &str) -> Api<(i64, Profiles,
     // Check access and take the snapshot in one statement, including during removal and re-enrollment.
     let (revision,text):(i64,String)=sqlx::query_as("SELECT revision,profiles::text FROM profile_revisions
         WHERE EXISTS(SELECT 1 FROM device_access WHERE name=$1 AND token_hash=$2) ORDER BY revision DESC LIMIT 1")
-        .bind(name).bind(hash.as_slice()).fetch_optional(&f.pool).await.map_err(|_|DB)?.ok_or(DENIED)?;
-    let profiles = Profiles::parse(&text).map_err(|_| DB)?;
+        .bind(name).bind(hash.as_slice()).fetch_optional(&f.pool).await.map_err(|e| db(e))?.ok_or(DENIED)?;
+    let profiles = Profiles::parse(&text).map_err(|e| stored(e))?;
     let packages = profiles
         .desired_for(name, requested_platform(h)?)
         .ok_or(Status::NOT_FOUND)?;
@@ -454,9 +484,9 @@ async fn inventory(State(f): State<Fleet>, Path(name): Path<String>) -> Api<Json
     .bind(name)
     .fetch_optional(&f.pool)
     .await
-    .map_err(|_| DB)?
+    .map_err(|e| db(e))?
     .ok_or(Status::NOT_FOUND)?;
-    Ok(Json(serde_json::from_str(&text).map_err(|_| DB)?))
+    Ok(Json(serde_json::from_str(&text).map_err(|e| stored(e))?))
 }
 
 #[derive(Deserialize)]
@@ -531,7 +561,7 @@ async fn report(
     {
         return Err((INVALID, [("X-PackMesh-Error", "invalid-report")]).into());
     }
-    let mut tx = f.pool.begin().await.map_err(|_| DB)?;
+    let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
     let result = sqlx::query(
         "UPDATE device_access SET revision=$3, missing=$4, system_info=$5::jsonb, inventory=$6::jsonb, reported_mode=$7, agent_version=$8, flatpak_status=$9, update_status=$10, maintenance=$11::jsonb, platform=$12, last_seen=now()
         WHERE name=$1 AND token_hash=$2 AND $3=(SELECT max(revision) FROM profile_revisions)",
@@ -550,7 +580,7 @@ async fn report(
     .bind(platform.as_str())
     .execute(&mut *tx)
     .await
-    .map_err(|_| DB)?;
+    .map_err(|e| db(e))?;
     if result.rows_affected() == 0 {
         return Err(Status::CONFLICT.into());
     }
@@ -575,7 +605,7 @@ async fn report(
         )
         .await?;
     }
-    tx.commit().await.map_err(|_| DB)?;
+    tx.commit().await.map_err(|e| db(e))?;
     f.changes.send_replace(());
     Ok(Status::NO_CONTENT)
 }
@@ -583,7 +613,7 @@ async fn health(State(f): State<Fleet>) -> Api<Status> {
     sqlx::query("SELECT device_access.platform, device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, device_access.removal_supported, rollout_targets.wake_sent, operations.canary_version, operations.removal, operations.removal_revision FROM device_access, profile_revisions, operations, rollout_targets LIMIT 0")
         .execute(&f.pool)
         .await
-        .map_err(|_| DB)?;
+        .map_err(|e| db(e))?;
     Ok(Status::OK)
 }
 
@@ -692,4 +722,14 @@ fn hostname_is_optional_and_validated_before_storage() {
         system.hostname = Some(name.into());
         assert!(!system.valid());
     }
+}
+#[test]
+fn database_errors_are_logged_without_values() {
+    let error = sqlx::Error::Io(std::io::Error::new(
+        std::io::ErrorKind::ConnectionRefused,
+        "postgres://user:secret@host",
+    ));
+    assert_eq!(describe(&error), "I/O error: ConnectionRefused");
+    let error = sqlx::Error::Configuration("postgres://user:secret@host".into());
+    assert_eq!(describe(&error), "unexpected driver error");
 }

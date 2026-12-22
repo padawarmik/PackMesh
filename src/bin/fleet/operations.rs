@@ -12,7 +12,7 @@ pub(super) async fn record(
     sqlx::query(
         "INSERT INTO operations(actor,action,device,finished_at,result) VALUES($1,$2,$3,now(),'ok')",
     )
-        .bind(actor).bind(action).bind(device).execute(conn).await.map_err(|_|DB)?;
+        .bind(actor).bind(action).bind(device).execute(conn).await.map_err(|e| db(e))?;
     Ok(())
 }
 
@@ -25,7 +25,7 @@ async fn expire(pool: &PgPool) -> Api<bool> {
     )
     .execute(pool)
     .await
-    .map_err(|_| DB)?;
+    .map_err(|e| db(e))?;
     Ok(rows.rows_affected() > 0)
 }
 
@@ -47,21 +47,21 @@ pub(super) async fn enqueue(
     Path(name): Path<String>,
     Extension(user): Extension<oidc::User>,
 ) -> Api<Json<i64>> {
-    let mut tx = f.pool.begin().await.map_err(|_| DB)?;
+    let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
     sqlx::query(
         "SELECT name FROM device_access WHERE name=$1 AND token_hash IS NOT NULL FOR UPDATE",
     )
     .bind(&name)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| DB)?
+    .map_err(|e| db(e))?
     .ok_or(Status::NOT_FOUND)?;
     let id=sqlx::query_scalar(
         "INSERT INTO operations(device,actor,action,result) VALUES($1,$2,'sync','queued')
         ON CONFLICT(device) WHERE finished_at IS NULL DO UPDATE SET device=excluded.device WHERE operations.removal IS NULL RETURNING id",
     )
-        .bind(name).bind(user.subject).fetch_optional(&mut *tx).await.map_err(|_|DB)?.ok_or(Status::CONFLICT)?;
-    tx.commit().await.map_err(|_| DB)?;
+        .bind(name).bind(user.subject).fetch_optional(&mut *tx).await.map_err(|e| db(e))?.ok_or(Status::CONFLICT)?;
+    tx.commit().await.map_err(|e| db(e))?;
     f.changes.send_replace(());
     Ok(Json(id))
 }
@@ -72,9 +72,9 @@ pub(super) async fn remove(
     Extension(user): Extension<oidc::User>,
     Json(target): Json<packmesh::Removal>,
 ) -> Api<Json<i64>> {
-    let mut tx = f.pool.begin().await.map_err(|_| DB)?;
+    let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
     let (revision, data) = current(&mut tx).await?;
-    let profiles = Profiles::parse(&data.to_string()).map_err(|_| DB)?;
+    let profiles = Profiles::parse(&data.to_string()).map_err(|e| stored(e))?;
     if profiles.mode(&name) != Some(Mode::Auto) || target.version.is_empty() {
         return Err(Status::CONFLICT);
     }
@@ -90,9 +90,9 @@ pub(super) async fn remove(
     .bind(json!(target).to_string())
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| DB)?
+    .map_err(|e| db(e))?
     .ok_or(Status::CONFLICT)?;
-    let platform = serde_json::from_value(json!(platform)).map_err(|_| DB)?;
+    let platform = serde_json::from_value(json!(platform)).map_err(|e| stored(e))?;
     let wanted = profiles
         .desired_for(&name, platform)
         .ok_or(Status::CONFLICT)?;
@@ -147,9 +147,9 @@ pub(super) async fn remove(
     .bind(revision)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| DB)?
+    .map_err(|e| db(e))?
     .ok_or(Status::CONFLICT)?;
-    tx.commit().await.map_err(|_| DB)?;
+    tx.commit().await.map_err(|e| db(e))?;
     f.changes.send_replace(());
     Ok(Json(id))
 }
@@ -169,7 +169,7 @@ pub(super) async fn claim(
     h: HeaderMap,
     Json(p): Json<Poll>,
 ) -> Api<Json<Value>> {
-    let mut tx = f.pool.begin().await.map_err(|_| DB)?;
+    let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
     if p.agent_version.as_ref().is_some_and(|v| {
         v.is_empty()
             || v.len() > 64
@@ -195,7 +195,7 @@ pub(super) async fn claim(
     .bind(updates::TARGET)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| DB)?
+    .map_err(|e| db(e))?
     .ok_or(DENIED)?;
     // Bit 0 wakes a newly opted-in agent once its first waiting report makes
     // it eligible. Bit 1 releases waiting peers only after canary confirmation.
@@ -214,7 +214,7 @@ pub(super) async fn claim(
         .bind(capable)
         .execute(&mut *tx)
         .await
-        .map_err(|_| DB)?
+        .map_err(|e| db(e))?
         .rows_affected()
             > 0;
     let claimed: Option<(i64, Option<String>)> = sqlx::query_as(
@@ -230,13 +230,13 @@ pub(super) async fn claim(
     .bind(revision)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| DB)?;
+    .map_err(|e| db(e))?;
     let (mut id, removal) = claimed.unzip();
     let removal = removal
         .flatten()
         .map(|s| serde_json::from_str(&s))
         .transpose()
-        .map_err(|_| DB)?;
+        .map_err(|e| stored(e))?;
     // A rollout must not wait for the full inventory interval. Wake once per
     // eligible target; the actual claim still rechecks mode, window and wave.
     let wake: Option<i64> = if p.scheduled
@@ -257,7 +257,7 @@ pub(super) async fn claim(
         .bind(bearer(&h)?.as_slice())
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| DB)?
+        .map_err(|e| db(e))?
     } else {
         None
     };
@@ -271,7 +271,7 @@ pub(super) async fn claim(
         .bind(if p.scheduled { "scheduled" } else { "cli" })
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| DB)?;
+        .map_err(|e| db(e))?;
     }
     // A failed early scan must neither repeat on every poll nor delay the normal retry.
     if id.is_some() {
@@ -281,7 +281,7 @@ pub(super) async fn claim(
                 .bind(&name)
                 .execute(&mut *tx)
                 .await
-                .map_err(|_| DB)?;
+                .map_err(|e| db(e))?;
         }
         sqlx::query(
             "UPDATE device_access SET attempted_version=$2, version_attempt_at=now(),
@@ -292,9 +292,9 @@ pub(super) async fn claim(
         .bind(early)
         .execute(&mut *tx)
         .await
-        .map_err(|_| DB)?;
+        .map_err(|e| db(e))?;
     }
-    tx.commit().await.map_err(|_| DB)?;
+    tx.commit().await.map_err(|e| db(e))?;
     if id.is_some() || capability_changed {
         f.changes.send_replace(());
     }
@@ -334,7 +334,7 @@ pub(super) async fn finish(
     .bind(result)
     .execute(&mut *conn)
     .await
-    .map_err(|_| DB)?;
+    .map_err(|e| db(e))?;
     if changed.rows_affected() == 1 {
         return Ok(true);
     }
@@ -347,7 +347,7 @@ pub(super) async fn finish(
     .bind(result)
     .fetch_optional(conn)
     .await
-    .map_err(|_| DB)?
+    .map_err(|e| db(e))?
     .ok_or(Status::CONFLICT)?;
     Ok(false)
 }
@@ -364,13 +364,13 @@ pub(super) async fn fail(
     h: HeaderMap,
     Json(r): Json<Failure>,
 ) -> Api<Status> {
-    let mut tx = f.pool.begin().await.map_err(|_| DB)?;
+    let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
     sqlx::query("SELECT name FROM device_access WHERE name=$1 AND token_hash=$2 FOR UPDATE")
         .bind(&name)
         .bind(bearer(&h)?.as_slice())
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|_| DB)?
+        .map_err(|e| db(e))?
         .ok_or(DENIED)?;
     if !matches!(
         r.reason.as_str(),
@@ -381,7 +381,7 @@ pub(super) async fn fail(
     if finish(&mut tx, &name, r.operation_id, &r.reason).await? {
         updates::observe(&mut tx, &name, None, None, true).await?;
     }
-    tx.commit().await.map_err(|_| DB)?;
+    tx.commit().await.map_err(|e| db(e))?;
     f.changes.send_replace(());
     Ok(Status::NO_CONTENT)
 }
@@ -407,7 +407,7 @@ pub(super) async fn metrics(State(pool): State<PgPool>) -> Api<impl IntoResponse
     )
     .fetch_all(&pool)
     .await
-    .map_err(|_| DB)?;
+    .map_err(|e| db(e))?;
     let mut text = String::new();
     for (metric, kind) in [
         ("last_report_timestamp_seconds", "gauge"),

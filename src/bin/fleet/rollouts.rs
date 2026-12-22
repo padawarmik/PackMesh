@@ -10,17 +10,22 @@ pub(super) struct Schedule {
 
 // Serialize dispatch with outcomes and profile changes, including across replicas.
 async fn locked(f: &Fleet) -> Api<sqlx::Transaction<'_, sqlx::Postgres>> {
-    let mut tx = f.pool.begin().await.map_err(|_| DB)?;
+    let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
     sqlx::query("SELECT pg_advisory_xact_lock('profile_revisions'::regclass::bigint)")
         .execute(&mut *tx)
         .await
-        .map_err(|_| DB)?;
+        .map_err(|e| db(e))?;
     Ok(tx)
 }
 
-pub(super) async fn schedule(State(f): State<Fleet>, Json(s): Json<Schedule>) -> Api<Json<Value>> {
+pub(super) async fn schedule(
+    State(f): State<Fleet>,
+    axum::Extension(user): axum::Extension<oidc::User>,
+    Json(s): Json<Schedule>,
+) -> Api<Json<Value>> {
     let mut tx = locked(&f).await?;
-    let profiles = Profiles::parse(&current(&mut tx).await?.1.to_string()).map_err(|_| DB)?;
+    let profiles =
+        Profiles::parse(&current(&mut tx).await?.1.to_string()).map_err(|e| stored(e))?;
     let mut seen = std::collections::HashSet::new();
     if s.devices.is_empty()
         || s.devices.len() > 256
@@ -38,21 +43,21 @@ pub(super) async fn schedule(State(f): State<Fleet>, Json(s): Json<Schedule>) ->
             .bind(s.ends)
             .fetch_one(&mut *tx)
             .await
-            .map_err(|_| DB)?;
+            .map_err(|e| db(e))?;
     if !valid {
         return Err(INVALID);
     }
     let busy: bool = sqlx::query_scalar("SELECT EXISTS (
         SELECT rollout FROM rollout_targets WHERE ends > extract(epoch FROM clock_timestamp())
         GROUP BY rollout HAVING bool_or(state='running') OR (bool_or(state='pending') AND NOT bool_or(state='failed')))")
-        .fetch_one(&mut *tx).await.map_err(|_| DB)?;
+        .fetch_one(&mut *tx).await.map_err(|e| db(e))?;
     if busy {
         return Err(Status::CONFLICT);
     }
     let id: i64 = sqlx::query_scalar("SELECT nextval('rollout_id')")
         .fetch_one(&mut *tx)
         .await
-        .map_err(|_| DB)?;
+        .map_err(|e| db(e))?;
     let rows = sqlx::query(
         "INSERT INTO rollout_targets (rollout,starts,ends,wave,name,enrollment)
         SELECT $1,$2,$3,CASE WHEN pos=1 THEN 1 WHEN pos<=4 THEN 2 ELSE 3 END,d.name,d.token_hash
@@ -65,11 +70,13 @@ pub(super) async fn schedule(State(f): State<Fleet>, Json(s): Json<Schedule>) ->
     .bind(&s.devices)
     .execute(&mut *tx)
     .await
-    .map_err(|_| DB)?;
+    .map_err(|e| db(e))?;
     if rows.rows_affected() != s.devices.len() as u64 {
         return Err(INVALID);
     }
-    tx.commit().await.map_err(|_| DB)?;
+    operations::record(&mut tx, &user.subject, &format!("rollout #{id}"), None).await?;
+    tx.commit().await.map_err(|e| db(e))?;
+    f.changes.send_replace(());
     Ok(Json(json!({"id":id})))
 }
 
@@ -84,7 +91,7 @@ pub(super) async fn list(State(f): State<Fleet>) -> Api<Json<Value>> {
     )
     .fetch_all(&f.pool)
     .await
-    .map_err(|_| DB)?;
+    .map_err(|e| db(e))?;
     Ok(Json(Value::Array(
         rows.into_iter()
             .map(|(id, starts, ends, count, done)| {
@@ -109,8 +116,8 @@ pub(super) async fn report(State(f): State<Fleet>, Path(id): Path<i64>) -> Api<J
         'waves',json_agg(json_build_object('wave',wave,'final',final,'devices',devices) ORDER BY wave))::text
         FROM waves GROUP BY starts,ends",
     )
-        .bind(id).fetch_optional(&f.pool).await.map_err(|_|DB)?.ok_or(Status::NOT_FOUND)?;
-    Ok(Json(serde_json::from_str(&text).map_err(|_| DB)?))
+        .bind(id).fetch_optional(&f.pool).await.map_err(|e| db(e))?.ok_or(Status::NOT_FOUND)?;
+    Ok(Json(serde_json::from_str(&text).map_err(|e| stored(e))?))
 }
 
 pub(super) async fn claim(
@@ -127,11 +134,12 @@ pub(super) async fn claim(
     .bind(hash.as_slice())
     .fetch_one(&mut *tx)
     .await
-    .map_err(|_| DB)?;
+    .map_err(|e| db(e))?;
     if !paired || requested_platform(&h)? == Platform::Windows {
         return Err(DENIED);
     }
-    let profiles = Profiles::parse(&current(&mut tx).await?.1.to_string()).map_err(|_| DB)?;
+    let profiles =
+        Profiles::parse(&current(&mut tx).await?.1.to_string()).map_err(|e| stored(e))?;
     if profiles.mode(&name) != Some(Mode::Auto) {
         return Err(DENIED);
     }
@@ -144,8 +152,8 @@ pub(super) async fn claim(
           (other.state='failed' OR (other.wave<t.wave AND other.state<>'success')))
         RETURNING t.rollout,t.starts,t.ends",
     )
-        .bind(&name).bind(hash.as_slice()).fetch_optional(&mut *tx).await.map_err(|_|DB)?;
-    tx.commit().await.map_err(|_| DB)?;
+        .bind(&name).bind(hash.as_slice()).fetch_optional(&mut *tx).await.map_err(|e| db(e))?;
+    tx.commit().await.map_err(|e| db(e))?;
     Ok(Json(
         job.map(|(id, starts, ends)| {
             let mut job = json!({"id":id,"starts":starts,"ends":ends});
@@ -185,10 +193,10 @@ pub(super) async fn finish(
         AND d.platform IS DISTINCT FROM 'windows' AND t.rollout=$3 AND t.state='running' AND t.ends>extract(epoch FROM statement_timestamp())",
     )
         .bind(name).bind(hash.as_slice()).bind(id).bind(if result.success {"success"} else {"failed"}).bind(result.snapshot)
-        .execute(&mut *tx).await.map_err(|_|DB)?;
+        .execute(&mut *tx).await.map_err(|e| db(e))?;
     if rows.rows_affected() != 1 {
         return Err(Status::CONFLICT);
     }
-    tx.commit().await.map_err(|_| DB)?;
+    tx.commit().await.map_err(|e| db(e))?;
     Ok(Status::NO_CONTENT)
 }

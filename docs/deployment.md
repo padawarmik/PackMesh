@@ -122,7 +122,9 @@ The default image is deliberately non-resolvable. Each new pod runs `migrate`
 as an init container with only `DATABASE_URL`. Failure blocks startup; inspect
 `kubectl -n packmesh logs deployment/packmesh -c migrate` before retrying.
 Keep one replica: sessions are in memory. `Recreate` upgrades cause downtime
-and sign everyone out. Back up the
+and sign everyone out. On SIGTERM the server finishes open requests for up to
+5 seconds, then exits. Storage failures return 503 and log the source location
+with an SQLSTATE or error kind, never connection settings or row values. Back up the
 database first: rolling back the image does not undo migrations. Restart the
 Deployment after changing any Secret value (including the allowlist); environment variables are read at start.
 

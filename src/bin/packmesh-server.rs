@@ -8,9 +8,13 @@ use axum::{
 use packmesh::{Packages, Profiles};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::{env, error::Error, fs, sync::Arc};
-use tokio::net::TcpListener;
+use tokio::{
+    net::TcpListener,
+    signal::unix::{SignalKind, signal},
+};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+const DRAIN: std::time::Duration = std::time::Duration::from_secs(5);
 
 async fn database() -> Result<PgPool> {
     let url = env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is required")?;
@@ -45,8 +49,33 @@ async fn file_preview(profiles: Profiles, port: u16) -> Result<()> {
 async fn listen(app: Router, bind: std::net::IpAddr, port: u16) -> Result<()> {
     let listener = TcpListener::bind((bind, port)).await?;
     println!("{}", listener.local_addr()?);
-    axum::serve(listener, app).await?;
-    Ok(())
+    // PID 1 in a container has no default SIGTERM action.
+    let mut term = signal(SignalKind::terminate())?;
+    run(listener, app, async move {
+        term.recv().await;
+    })
+    .await
+}
+
+async fn run(
+    listener: TcpListener,
+    app: Router,
+    stop: impl Future<Output = ()> + Send + 'static,
+) -> Result<()> {
+    let (stopping, stopped) = tokio::sync::oneshot::channel();
+    let server = axum::serve(listener, app).with_graceful_shutdown(async move {
+        stop.await;
+        let _ = stopping.send(());
+    });
+    // Let requests finish, but dashboard event streams never end on their own.
+    let deadline = async {
+        let _ = stopped.await;
+        tokio::time::sleep(DRAIN).await;
+    };
+    tokio::select! {
+        res = server.into_future() => Ok(res?),
+        () = deadline => Ok(()),
+    }
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -91,4 +120,33 @@ async fn main() -> Result<()> {
         _ => return Err(USAGE.into()),
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn open_streams_do_not_block_shutdown() {
+    use tokio::io::AsyncWriteExt;
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let entered = Arc::new(std::sync::Mutex::new(Some(entered)));
+    let app = Router::new().route(
+        "/",
+        get(move || async move {
+            let _ = entered.lock().unwrap().take().unwrap().send(());
+            std::future::pending::<()>().await
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut client = tokio::net::TcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    client
+        .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await
+        .unwrap();
+    let server = run(listener, app, async {
+        started.await.unwrap();
+    });
+    tokio::time::timeout(DRAIN * 2, server)
+        .await
+        .expect("shutdown must be bounded")
+        .unwrap();
 }
