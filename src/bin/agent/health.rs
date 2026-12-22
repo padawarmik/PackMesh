@@ -46,13 +46,62 @@ fn updates(status: i32, text: &str) -> Option<BTreeMap<String, (&str, &str)>> {
     Some(result)
 }
 
+// arch-audit filters JSON groups to affected installed packages. Its text
+// formats instead merge severity and fixed versions across unrelated CVEs.
+#[derive(serde::Deserialize)]
+struct AuditGroup<'a> {
+    #[serde(borrow)]
+    packages: Vec<&'a str>,
+    #[serde(default)]
+    issues: Vec<&'a str>,
+    severity: Option<&'a str>,
+    fixed: Option<&'a str>,
+}
+
+fn valid_cve(id: &str) -> bool {
+    let Some((year, number)) = id.strip_prefix("CVE-").and_then(|s| s.split_once('-')) else {
+        return false;
+    };
+    year.len() == 4
+        && (4..=16).contains(&number.len())
+        && year
+            .bytes()
+            .chain(number.bytes())
+            .all(|b| b.is_ascii_digit())
+}
+
+type Findings<'a> = BTreeMap<&'a str, BTreeSet<(&'a str, &'a str, Option<&'a str>)>>;
+
+fn findings(text: &str) -> Option<Findings<'_>> {
+    let groups: Vec<AuditGroup> = serde_json::from_str(text).ok()?;
+    let mut result = Findings::new();
+    for group in groups {
+        let severity = group
+            .severity
+            .filter(|s| matches!(*s, "Critical" | "High" | "Medium" | "Low"))
+            .unwrap_or("Unknown");
+        let fixed = group
+            .fixed
+            .filter(|s| !s.is_empty() && s.len() <= 256 && s.bytes().all(|b| b.is_ascii_graphic()));
+        for name in group.packages {
+            let entries = result.entry(name).or_default();
+            for &cve in &group.issues {
+                if valid_cve(cve) {
+                    entries.insert((cve, severity, fixed));
+                }
+            }
+        }
+    }
+    Some(result)
+}
+
 fn annotate(
     system: &mut Value,
     rows: &mut [Value],
     pending: Option<BTreeMap<String, (&str, &str)>>,
     audit: Option<&str>,
 ) {
-    let vulnerable: Option<BTreeSet<_>> = audit.map(|text| text.lines().collect());
+    let vulnerable = audit.and_then(findings);
     let mut update_count = 0;
     let mut vulnerable_count = 0;
     for row in rows {
@@ -60,15 +109,20 @@ fn annotate(
             continue;
         }
         let name = row["name"].as_str().unwrap();
-        let affected = vulnerable.as_ref().is_some_and(|set| set.contains(name));
+        let affected = vulnerable.as_ref().and_then(|map| map.get(name));
         if let Some((old, new)) = pending.as_ref().and_then(|map| map.get(name))
             && row["version"] == *old
         {
             row["update"] = json!(new);
             update_count += 1;
         }
-        if affected {
+        if let Some(entries) = affected {
             row["vulnerable"] = json!(true);
+            if !entries.is_empty() {
+                row["advisories"] = Value::Array(entries.iter().map(|(cve,severity,fixed)| {
+                    json!({"cve":cve,"severity":severity,"fixed":fixed})
+                }).collect());
+            }
             vulnerable_count += 1;
         }
     }
@@ -105,9 +159,100 @@ fn apt_updates<'a>(native: &str, text: &'a str) -> Option<BTreeMap<String, (&'a 
     Some(pending)
 }
 
-pub(super) fn apt(report: &mut Value) {
+// Only the selected upgrade itself can establish a security origin. A newer
+// regular update may supersede a security build; this is not a CVE audit.
+const APT_SECURITY: &str = r#"
+import json, sys
+try:
+    import apt
+except ModuleNotFoundError:
+    sys.exit(77)
+
+def security(o):
+    return o.trusted and (
+        (o.origin == 'Debian' and o.label == 'Debian-Security') or
+        (o.origin == 'Ubuntu' and o.label == 'Ubuntu' and o.archive.endswith('-security')))
+
+rows = []
+for pkg in apt.Cache(memonly=True):
+    if not pkg.is_upgradable:
+        continue
+    candidate = pkg.candidate
+    if any(security(o) for o in candidate.origins):
+        rows.append([pkg.shortname, candidate.architecture, pkg.installed.version, candidate.version])
+        if len(rows) == 512:
+            break
+print(json.dumps(rows))
+"#;
+
+fn apt_security(native: &str, inventory: &[Value], code: i32, stdout: &[u8]) -> Value {
+    match code {
+        77 | 127 => return json!({"source":"apt","status":"unsupported","patches":[]}),
+        0 => (),
+        _ => return apt_security_error(),
+    }
+    let Ok(rows) = serde_json::from_slice::<Vec<[String; 4]>>(stdout) else {
+        return apt_security_error();
+    };
+    let installed: BTreeMap<_, _> = inventory
+        .iter()
+        .filter(|row| row["source"] == "apt")
+        .filter_map(|row| Some((row["name"].as_str()?, row["version"].as_str()?)))
+        .collect();
+    let mut patches = Vec::new();
+    for [package, arch, old, fixed] in rows.into_iter().take(512) {
+        let Some(name) = super::inventory::apt_name(native, &package, &arch) else {
+            return apt_security_error();
+        };
+        if name.len() > 256
+            || fixed.is_empty()
+            || fixed.len() > 256
+            || !fixed.bytes().all(|b| b.is_ascii_graphic())
+        {
+            return apt_security_error();
+        }
+        if installed.get(name.as_str()).copied() == Some(old.as_str()) {
+            patches.push(json!({"name":name,"fixed":fixed}));
+        }
+    }
+    json!({"source":"apt","status":"partial","patches":patches})
+}
+
+fn apt_security_error() -> Value {
+    json!({"source":"apt","status":"error","patches":[]})
+}
+
+fn report_apt_security(
+    report: &mut Value,
+    enabled: bool,
+    probe: impl FnOnce(&[Value]) -> Option<Value>,
+) {
+    if enabled {
+        report["system"]["security"] = report["inventory"]
+            .as_array()
+            .and_then(|rows| probe(rows))
+            .unwrap_or_else(apt_security_error);
+    }
+}
+
+pub(super) fn apt(report: &mut Value, security_reports: bool) {
     // Use existing lists only. Disable on-disk cache generation even when run as root.
-    let Ok(native) = super::inventory::native_arch() else {
+    let native = super::inventory::native_arch();
+    report_apt_security(report, security_reports, |inventory| {
+        let arch = native.as_ref().ok()?;
+        let output = super::inventory::bounded("60", "/usr/bin/python3")
+            .args(["-IB", "-c", APT_SECURITY])
+            .env_remove("APT_CONFIG")
+            .output()
+            .ok()?;
+        Some(apt_security(
+            arch,
+            inventory,
+            output.status.code()?,
+            &output.stdout,
+        ))
+    });
+    let Ok(native) = native else {
         return;
     };
     let Ok(output) = Command::new("timeout")
@@ -158,7 +303,7 @@ pub(super) fn collect(report: &mut Value) {
         .as_ref()
         .and_then(|out| updates(out.status.code()?, std::str::from_utf8(&out.stdout).ok()?));
     let audit = Command::new("timeout")
-        .args(["-k", "5", "20", "arch-audit", "-qq", "--color", "never"])
+        .args(["-k", "5", "20", "arch-audit", "--json"])
         .output()
         .ok()
         .filter(|out| out.status.success())
@@ -190,6 +335,88 @@ fn check_updates() -> Option<std::process::Output> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn apt_security_only_trusted_vendor_candidates() {
+        // Never import the host's apt bindings or open a real package cache.
+        let fixtures = r#"
+import sys
+from types import SimpleNamespace as Obj
+def pkg(name, vendor, label, suite, trusted=True, upgrade=True):
+    origin = Obj(origin=vendor, label=label, archive=suite, trusted=trusted)
+    candidate = Obj(version='2', origins=[origin], architecture='i386')
+    return Obj(shortname=name, installed=Obj(version='1'), candidate=candidate, is_upgradable=upgrade)
+packages = [pkg('libc6', 'Debian', 'Debian-Security', 'stable-security'),
+            pkg('bash', 'Ubuntu', 'Ubuntu', 'noble-security'),
+            pkg('regular', 'Ubuntu', 'Ubuntu', 'noble-updates'),
+            pkg('third', 'PPA', 'Debian-Security', 'stable-security'),
+            pkg('untrusted', 'Ubuntu', 'Ubuntu', 'noble-security', False),
+            pkg('current', 'Debian', 'Debian-Security', 'stable-security', upgrade=False)]
+sys.modules['apt'] = Obj(Cache=lambda memonly: packages if memonly else sys.exit(1))
+"#;
+        let output = Command::new("/usr/bin/python3")
+            .args(["-IB", "-c", &format!("{fixtures}\n{APT_SECURITY}")])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            json!([["libc6", "i386", "1", "2"], ["bash", "i386", "1", "2"]])
+        );
+    }
+    #[test]
+    fn apt_security_is_bounded_and_matches_inventory() {
+        let rows: Vec<_> = (0..513)
+            .map(|i| json!([format!("lib{i}"), "i386", "1", "2"]))
+            .collect();
+        let inventory: Vec<_> = (0..513)
+            .map(|i| json!({"source":"apt","name":format!("lib{i}:i386"),"version":"1"}))
+            .collect();
+        let check = |code, text: &str| apt_security("amd64", &inventory, code, text.as_bytes());
+        let report = check(0, &json!(rows).to_string());
+        assert_eq!(report["status"], "partial");
+        assert_eq!(report["source"], "apt");
+        assert_eq!(report["patches"].as_array().unwrap().len(), 512);
+        assert_eq!(
+            report["patches"][0],
+            json!({"name":"lib0:i386","fixed":"2"})
+        );
+        for text in [
+            "[]",
+            r#"[["lib0","amd64","1","2"],["lib1","i386","0","2"]]"#,
+        ] {
+            assert_eq!(
+                check(0, text),
+                json!({"source":"apt","status":"partial","patches":[]})
+            );
+        }
+        for text in [
+            "",
+            "broken",
+            r#"[["lib0","i386","1","bad version"]]"#,
+            &json!([["lib0", "i386", "1", "a".repeat(257)]]).to_string(),
+        ] {
+            assert_eq!(check(0, text)["status"], "error");
+        }
+        assert_eq!(check(124, "[]")["status"], "error");
+        assert_eq!(check(77, "")["status"], "unsupported");
+    }
+
+    #[test]
+    fn apt_security_is_opt_in_and_failure_does_not_claim_zero() {
+        let mut report = json!({"system":{},"inventory":[]});
+        report_apt_security(&mut report, false, |_| panic!("unexpected probe"));
+        assert_eq!(report["system"], json!({}));
+        report_apt_security(&mut report, true, |_| None);
+        assert_eq!(
+            report["system"]["security"],
+            json!({"source":"apt","status":"error","patches":[]})
+        );
+    }
+
     #[test]
     fn cached_apt_updates_require_matching_version_and_architecture() {
         let text = "Listing...\nlibc6/stable,stable-security 2.37 i386 [upgradable from: 2.36]\n\
@@ -225,6 +452,24 @@ mod tests {
         );
     }
     #[test]
+    fn audit_distinguishes_unavailable_clean_and_incomplete_findings() {
+        let check = |audit| {
+            let mut rows = [json!({"source":"foreign","name":"git"})];
+            let mut system = json!({});
+            annotate(&mut system, &mut rows, None, audit);
+            (system, rows[0].clone())
+        };
+        for audit in [None, Some(""), Some("[{}]"), Some("broken")] {
+            assert_eq!(check(audit).0, json!({}));
+        }
+        assert_eq!(check(Some("[]")).0, json!({"vulnerable_packages":0}));
+        let (system, row) = check(Some(r#"[{"packages":["git"],"issues":["not-a-cve"]}]"#));
+        assert_eq!(system, json!({"vulnerable_packages":1}));
+        assert_eq!(row["vulnerable"], true);
+        assert!(row.get("advisories").is_none());
+    }
+
+    #[test]
     fn errors_are_not_zero_and_findings_are_unique() {
         assert!(updates(1, "").is_none());
         assert!(updates(0, "broken").is_none());
@@ -238,11 +483,24 @@ mod tests {
             &mut system,
             &mut rows,
             updates(0, "git 1 -> 2\n"),
-            Some("git\ngit\n"),
+            Some(
+                r#"[
+                {"packages":["git"],"issues":["CVE-2025-1234","CVE-2025-1234"],"severity":"High","fixed":"1:2-1"},
+                {"packages":["git","other"],"issues":["CVE-2025-54321"],"fixed":null}
+            ]"#,
+            ),
         );
         assert_eq!(system, json!({"pending_updates":1,"vulnerable_packages":1}));
         assert_eq!(rows[0]["update"], "2");
         assert_eq!(rows[0]["vulnerable"], true);
+        assert_eq!(
+            rows[0]["advisories"],
+            json!([
+                {"cve":"CVE-2025-1234","severity":"High","fixed":"1:2-1"},
+                {"cve":"CVE-2025-54321","severity":"Unknown","fixed":null}
+            ])
+        );
         assert!(rows[1]["vulnerable"].is_null());
+        assert!(rows[1]["advisories"].is_null());
     }
 }

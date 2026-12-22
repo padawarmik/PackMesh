@@ -486,11 +486,28 @@ async fn sync(
         }
     }
     report["inventory"] = rows;
-    if report["system"].is_object() && run.report_health {
-        if plan.platform.is_apt() {
-            health::apt(&mut report);
-        } else {
-            health::collect(&mut report);
+    if report["system"].is_object() {
+        let extended = plan.protocol == Some(1) && plan.security_reports;
+        let apt = plan.platform.is_apt();
+        if run.report_health {
+            if apt {
+                health::apt(&mut report, extended);
+            } else {
+                health::collect(&mut report);
+                if !extended {
+                    strip_security_details(&mut report);
+                }
+            }
+        }
+        if extended
+            && report["system"]["security"].is_null()
+            && report["system"]["vulnerable_packages"].is_null()
+        {
+            report["system"]["security"] = json!({
+                "source": if apt { "apt" } else { "arch_audit" },
+                "status": if run.report_health { "error" } else { "disabled" },
+                "patches": []
+            });
         }
     }
     // A replacement is not a successful canary until the new binary reports.
@@ -503,10 +520,7 @@ async fn sync(
     }
     run.failure = "report_failed";
     const MAX_REPORT_BYTES: usize = 8 * 1024 * 1024;
-    let body = serde_json::to_vec(&report)?;
-    if body.len() > MAX_REPORT_BYTES {
-        return Err("inventory report too large (maximum 8 MiB)".into());
-    }
+    let body = report_body(report, MAX_REPORT_BYTES)?;
     let status = client
         .post(format!("{endpoint}/report"))
         .header("X-PackMesh-Platform", platform()?.as_str())
@@ -523,8 +537,74 @@ async fn sync(
     result
 }
 
+fn strip_security_details(report: &mut serde_json::Value) {
+    if let Some(system) = report.get_mut("system").and_then(|s| s.as_object_mut()) {
+        system.remove("security");
+    }
+    if let Some(items) = report["inventory"].as_array_mut() {
+        for item in items {
+            if let Some(fields) = item.as_object_mut() {
+                fields.remove("advisories");
+            }
+        }
+    }
+}
+
+fn report_body(mut report: serde_json::Value, limit: usize) -> Result<Vec<u8>> {
+    let mut body = serde_json::to_vec(&report)?;
+    if body.len() > limit {
+        strip_security_details(&mut report);
+        body.clear();
+        serde_json::to_writer(&mut body, &report)?;
+    }
+    if body.len() > limit {
+        return Err("inventory report too large (maximum 8 MiB)".into());
+    }
+    Ok(body)
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    fn check_boundary(base: serde_json::Value, extended: serde_json::Value) {
+        let required = serde_json::to_vec(&base).unwrap();
+        let full = serde_json::to_vec(&extended).unwrap();
+        assert_eq!(report_body(extended.clone(), full.len()).unwrap(), full);
+        assert!(report_body(extended.clone(), required.len() - 1).is_err());
+        assert_eq!(report_body(extended, required.len()).unwrap(), required);
+    }
+
+    #[test]
+    fn apt_security_is_optional_at_the_report_limit() {
+        let base = json!({"system":{"pending_updates":1},"inventory":[{"name":"curl"}]});
+        let mut extended = base.clone();
+        extended["system"]["security"] = json!({"source":"apt","status":"ok","patches":[]});
+        check_boundary(base, extended);
+    }
+
+    #[test]
+    fn arch_advisories_are_optional_but_vulnerability_flags_are_not() {
+        let base = json!({"system":{"vulnerable_packages":1},"inventory":[
+            {"name":"curl","vulnerable":true}, {"name":"git"}
+        ]});
+        let mut extended = base.clone();
+        extended["inventory"][0]["advisories"] = json!([{"cve":"CVE-2025-1234"}]);
+        check_boundary(base, extended);
+    }
+
+    #[test]
+    fn oversized_mandatory_inventory_is_rejected_without_system_summary() {
+        let report = json!({"inventory":[{"name":"curl"}]});
+        let size = serde_json::to_vec(&report).unwrap().len();
+        assert!(report_body(report, size - 1).is_err());
+    }
+}
+
 #[derive(Deserialize)]
 struct Plan {
+    #[serde(default)]
+    security_reports: bool,
     #[serde(default)]
     platform: Platform,
     protocol: Option<u64>,

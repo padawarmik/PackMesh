@@ -32,11 +32,12 @@ const [, , origin, home] = process.argv;
       const laptop = page.locator(".card").filter({ hasText: "laptop" });
       await laptop.click();
       const dialog = page.locator("dialog[open]");
-      await dialog.locator("h2").click();
-      assert(await dialog.isVisible());
-      await page.mouse.click(2, 2);
-      await dialog.waitFor({ state: "detached" });
-      await laptop.click();
+      const title = page.getByRole("heading", { name: "laptop", exact: true });
+      await title.waitFor();
+      assert.equal(new URL(page.url()).hash, "#device/laptop");
+      assert.equal(await dialog.count(), 0);
+      await page.reload();
+      await title.waitFor();
       const sync = page.getByText("Synchronizuj teraz", { exact: true });
       for (const control of [
         sync,
@@ -95,9 +96,13 @@ const [, , origin, home] = process.argv;
         await page.getByText("Skopiowano").waitFor();
         const installer = await page.evaluate(() => navigator.clipboard.readText());
         assert(installer === '(installer=$(mktemp) || exit 1; trap \'rm -f -- "$installer"\' EXIT; curl -fsSLo "$installer" --proto \'=https\' --proto-redir \'=https\' https://github.com/padawarmik/PackMesh/releases/latest/download/install.sh && bash "$installer" ' + `'${origin}' 'laptop')`);
-        assert.equal(await page.getByText("Kopiuj polecenie").count(), 0);
+        assert.equal(await dialog.getByText("Kopiuj polecenie").count(), 0);
+        await dialog.getByRole("button", { name: "Zamknij", exact: true }).click();
+        await title.waitFor();
+        assert.equal(await draft.inputValue(), "nano");
       }
-      await page.getByRole("button", { name: "Zamknij", exact: true }).click();
+      await page.getByRole("button", { name: "Wróć do przeglądu" }).click();
+      await laptop.waitFor();
       await page.locator('nav [aria-label="Aktualizacje"]').click();
       await page.getByText("Ostatnie aktualizacje").waitFor();
       assert.equal(await page.getByText("Aktualizuj teraz", {exact: true}).count(), viewer ? 0 : 1);

@@ -1,0 +1,70 @@
+// Exercise the built dashboard with isolated reports, without contacting any hosts.
+const { chromium } = require("playwright-core");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    page.setDefaultTimeout(5000);
+    const devices = ["lab", "old", "unknown", "clean"].map((name, i) => ({
+      name, platform: "arch", paired: true, connection: "online", last_seen: 100,
+      missing: [], operation: null, system: { os: "Arch", kernel: "linux", vulnerable_packages: [1, 1, undefined, 0][i] },
+    }));
+    for (const [platform, status, patches] of [
+      ["windows", "partial", [{name: "KB1234567", cves: ["CVE-2025-1234"], severity: "Critical"}]],
+      ["debian", "partial", [{name: "libexample", fixed: "1.1-1"}]],
+      ["ubuntu", "error", []],
+    ]) devices.push({...devices[0], name: platform, platform, system: {security: {
+      source: platform === "windows" ? "windows_update" : "apt", status, patches,
+    }}});
+    const fleet = { admin: false, user: "viewer", devices, revision: 1, history: [], operations: [],
+      profiles: { groups: {}, devices: Object.fromEntries(devices.map(d => [d.name, {groups: []}])) } };
+    const calls = [];
+    await page.route("**/*", route => {
+      const url = new URL(route.request().url()).pathname;
+      if (url === "/v1/admin/state") return route.fulfill({ json: fleet });
+      if (url.endsWith("/inventory")) {
+        const name = url.split("/").at(-2);
+        calls.push(name);
+        const advisories = name === "lab" ? [{ cve: "CVE-2023-0433", severity: "High", fixed: "9.0.1225-1" }] : undefined;
+        return route.fulfill({ json: { last_seen: 100, inventory: [{ name: "vim", source: "pacman", version: "9.0.1224-1", vulnerable: true, advisories }] } });
+      }
+      if (url === "/" || url.startsWith("/assets/"))
+        return route.fulfill({ path: path.join(__dirname, "../dist", url === "/" ? "index.html" : url) });
+      return route.abort();
+    });
+    await page.goto("http://packmesh.test/#security");
+    await page.getByText("9.0.1225-1").waitFor();
+    assert.deepEqual(calls.sort(), ["lab", "old"]);
+    await page.getByText("KB1234567").waitFor();
+    await page.getByText("libexample").waitFor();
+    await page.getByText("Błąd skanowania").waitFor();
+    assert.equal(await page.locator("tbody tr").count(), 4);
+    await page.getByRole("searchbox").fill("kb123");
+    assert.equal(await page.locator("tbody tr").count(), 1);
+    await page.locator("tbody").getByRole("link", {name: "windows"}).click();
+    await page.getByText(/System i pakiety/).click();
+    await page.getByText("Poprawki bezpieczeństwa", {exact: true}).waitFor();
+    await page.goBack();
+    await page.getByText("9.0.1225-1").waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.getByLabel("Poziom zagrożenia").selectOption("High");
+    assert.equal(await page.locator("tbody tr").count(), 1);
+    await page.getByLabel("Język").selectOption("en");
+    await page.getByRole("searchbox").fill("old");
+    await page.getByText("No matching details.").waitFor();
+    await page.getByRole("searchbox").fill("cve-2023");
+    await page.getByRole("link", { name: "lab", exact: true }).click();
+    await page.locator("main h1").filter({hasText: /^lab$/}).waitFor();
+    await page.reload();
+    await page.locator("main h1").filter({hasText: /^lab$/}).waitFor();
+    assert.equal(await page.locator("dialog[open]").count(), 0);
+    await page.goBack();
+    await page.getByText("9.0.1225-1").waitFor();
+    console.log("Security: coverage, legacy, filters, PL/EN, mobile, device links, reload and back passed");
+  } finally {
+    await browser.close();
+  }
+})();

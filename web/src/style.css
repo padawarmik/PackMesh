@@ -638,8 +638,20 @@ hr {
   width: fit-content;
   max-width: 100%;
 }
-dialog:has(.inventory) {
-  width: min(820px, 94%);
+.device-page.box {
+  width: 100%;
+  padding: clamp(14px, 3vw, 28px);
+}
+.device-page p {
+  margin: 12px 0;
+}
+.device-page .device-tabs {
+  margin-top: 0;
+}
+.device-back {
+  padding-left: 0;
+  margin-bottom: 8px;
+  color: var(--muted);
 }
 .inventory input[type="checkbox"] {
   accent-color: var(--mint);
@@ -753,7 +765,7 @@ summary {
 details {
   margin: 12px 0;
 }
-dialog .mode {
+:is(dialog, .device-page) .mode {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -892,6 +904,8 @@ input::placeholder {
   }
   nav {
     padding-inline: 6px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 0;
   }
   nav button {
@@ -1004,7 +1018,7 @@ input::placeholder {
     padding: 16px;
     max-height: 96dvh;
   }
-  dialog button {
+  :is(dialog, .device-page) button {
     min-height: 40px;
     padding-inline: 8px;
   }

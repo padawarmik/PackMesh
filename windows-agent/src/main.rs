@@ -2,6 +2,7 @@
 #![cfg_attr(not(any(windows, test)), allow(dead_code))]
 
 mod removal;
+mod security;
 #[cfg(test)]
 mod tests;
 use anyhow::{Context, Result, bail, ensure};
@@ -236,6 +237,8 @@ struct Plan {
     operations: bool,
     #[serde(default)]
     removals: bool,
+    #[serde(default)]
+    security_reports: Value,
     auto_update: Option<bool>,
     #[serde(default)]
     rollouts: bool,
