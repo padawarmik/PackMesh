@@ -1,5 +1,7 @@
 import { t, locale } from "./i18n.ts";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { agentStatus, missingTools } from "./agent-status";
+import type { Report } from "./inventory";
 import {
   ArrowRight,
   Monitor,
@@ -81,15 +83,33 @@ function Groups({ groups }: { groups: string[] }) {
     </span>
   );
 }
+type InventoryLoader = (name: string) => Promise<Report>;
+
+function ToolCheck({ device, load }: { device: Device; load: InventoryLoader }) {
+  const [report, setReport] = useState<Report | null>();
+  useEffect(() => {
+    let active = true;
+    load(device.name).then(data => { if (active) setReport(data); }, () => { if (active) setReport(null); });
+    return () => { active = false; };
+  }, [device.name, load]);
+  if (report === undefined) return <div>{t("Sprawdzam spis…", "Checking inventory…")}</div>;
+  const missing = report && missingTools(device, report);
+  if (!missing) return <div>{t("Nie udało się potwierdzić pakietów w spisie.", "Could not verify packages in inventory.")}</div>;
+  return missing.length ? <div>{t("W spisie brakuje pakietów do kontroli", "Check packages missing from inventory")}: <code>{missing.join(", ")}</code></div> : null;
+}
+
 export function DeviceSummary({
   device: d,
   fleet,
+  load,
 }: {
   device: Device;
   fleet: Fleet;
+  load: InventoryLoader;
 }) {
   const profile = fleet.profiles.devices[d.name];
   const system = d.system;
+  const agent = agentStatus(d, fleet.revision);
   return (
     <>
       <div className="summary">
@@ -110,6 +130,12 @@ export function DeviceSummary({
           {d.reported_mode ? modeLabels[d.reported_mode] : t("Brak potwierdzenia", "Not confirmed")}
         </div>
       </div>
+      <section className="package-state agent-status">
+        <strong className={agent.tone}>{t("Stan agenta", "Agent status")} · {agent.label}</strong>
+        {agent.notes.map(note => <div key={note}>{note}</div>)}
+        {agent.checkTools && <ToolCheck key={`${d.name}:${d.last_seen}`} device={d} load={load} />}
+        {d.paired && <a href="#security">{t("Zobacz raporty bezpieczeństwa", "View security reports")} →</a>}
+      </section>
       {d.paired && !d.reported_mode && <p className="amber">{legacyWarning()}</p>}
       <div className="package-state">
         <strong className={tone(d, fleet.revision)}>
@@ -200,6 +226,7 @@ export function Card({
   const reportedMissing = new Set(d.missing.map(packageKey));
   const missing = [...wanted].filter(name => reportedMissing.has(packageKey(name))).length;
   const Badge = !fresh ? CircleHelp : missing ? CircleAlert : CircleCheck;
+  const agent = agentStatus(d, revision);
   return (
     <button className="card" disabled={busy} onClick={onClick}>
       <span className="device">
@@ -212,6 +239,7 @@ export function Card({
             {d.system?.os || (isApt(d.platform) || d.platform === "windows" ? upgradeLabel(d.platform) : "—")}
             {d.agent_version && ` · v${d.agent_version.replace(/^v/, "")}`}
           </small>
+          <small className={agent.tone}>Agent · {agent.label}</small>
         </span>
       </span>
       <span className="connection" title={seen(d)}>

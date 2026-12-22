@@ -140,8 +140,8 @@ main {
   font-weight: 750;
   gap: 8px;
 }
-.brand svg {
-  width: 27px;
+.brand img {
+  width: 30px;
   height: 30px;
 }
 .server-version {
@@ -753,6 +753,15 @@ html:has(dialog[open]) {
   line-height: 1.7;
   background: var(--bg);
 }
+.agent-status {
+  overflow-wrap: anywhere;
+  margin-bottom: 12px;
+}
+.agent-status a {
+  display: inline-block;
+  margin-top: 4px;
+  color: var(--mint);
+}
 .package-state div {
   color: #ced0da;
 }
@@ -899,8 +908,9 @@ input::placeholder {
   .brand {
     font-size: 17px;
   }
-  .brand svg {
-    width: 22px;
+  .brand img {
+    width: 26px;
+    height: 26px;
   }
   nav {
     padding-inline: 6px;
