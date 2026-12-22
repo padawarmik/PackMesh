@@ -5,6 +5,7 @@ import { validate, type Fleet, type Profiles } from "./profiles";
 import {
   compareInstalled,
   removalFilter,
+  unmanagedKeys,
   matchesFilter,
   explicitSelection,
   stage,
@@ -20,7 +21,7 @@ type Props = {
   remove?: (item: Installed) => void;
   publish: (draft: () => Profiles) => void;
 };
-const sources = () => ({
+export const sources = () => ({
   winget: "WinGet",
   choco: "Chocolatey",
   registry: t("Rejestr Windows · tylko odczyt", "Windows registry · read only"),
@@ -30,7 +31,7 @@ const sources = () => ({
   flatpak: t("Flatpak użytkownika", "User Flatpak"),
 });
 
-function useReport(name: string, load: Props["load"], seen?: number | null) {
+function useReport(name: string, load: Props["load"], revision: number, seen?: number | null) {
   const [result, setResult] = useState<{ name: string; report?: Report }>();
   useEffect(() => {
     if (!name) return;
@@ -46,7 +47,7 @@ function useReport(name: string, load: Props["load"], seen?: number | null) {
     return () => {
       active = false;
     };
-  }, [name, load, seen]);
+  }, [name, load, revision, seen]);
   return result?.name === name ? result : undefined;
 }
 function Summary({ name, report }: { name: string; report: Report }) {
@@ -90,8 +91,8 @@ export function Inventory(props: Props) {
   const { name, load, fleet } = props;
   const [peer, setPeer] = useState("");
   const seen = (id: string) => fleet.devices.find((d) => d.name === id)?.last_seen;
-  const first = useReport(name, load, seen(name)),
-    second = useReport(peer, load, seen(peer));
+  const first = useReport(name, load, fleet.revision, seen(name)),
+    second = useReport(peer, load, fleet.revision, seen(peer));
   const others = fleet.devices.filter((d) => d.name !== name && d.paired);
   return (
     <section className="inventory">
@@ -146,6 +147,8 @@ function Packages({
   const [source, setSource] = useState("");
   const [reason, setReason] = useState("");
   const [diff, setDiff] = useState(false);
+  const [outside, setOutside] = useState(false);
+  const unmanaged = useMemo(() => unmanagedKeys(first), [first]);
   const [limit, setLimit] = useState(100);
   const [selection, setSelection] = useState(new Map<string, Installed>());
   const [preset, setPreset] = useState("");
@@ -162,6 +165,7 @@ function Packages({
   const hits = rows.filter(
     row => matchesFilter(row, source, reason) &&
       row.item.name.toLowerCase().includes(needle) &&
+      (!outside || unmanaged.has(row.key)) &&
       (!comparable || !diff || row.difference !== "same"),
   );
   return (
@@ -217,6 +221,16 @@ function Packages({
               <option value="direct">{t("Instalowane jawnie", "Explicitly installed")}</option>
               <option value="dependency">{t("Zależności", "Dependencies")}</option>
             </select>
+            {(outside || !!unmanaged.size) && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={outside}
+                  onChange={(e) => setOutside(e.target.checked)}
+                />{" "}
+                {t("Tylko poza profilem", "Outside the profile only")} ({unmanaged.size})
+              </label>
+            )}
             {comparable && (
               <label>
                 <input
@@ -236,7 +250,7 @@ function Packages({
           </p>
           <div
             className="installed-list"
-            key={JSON.stringify([source, reason, query, diff])}
+            key={JSON.stringify([source, reason, query, diff, outside])}
           >
             <div className="installed-row muted">
               <span>{t("Pakiet i źródło", "Package and source")}</span>

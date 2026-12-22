@@ -1056,3 +1056,11 @@ input::placeholder {
 }
 select.language { width: auto; min-width: 4rem; }
 .login .language { float: right; }
+input[type="time"] {
+  display: block;
+  padding: 9px;
+  background: var(--bg);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}

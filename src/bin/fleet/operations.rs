@@ -227,7 +227,7 @@ pub(super) async fn claim(
         .map_err(|e| stored(e))?;
     // A rollout must not wait for the full inventory interval. Wake once per
     // eligible target; the actual claim still rechecks mode, window and wave.
-    let wake: Option<i64> = if p.scheduled
+    let mut wake: Option<i64> = if p.scheduled
         && id.is_none()
         && !due
         && !changed
@@ -249,6 +249,17 @@ pub(super) async fn claim(
     } else {
         None
     };
+    // Keep the one-time wake-up until every group window is open.
+    if wake.is_some() {
+        let profiles =
+            Profiles::parse(&current(&mut tx).await?.1.to_string()).map_err(|e| stored(e))?;
+        if maintenance::closes(&mut tx, &profiles, &name)
+            .await?
+            .is_none()
+        {
+            wake = None;
+        }
+    }
     let early = id.is_none() && p.scheduled && !due && (changed || refresh || wake.is_some());
     if id.is_none() && (due || early || !p.scheduled) {
         id = sqlx::query_scalar(

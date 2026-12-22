@@ -97,3 +97,54 @@ fn local_files_are_ids_only_and_never_overlap_inline_files() {
     }
     assert!(Profiles::parse(&input.replace(r#"["prefs"]"#, r#"{"prefs":"text"}"#)).is_err());
 }
+
+#[test]
+fn unmanaged_lists_only_explicit_packages_outside_the_profile() {
+    let set = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
+    let desired = set(&[
+        "git",
+        "aur:paru",
+        "flatpak:org.example.App",
+        "winget:Git.Git",
+    ]);
+    let explicit = set(&[
+        "git",
+        "paru",
+        "htop",
+        "linux",
+        "flatpak:org.example.App",
+        "flatpak:org.example.Other",
+        "choco:git.git",
+        "choco:vlc",
+        "winget:PackMesh.Agent",
+    ]);
+    assert_eq!(
+        packmesh::unmanaged_packages(&desired, &explicit),
+        set(&["choco:vlc", "flatpak:org.example.Other", "htop"])
+    );
+}
+
+#[test]
+fn group_maintenance_is_validated_and_follows_membership() {
+    let input = r#"{"groups":{"prod":[],"lab":[]},
+        "maintenance":{"prod":{"timezone":"Europe/Warsaw","days":["sun"],"start":"02:00","end":"04:00"}},
+        "devices":{"a":{"groups":["prod","lab"]},"b":{"groups":["lab"]}}}"#;
+    let profiles = Profiles::parse(input).unwrap();
+    assert_eq!(profiles.maintenance_groups("a"), ["prod"]);
+    assert!(profiles.maintenance_groups("b").is_empty());
+    assert!(profiles.maintenance_groups("unknown").is_empty());
+    for (from, to) in [
+        (r#""maintenance":{"prod""#, r#""maintenance":{"typo""#),
+        (r#"["sun"]"#, "[]"),
+        (r#"["sun"]"#, r#"["Sunday"]"#),
+        ("02:00", "2:00"),
+        ("02:00", "24:00"),
+        ("02:00", "02:60"),
+        ("02:00", "04:00"),
+        ("Europe/Warsaw", ""),
+        (r#""start""#, r#""begin""#),
+    ] {
+        assert!(input.contains(from));
+        assert!(Profiles::parse(&input.replace(from, to)).is_err(), "{to}");
+    }
+}

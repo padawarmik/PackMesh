@@ -5,13 +5,13 @@ import { useState } from "react";
 import {
   initialAutoUpdate, initialGroups, managed, type Device,
   deviceFromForm,
-  formPackages,
   updateGuide,
-  bulkEdit,
+  bulkEdit, dayLabels, removeGroup, setGroup,
   applyCommand,
   autoScope, aptScope, isApt, windowsScope,
   availableTemplates,
   modeLabels,
+  type GroupWindow,
   type Mode,
   type Profiles,
 } from "./profiles";
@@ -29,6 +29,36 @@ function PackageHint() {
       {t("Oddziel spacją lub nowym wierszem:", "Separate with spaces or newlines:")} <code>git</code>, <code>aur:nazwa</code>{" "}
       <code>flatpak:org.app.Example</code>, <code>winget:Vendor.App</code> {t("lub", "or")} <code>choco:id</code>.
     </p>
+  );
+}
+function GroupMaintenance({ window }: { window?: GroupWindow }) {
+  const zone = window?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return (
+    <fieldset>
+      <strong>{t("Okno pełnych aktualizacji systemu", "Full system upgrade window")}</strong>
+      <p>{t(
+        "Bez wybranych dni grupa nie ogranicza terminów. Koniec wcześniejszy niż początek oznacza następny dzień. Urządzenie w kilku grupach z oknami aktualizuje się tylko w ich wspólnym czasie. Okno niczego nie uruchamia samo: aktualizację zlecasz w zakładce Aktualizacje.",
+        "With no days selected, the group does not restrict upgrades. An end before the start falls on the next day. A device in several groups with windows upgrades only when all of them are open. A window does not start anything by itself: schedule upgrades under Updates.",
+      )}</p>
+      <div className="row choices">
+        {Object.entries(dayLabels).map(([day, label]) => (
+          <label key={day}>
+            <input type="checkbox" name="days" value={day} defaultChecked={window?.days.includes(day)} />
+            {label}
+          </label>
+        ))}
+      </div>
+      <div className="row">
+        <label>{t("Od", "From")}<input type="time" name="start" required defaultValue={window?.start ?? "02:00"} /></label>
+        <label>{t("Do", "To")}<input type="time" name="end" required defaultValue={window?.end ?? "04:00"} /></label>
+        <label className="grow">
+          {t("Strefa czasowa", "Time zone")}
+          <select name="timezone" defaultValue={zone}>
+            {[...new Set([zone, "UTC", ...Intl.supportedValuesOf("timeZone")])].map(id => <option key={id}>{id}</option>)}
+          </select>
+        </label>
+      </div>
+    </fieldset>
   );
 }
 export function ProfileForm({ panel, profiles, report, publish, search }: Props) {
@@ -59,17 +89,12 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
     const field = panel.kind === "device" ? "devices" : "groups";
     if (!name && Object.hasOwn(profiles[field], id))
       throw Error(t(`„${id}” już istnieje.`, `“${id}” already exists.`));
-    if (panel.kind === "group")
-      return {
-        ...profiles,
-        groups: { ...profiles.groups, [id]: formPackages(data, "packages") },
-      };
+    if (panel.kind === "group") return setGroup(profiles, id, data);
     const updated = deviceFromForm(data, device, report?.platform);
     return { ...profiles, devices: { ...profiles.devices, [id]: updated } };
   }
   function remove() {
     if (!name || panel.kind === "json") return;
-    const next = structuredClone(profiles);
     if (panel.kind === "device") {
       if (
         !confirm(
@@ -77,17 +102,16 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
         )
       )
         return;
+      const next = structuredClone(profiles);
       delete next.devices[name];
+      publish(() => next);
     } else {
       if (
         !confirm(t(`Odłączyć grupę ${name} od wszystkich urządzeń i ją usunąć?`, `Remove the group ${name} from all devices and delete it?`))
       )
         return;
-      delete next.groups[name];
-      for (const d of Object.values(next.devices))
-        d.groups = d.groups.filter((g) => g !== name);
+      publish(() => removeGroup(profiles, name));
     }
-    publish(() => next);
   }
   return (
     <form
@@ -219,6 +243,7 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                   defaultValue={name ? profiles.groups[name].join("\n") : ""}
                 />
               </label>
+              <GroupMaintenance window={name ? profiles.maintenance?.[name] : undefined} />
             </>
           ) : (
             <>

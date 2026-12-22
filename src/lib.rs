@@ -78,7 +78,48 @@ pub struct Profiles {
     #[serde(default)]
     mappings: BTreeMap<String, BTreeMap<Platform, String>>,
     groups: BTreeMap<String, Packages>,
+    #[serde(default)]
+    maintenance: BTreeMap<String, GroupWindow>,
     devices: BTreeMap<String, Device>,
+}
+
+/// Weekly window for full system upgrades, in local time of its time zone.
+/// An end before the start falls on the next day.
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupWindow {
+    timezone: String,
+    days: BTreeSet<String>,
+    start: String,
+    end: String,
+}
+
+impl GroupWindow {
+    // The server checks time zone names against its database before publishing.
+    fn valid(&self) -> bool {
+        let time = |s: &str| {
+            s.len() == 5
+                && s.split_once(':').is_some_and(|(h, m)| {
+                    let number = |s: &str, limit| {
+                        s.len() == 2
+                            && s.bytes().all(|b| b.is_ascii_digit())
+                            && s.parse::<u8>().is_ok_and(|n| n < limit)
+                    };
+                    number(h, 24) && number(m, 60)
+                })
+        };
+        !self.timezone.is_empty()
+            && !self.days.is_empty()
+            && self.days.iter().all(|day| {
+                matches!(
+                    day.as_str(),
+                    "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun"
+                )
+            })
+            && time(&self.start)
+            && time(&self.end)
+            && self.start != self.end
+    }
 }
 
 #[derive(Deserialize)]
@@ -134,6 +175,11 @@ impl Profiles {
         for packages in profiles.groups.values() {
             check_packages(packages)?;
         }
+        for (group, window) in &profiles.maintenance {
+            if !profiles.groups.contains_key(group) || !window.valid() {
+                return Err(format!("invalid maintenance for {group:?}"));
+            }
+        }
         for (alias, targets) in &profiles.mappings {
             if alias.contains(':')
                 || targets.is_empty()
@@ -155,6 +201,21 @@ impl Profiles {
 
     pub fn devices(&self) -> impl Iterator<Item = &str> {
         self.devices.keys().map(String::as_str)
+    }
+
+    pub fn maintenance(&self) -> &BTreeMap<String, GroupWindow> {
+        &self.maintenance
+    }
+
+    /// Assigned groups that restrict when the device may be upgraded.
+    pub fn maintenance_groups(&self, name: &str) -> Vec<&str> {
+        self.devices
+            .get(name)
+            .into_iter()
+            .flat_map(|d| &d.groups)
+            .filter(|group| self.maintenance.contains_key(*group))
+            .map(String::as_str)
+            .collect()
     }
 
     pub fn auto_update(&self, name: &str) -> bool {
@@ -236,13 +297,37 @@ fn package_key(name: &str) -> String {
     }
 }
 
+// Match the Windows agent: an exact ID from any Windows source suffices.
+fn windows_id(name: &str) -> Option<String> {
+    let (source, id) = name.split_once(':')?;
+    matches!(source, "winget" | "choco" | "registry").then(|| id.to_ascii_lowercase())
+}
+
+/// Explicitly installed packages the profile does not mention. Protected system
+/// packages and Windows package managers are expected on every host.
+pub fn unmanaged_packages(desired: &Packages, explicit: &Packages) -> Packages {
+    let ids: Packages = desired.iter().filter_map(|p| windows_id(p)).collect();
+    explicit
+        .iter()
+        .filter(|name| match windows_id(name) {
+            Some(id) => {
+                !ids.contains(&id)
+                    && !id.starts_with("packmesh")
+                    && !id.starts_with("chocolatey")
+                    && !matches!(id.as_str(), "microsoft.desktopappinstaller" | "winget")
+            }
+            None => {
+                !desired.contains(*name)
+                    && !desired.contains(&format!("aur:{name}"))
+                    && (name.starts_with("flatpak:") || !protected_package(name))
+            }
+        })
+        .cloned()
+        .collect()
+}
+
 pub fn missing_packages(desired: &Packages, installed: &Packages) -> Packages {
-    // Match the Windows agent: an exact ID from any Windows source suffices.
-    let windows_id = |name: &String| {
-        let (source, id) = name.split_once(':')?;
-        matches!(source, "winget" | "choco" | "registry").then(|| id.to_ascii_lowercase())
-    };
-    let ids: Packages = installed.iter().filter_map(windows_id).collect();
+    let ids: Packages = installed.iter().filter_map(|p| windows_id(p)).collect();
     desired
         .difference(installed)
         .filter(|p| !windows_id(p).is_some_and(|id| ids.contains(&id)))

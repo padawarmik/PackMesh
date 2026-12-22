@@ -283,7 +283,7 @@ Enable authorization code flow with S256 PKCE, `openid` scope and RS256-signed
 ID tokens. See [provider setup](docs/deployment.md#configure-openid-connect).
 
 Use a dedicated database. Run migrations with schema privileges. The runtime
-role needs read/insert on `profile_revisions`, sequence usage (including `rollout_id`), read/insert/update on `operations` and `rollout_targets` and read/write/delete on `device_access`. Do not run as a DB superuser.
+role needs read/insert on `profile_revisions`, sequence usage (including `rollout_id`), read/insert/update on `operations` and `rollout_targets`, read/insert on `package_changes` and read/write/delete on `device_access`. Do not run as a DB superuser.
 
 ```sh
 target/debug/packmesh-server migrate
@@ -326,6 +326,37 @@ When upgrading to 0.3.1, the migration appends one revision if starter groups
 are missing. Existing groups, history and device assignments are preserved.
 No starter group is assigned automatically. New dashboards include the same
 groups in the first draft. Deleted groups stay deleted unless recreated.
+
+### Packages outside the profile
+
+The device list counts explicitly installed packages that the profile does not
+mention. Open **Zainstalowane pakiety** and select **Tylko poza profilem** to list
+them. The count uses the last inventory and updates as soon as a profile is
+published. Dependencies, Windows registry entries, protected system packages
+and package managers are left out. Nothing is removed automatically, and
+"outside the profile" does not mean prohibited.
+
+### Package history
+
+**Historia pakietów** on a device page lists installs, removals and version
+changes between consecutive reports, including changes made outside PackMesh.
+Dates are report times. History starts with the first report after the server
+upgrade; earlier changes cannot be recovered. Pairing a device again starts a
+new baseline. Entries are kept without a time limit, also for removed devices.
+
+### Group maintenance windows
+
+Set weekly windows for full system upgrades in the group editor or in JSON:
+
+```json
+"maintenance": {
+  "production": { "timezone": "Europe/Warsaw", "days": ["sun"], "start": "02:00", "end": "04:00" }
+}
+```
+
+See [how windows affect rollouts](docs/rollouts.md#group-maintenance-windows).
+Servers without this feature cannot read a profile with `maintenance`. Clear
+all group windows and publish before rolling the server back.
 
 For new machines, see [provisioning and group matching](docs/agent.md#provision-a-new-machine).
 Use [local-only dotfiles](docs/agent.md#local-only-dotfiles) to keep file contents out of revision history.

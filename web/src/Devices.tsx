@@ -155,6 +155,9 @@ export function DeviceSummary({
             : <code>{d.missing.join(", ")}</code>
           </div>
         )}
+        {!!d.unmanaged && (
+          <div>{t("Zainstalowane jawnie poza profilem", "Explicitly installed outside the profile")}: {d.unmanaged}</div>
+        )}
         {d.flatpak_status && <p>{flatpakStatus[d.flatpak_status]}</p>}
       </div>
       {!fleet.admin && <Groups groups={profile.groups} />}
@@ -271,6 +274,7 @@ export function Card({
             {source(d)} #{d.revision}
           </small>
         )}
+        {!!d.unmanaged && <small>{t("Poza profilem", "Outside profile")}: {d.unmanaged}</small>}
       </span>
       <ChevronRight className="muted" />
     </button>
