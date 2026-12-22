@@ -1,7 +1,7 @@
 use super::Result;
 use std::process::{Command, Stdio};
 
-fn command(path: &str) -> Command {
+pub(crate) fn command(path: &str) -> Command {
     let mut cmd = Command::new(path);
     cmd.env_clear()
         .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")

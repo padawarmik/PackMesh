@@ -24,7 +24,7 @@ pub fn update_agent(version: &str) -> io::Result<()> {
 }
 
 #[path = "apt_install.rs"]
-mod apt_install;
+pub(super) mod apt_install;
 pub use apt_install::apt_manual;
 pub(crate) use apt_install::apt_upgrade;
 
@@ -54,10 +54,14 @@ pub fn request(missing: &Packages) -> Result<()> {
     if payload.len() > LIMIT {
         return Err("installer request too large".into());
     }
-    let mut socket = send(&payload, 900)?;
+    transaction(&payload)
+}
+
+pub(super) fn transaction(payload: &[u8]) -> Result<()> {
+    let mut socket = send(payload, 900)?;
     let mut reply = [0; 3];
     if socket.read_exact(&mut reply).is_err() || &reply != b"OK\n" {
-        return Err("automatic installation failed; check the PackMesh installer journal".into());
+        return Err("automatic transaction failed; check the PackMesh installer journal".into());
     }
     Ok(())
 }
@@ -111,6 +115,11 @@ pub fn serve() -> Result<()> {
         .read_to_end(&mut data)?;
     let apt = packmesh::Platform::detect()?.is_apt();
     if data.first() == Some(&b'{') && data.len() <= LIMIT {
+        if let Ok(request) = serde_json::from_slice::<super::removal::Request>(&data) {
+            super::removal::serve(request, apt)?;
+            socket.write_all(b"OK\n")?;
+            return Ok(());
+        }
         if let Ok(request) = serde_json::from_slice::<agent_update::Request>(&data) {
             allow_agent_update(apt)?;
             agent_update::install(request.update_agent)?;

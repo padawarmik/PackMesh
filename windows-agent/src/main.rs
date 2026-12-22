@@ -1,14 +1,25 @@
 // Non-Windows builds expose only help and version; tests exercise the portable core.
 #![cfg_attr(not(any(windows, test)), allow(dead_code))]
 
+mod removal;
 #[cfg(test)]
 mod tests;
 use anyhow::{Context, Result, bail, ensure};
+use removal::Removal;
 
 #[derive(Clone, Copy)]
 struct Target<'a> {
     source: &'a str,
     id: &'a str,
+    removal_version: Option<&'a str>,
+}
+impl Target<'_> {
+    fn line(self) -> String {
+        match self.removal_version {
+            Some(v) => format!("remove {}:{} {v}\n", self.source, self.id),
+            None => format!("{}:{}\n", self.source, self.id),
+        }
+    }
 }
 
 fn target(package: &str) -> Result<Target<'_>> {
@@ -29,7 +40,11 @@ fn target(package: &str) -> Result<Target<'_>> {
         "choco" if !id.eq_ignore_ascii_case("all") && id.len() <= 100 => (),
         _ => bail!("unsupported Windows package target"),
     }
-    Ok(Target { source, id })
+    Ok(Target {
+        source,
+        id,
+        removal_version: None,
+    })
 }
 // Each connection carries exactly one validated ID, never a command line.
 async fn exchange(
@@ -38,7 +53,7 @@ async fn exchange(
     timeout: std::time::Duration,
 ) -> Result<()> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let line = format!("{}:{}\n", t.source, t.id);
+    let line = t.line();
     tokio::time::timeout(timeout, async {
         pipe.write_all(line.as_bytes()).await?;
         pipe.flush().await?;
@@ -68,10 +83,13 @@ struct Item {
     name: String,
     version: String,
     dependency: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    removable: bool,
 }
 #[derive(Default)]
 struct Inventory {
     items: BTreeMap<(&'static str, String), Item>,
+    scanned: BTreeSet<&'static str>,
 }
 
 impl Inventory {
@@ -94,6 +112,7 @@ impl Inventory {
                 name: name.into(),
                 version: String::new(),
                 dependency: false,
+                removable: false,
             });
         if !version.is_empty() && !item.version.split(", ").any(|v| v == version) {
             if !item.version.is_empty() {
@@ -125,6 +144,7 @@ impl Inventory {
             );
             self.add("choco", id, version)?;
         }
+        self.scanned.insert("choco");
         Ok(())
     }
     fn winget(&mut self, bytes: &[u8]) -> Result<()> {
@@ -152,6 +172,7 @@ impl Inventory {
                 self.add("winget", &package.package_identifier, &package.version)?;
             }
         }
+        self.scanned.insert("winget");
         Ok(())
     }
 }
@@ -213,6 +234,8 @@ struct Plan {
     mode: Mode,
     #[serde(default)]
     operations: bool,
+    #[serde(default)]
+    removals: bool,
     auto_update: Option<bool>,
     #[serde(default)]
     rollouts: bool,
@@ -280,20 +303,31 @@ fn reconcile(
     plan: &Plan,
     action: Action,
     operation: Option<i64>,
+    removal: Option<&Removal>,
     mut scan: impl FnMut() -> Result<Inventory>,
-    mut install: impl FnMut(Target, bool) -> Result<bool>,
+    mut request: impl FnMut(Target, bool) -> Result<bool>,
 ) -> Result<Outcome> {
     let policy = plan.policy(action)?;
     let mut inventory = scan()?;
     let mut failed = false;
-    if matches!(policy, Policy::Automatic | Policy::Confirm) {
+    if let Some(r) = removal {
+        ensure!(
+            action == Action::Poll
+                && policy == Policy::Automatic
+                && plan.operations
+                && plan.removals
+                && operation.is_some(),
+            "unexpected removal"
+        );
+        failed = !r.execute(plan, &mut inventory, scan, request)?;
+    } else if matches!(policy, Policy::Automatic | Policy::Confirm) {
         let mut considered = BTreeSet::new();
         for package in &plan.packages {
             let t = target(package)?;
             if inventory.has(t) || !considered.insert(t.id.to_ascii_lowercase()) {
                 continue;
             }
-            let attempt = install(t, policy == Policy::Confirm);
+            let attempt = request(t, policy == Policy::Confirm);
             if matches!(attempt, Ok(false)) {
                 continue;
             }

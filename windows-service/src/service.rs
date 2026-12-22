@@ -1,4 +1,4 @@
-use super::{acl, reply, Package, Policy};
+use super::{acl, reply, Package, Policy, Request, MAX_REQUEST};
 use std::{
     ffi::OsString,
     fs::File,
@@ -233,7 +233,7 @@ fn create(sid: &str) -> io::Result<Pipe> {
             PIPE_REJECT_REMOTE_CLIENTS | PIPE_NOWAIT | PIPE_TYPE_BYTE,
             1,
             64,
-            512,
+            MAX_REQUEST as u32,
             1000,
             &attributes,
         );
@@ -271,7 +271,7 @@ fn serve(pipe: &mut Pipe, policy: &Policy) -> io::Result<()> {
                         pipe,
                         policy,
                         || stopping() || start.elapsed() >= Duration::from_secs(5),
-                        install,
+                        execute,
                     );
                     // No blocking FlushFileBuffers: allow the reader to drain and close.
                     if pipe.0.write(response).is_ok_and(|n| n == response.len()) {
@@ -300,11 +300,11 @@ fn serve(pipe: &mut Pipe, policy: &Policy) -> io::Result<()> {
     }
     Ok(())
 }
-fn install(package: Package<'_>) -> bool {
+fn execute(request: Request<'_>) -> bool {
     if stopping() {
         return false;
     }
-    if matches!(package, Package::Choco(_)) {
+    if matches!(request.package, Package::Choco(_)) {
         let root = std::path::Path::new(r"C:\ProgramData\chocolatey");
         if protected(root).is_err()
             || protected(&root.join("bin")).is_err()
@@ -313,7 +313,7 @@ fn install(package: Package<'_>) -> bool {
             return false;
         }
     }
-    let Ok(mut child) = package.command().spawn() else {
+    let Ok(mut child) = request.command().spawn() else {
         return false;
     };
     let start = Instant::now();

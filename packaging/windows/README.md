@@ -1,9 +1,9 @@
-# Windows x64 setup (0.10.4)
+# Windows x64 setup (0.11.0)
 
-Use a Windows machine with Windows and Program Files on C:, and a PackMesh 0.10.4 HTTPS server. Review [the service requirements](../../windows-service/README.md) first, including WinGet for the user and Microsoft.WinGet.Client for LocalSystem, or optional Chocolatey 2.x. Never disable UAC or change execution policy for this installer.
+Use a Windows machine with Windows and Program Files on C:, and a PackMesh 0.11.0 HTTPS server. Review [the service requirements](../../windows-service/README.md) first, including WinGet for the user and Microsoft.WinGet.Client for LocalSystem, or optional Chocolatey 2.x. Never disable UAC or change execution policy for this installer.
 
 1. As the intended user, run `whoami /user` and note the local or domain user SID. Create and publish the device in the dashboard.
-2. Obtain `install.ps1` from release `v0.10.4` and compare it to [setup.ps1](setup.ps1) from a trusted checkout of that tag. The script is the trust anchor: do not pipe a download into PowerShell. Review it and keep the administrator's copy in an administrator-controlled directory. In elevated x64 Windows PowerShell, run the MSI installation once, substituting your actual values:
+2. Obtain `install.ps1` from release `v0.11.0` and compare it to [setup.ps1](setup.ps1) from a trusted checkout of that tag. The script is the trust anchor: do not pipe a download into PowerShell. Review it and keep the administrator's copy in an administrator-controlled directory. In elevated x64 Windows PowerShell, run the MSI installation once, substituting your actual values:
 
 ```powershell
 .\install.ps1 -Server https://fleet.example.org -Device laptop -UserSid 'S-1-5-21-1-2-3-1001'
@@ -20,6 +20,22 @@ The default policy permits no installs. To allow reviewed packages, append e.g. 
 ```
 
 Enter the code at the private prompt. The first report installs nothing. PackMeshPoll checks for work every minute while signed in. The server normally requests a full report every 15 minutes. Auto requests missing packages through the service. In Manual use `& 'C:\Program Files\PackMesh\packmesh-agent.exe' sync https://fleet.example.org laptop --apply` and type `y` to approve each installation. The service requests unattended installation; vendor behavior is not guaranteed. Check task history and dashboard reports for failures.
+
+## Allowing one-click removals
+
+Upgrade the server, Windows service and agent before opting in. As an administrator,
+add a separate `removals` array to `C:\Program Files\PackMesh\policy.json`, for
+example `"removals":["winget:Vendor.App","choco:vlc"]`. Preserve the existing
+`sid` and `packages`, file owner and ACLs. Use the exact casing in the inventory.
+Restart PackMeshInstaller after changes. An omitted or empty list permits no removals.
+This grants the configured account direct local permission to request these
+uninstalls even outside the dashboard. Review vendor scripts and dependencies
+before approval. WinGet and Chocolatey reports do not reliably identify dependencies.
+
+After the next Auto inventory report, an admin can click × once for an approved
+package outside the profile. Polling must be active. A changed version, ambiguous
+inventory, a service denial or a failed verification prevents success. No registry
+uninstall strings are executed. Different manager IDs may refer to the same product.
 
 ## Maintenance
 

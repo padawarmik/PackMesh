@@ -1,4 +1,4 @@
-use super::{MAX_ENTRIES, Packages, Result, flatpak_apps, query};
+use super::{MAX_ENTRIES, Packages, Result, query};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -86,7 +86,7 @@ pub(crate) fn apt_names() -> Result<Packages> {
     Ok(installed(&native_arch()?)?.into_keys().collect())
 }
 
-pub(crate) fn apt() -> Result<Value> {
+pub(crate) fn apt(apps: &str) -> Result<Value> {
     let native = native_arch()?;
     let packages = installed(&native)?;
     let auto = query(
@@ -100,12 +100,7 @@ pub(crate) fn apt() -> Result<Value> {
         ],
     )?
     .ok_or("apt-mark unavailable")?;
-    snapshot(
-        packages,
-        &native,
-        &auto,
-        &flatpak_apps()?.unwrap_or_default(),
-    )
+    snapshot(packages, &native, &auto, apps)
 }
 
 fn snapshot(packages: Installed, native: &str, auto: &str, apps: &str) -> Result<Value> {

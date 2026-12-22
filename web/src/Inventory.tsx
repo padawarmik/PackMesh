@@ -1,9 +1,10 @@
 import { t, locale } from "./i18n.ts";
 import { useEffect, useMemo, useState } from "react";
-import { Search } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { validate, type Fleet, type Profiles } from "./profiles";
 import {
   compareInstalled,
+  removalFilter,
   matchesFilter,
   explicitSelection,
   stage,
@@ -16,6 +17,7 @@ type Props = {
   name: string;
   fleet: Fleet;
   load: (name: string) => Promise<Report>;
+  remove?: (item: Installed) => void;
   publish: (draft: () => Profiles) => void;
 };
 const sources = () => ({
@@ -135,6 +137,7 @@ function Packages({
   name,
   fleet,
   publish,
+  remove,
   peer,
   first,
   second,
@@ -152,6 +155,7 @@ function Packages({
     () => compareInstalled(first.inventory, second?.inventory ?? null),
     [first, second],
   );
+  const canRemove = removalFilter(fleet, name, first.last_seen);
   const needle = query.trim().toLowerCase();
   const comparable =
     !!second && second.inventory !== null && first.inventory !== null;
@@ -266,7 +270,20 @@ function Packages({
                       )}
                     </span>
                   </label>
-                  <Version item={left} report={first} />
+                  <div className="row">
+                    <Version item={left} report={first} />
+                    {remove && left && canRemove(left) && (
+                      <button
+                        type="button"
+                        className="danger"
+                        aria-label={t(`Odinstaluj ${left.name}`, `Uninstall ${left.name}`)}
+                        title={t(`Odinstaluj ${left.name} z ${name}`, `Uninstall ${left.name} from ${name}`)}
+                        onClick={() => remove(left)}
+                      >
+                        <X size={16} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
                   {second && <Version item={right} report={second} />}
                 </div>
               ))}

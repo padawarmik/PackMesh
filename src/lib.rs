@@ -44,9 +44,19 @@ pub struct PollStamp {
     pub update_generation: i32,
 }
 
+#[derive(Clone, Debug, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Removal {
+    pub name: String,
+    pub source: String,
+    pub version: String,
+}
+
 #[derive(Deserialize, serde::Serialize)]
 pub struct PollReply {
     pub operation_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removal: Option<Removal>,
     #[serde(flatten)]
     pub stamp: PollStamp,
 }

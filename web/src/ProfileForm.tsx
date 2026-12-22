@@ -1,6 +1,6 @@
 import { t } from "./i18n.ts";
 import { PackageSearch } from "./Catalog";
-import type { Catalog } from "./api";
+import type { api } from "./api";
 import { useState } from "react";
 import {
   initialAutoUpdate, initialGroups, managed, type Device,
@@ -17,7 +17,7 @@ import {
 } from "./profiles";
 
 type Props = {
-  search: (q: string) => Promise<Catalog>;
+  search: ReturnType<typeof api>["catalog"];
   panel: { kind: "group" | "device"; name?: string } | { kind: "json" };
   profiles: Profiles;
   report?: Device;
@@ -302,18 +302,16 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
               </div>
               {apt && <p>{t("Wpisz nazwy APT bez prefiksu, np.", "Enter APT names without a prefix, for example")} <code>libc6:i386</code>.
                 {t(
-                  "Katalog nie przeszukuje APT. Mapowania ustawisz w edytorze JSON.",
-                  "The catalog does not search APT. Set mappings in the JSON editor.",
+                  " Mapowania ustawisz w edytorze JSON.",
+                  " Set mappings in the JSON editor.",
                 )}</p>}
               {windows ? <p>
                 {t("Wpisz", "Enter")} <code>winget:Vendor.App</code> {t("lub", "or")} <code>choco:id</code>. {t(
                   "Windows pomija pakiety linuksowe bez mapowania. Mapowania ustawisz w edytorze JSON.",
                   "Windows skips unmapped Linux packages. Set mappings in the JSON editor.",
                 )}
-              </p> : <>
-                <PackageSearch search={search} field="include" />
-                <PackageHint />
-              </>}
+              </p> : <PackageHint />}
+              <PackageSearch key={report?.platform} platform={report?.platform} search={search} field="include" />
               <div className="extra-packages">
                 <label>
                   {t("Dodatkowe pakiety", "Additional packages")}

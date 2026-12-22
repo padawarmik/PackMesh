@@ -10,6 +10,8 @@ mod health;
 mod installer;
 #[path = "agent/inventory.rs"]
 mod inventory;
+#[path = "agent/removal.rs"]
+mod removal;
 #[path = "agent/system.rs"]
 mod system;
 #[path = "agent/upgrade.rs"]
@@ -221,11 +223,18 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
         }
     }
     let claim = |scheduled: bool, since: Option<&packmesh::PollStamp>| {
-        client.post(format!("{endpoint}/claim"))
+        let mut body =
+            json!({"scheduled":scheduled,"agent_version":env!("CARGO_PKG_VERSION"),"since":since});
+        if scheduled {
+            body["removal"] = json!(true);
+        }
+        client
+            .post(format!("{endpoint}/claim"))
             .bearer_auth(&token)
-            .json(&json!({"scheduled":scheduled,"agent_version":env!("CARGO_PKG_VERSION"),"since":since}))
+            .json(&body)
     };
     let mut operation = None;
+    let mut removal = None;
     if action == "poll" {
         let cursor = format!("{key}.poll");
         let since: packmesh::PollStamp = dir
@@ -236,9 +245,11 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
         operation = match response::<Claim>(claim(true, Some(&since)).send().await?).await? {
             Claim::Legacy(id) => id,
             Claim::Poll(reply) => {
+                removal = reply.removal.map(|target| (reply.stamp.revision, target));
+                // A removal does not attempt the normal profile or update.
                 // Record attempts before fetching the plan, not on idle polls or
                 // manual syncs (their plan predates the claim). Never infer success.
-                if reply.operation_id.is_some() && reply.stamp != since {
+                if removal.is_none() && reply.operation_id.is_some() && reply.stamp != since {
                     if dir
                         .replace(&cursor, &serde_json::to_vec(&reply.stamp)?)
                         .is_err()
@@ -280,6 +291,12 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
                     .ok_or("sync already running")?,
             );
         }
+        if let Some((revision, target)) = removal {
+            if revision != plan.revision {
+                return Err("profile changed after removal claim".into());
+            }
+            run.removal = Some(target);
+        }
         sync(client, &endpoint, &token, &dir, plan, apply, &mut run).await
     }
     .await;
@@ -316,6 +333,7 @@ struct Run {
     report_health: bool,
     provision: bool,
     id: Option<i64>,
+    removal: Option<packmesh::Removal>,
     apply_failed: bool,
     reported: bool,
     failure: &'static str,
@@ -362,7 +380,7 @@ async fn sync(
         return Err("device is read-only".into());
     }
     let automatic = !provision && !apply && plan.mode == Mode::Auto;
-    if automatic && plan.rollouts {
+    if run.removal.is_none() && automatic && plan.rollouts {
         run.failure = "apply_failed";
         upgrade::poll(client, endpoint, token).await?;
     }
@@ -378,7 +396,14 @@ async fn sync(
         );
     }
     let mut flatpak_status = None;
-    let result = if automatic {
+    let mut result = if let Some(target) = &run.removal {
+        if automatic && run.id.is_some_and(|id| id > 0) {
+            let rows = inventory::read(plan.platform.is_apt(), Some(target))?;
+            removal::execute(target, plan.platform.is_apt(), &plan.packages, &rows)
+        } else {
+            Err("removal requires a scheduled Auto operation".into())
+        }
+    } else if automatic {
         // The server policy also applies when a group lists the native tool directly.
         let mut native_targets = scan.missing.clone();
         if !plan.flatpak_auto {
@@ -395,7 +420,7 @@ async fn sync(
         Ok(())
     };
     run.apply_failed = result.is_err();
-    if apply {
+    if apply && run.removal.is_none() {
         for package in &scan.missing {
             let mut cmd = if plan.platform.is_apt() && !package.starts_with("flatpak:") {
                 installer::apt_manual(package)?
@@ -411,13 +436,23 @@ async fn sync(
             }
         }
     }
-    if let Err(e) = dir.sync_files(&plan.files, &plan.local_files, apply) {
+    if run.removal.is_none()
+        && let Err(e) = dir.sync_files(&plan.files, &plan.local_files, apply)
+    {
         run.failure = "files_failed";
         run.apply_failed |= apply;
         return Err(e);
     }
     if apply || automatic {
         scan = scan_packages(&plan.packages, None)?;
+    }
+    let rows = inventory::read(plan.platform.is_apt(), run.removal.as_ref())?;
+    if let Some(target) = &run.removal
+        && result.is_ok()
+        && removal::present(target, &rows)
+    {
+        result = Err("package still present after removal".into());
+        run.apply_failed = true;
     }
     println!("{}", serde_json::to_string(&scan.missing)?);
     let mut report = json!({"agent_version":env!("CARGO_PKG_VERSION"),"revision":plan.revision,"missing":scan.missing});
@@ -450,11 +485,7 @@ async fn sync(
             report["system"]["hostname"] = json!(host.trim());
         }
     }
-    report["inventory"] = if plan.platform.is_apt() {
-        inventory::apt()?
-    } else {
-        inventory::collect()?
-    };
+    report["inventory"] = rows;
     if report["system"].is_object() && run.report_health {
         if plan.platform.is_apt() {
             health::apt(&mut report);
@@ -464,6 +495,7 @@ async fn sync(
     }
     // A replacement is not a successful canary until the new binary reports.
     if !plan.platform.is_apt()
+        && run.removal.is_none()
         && !provision
         && let Some(status) = plan.update_status(apply, installer::update_agent)
     {

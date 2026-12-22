@@ -20,7 +20,7 @@ pub(super) fn query(program: &str, args: &[&str]) -> Result<Option<String>> {
 
 #[path = "apt_inventory.rs"]
 mod apt_inventory;
-pub(super) use apt_inventory::{apt, apt_name, apt_names, native_arch};
+pub(super) use apt_inventory::{apt_name, apt_names, native_arch};
 
 fn subset(flag: &str) -> Result<Packages> {
     let names = query("pacman", &[flag])?.ok_or("pacman unavailable")?;
@@ -40,9 +40,18 @@ fn flatpak_apps() -> Result<Option<String>> {
     )
 }
 
-pub(super) fn collect() -> Result<Value> {
-    let packages = query("pacman", &["-Q"])?;
+pub(super) fn read(apt: bool, removal: Option<&packmesh::Removal>) -> Result<Value> {
     let apps = flatpak_apps()?;
+    if apps.is_none() && removal.is_some_and(|r| r.source == "flatpak") {
+        return Err("cannot verify user Flatpak inventory".into());
+    }
+    if apt {
+        return apt_inventory::apt(&apps.unwrap_or_default());
+    }
+    let packages = query("pacman", &["-Q"])?;
+    if removal.is_some() && packages.as_deref().is_none_or(str::is_empty) {
+        return Err("cannot verify pacman inventory".into());
+    }
     if packages.is_none() && apps.is_none() {
         return Err("no package manager".into());
     }
