@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { api } from "../src/api.ts";
 import * as inventory from "../src/inventory.ts";
 
@@ -46,7 +47,7 @@ test("only explicit supported packages outside the desired set and essentials ca
   const canRemove = allowed();
   for (const source of ["foreign", "pacman", "flatpak", "apt"]) assert.ok(canRemove({ ...item, source }));
   for (const source of ["winget", "choco", "registry", "other"]) assert.ok(!canRemove({ ...item, source }));
-  for (const name of ["packmesh-agent", "linux-lts", "base", "pacman", "glibc", "systemd", "sudo", "apt", "libc6:amd64", "dpkg"])
+  for (const name of ["packmesh-agent", "linux-lts", "base", "pacman", "glibc", "systemd", "sudo", "apt", "libc6:amd64", "dpkg", "polkit", "util-linux", "archlinux-keyring", "systemd-sysv"])
     assert.ok(!canRemove({ ...item, name }), name);
   assert.ok(!canRemove({ ...item, dependency: true }));
   const profiles = { groups: { base: ["reader", "aur:custom", "flatpak:org.app.App"] },
@@ -66,4 +67,15 @@ test("a projected profile is not a reported Auto revision and empty versions can
   assert.ok(!allowed({ reported_mode: "manual" })(item));
   assert.ok(!allowed({ reported_mode: null })(item));
   assert.ok(!allowed()({ ...item, version: "" }));
+});
+test("the dashboard and Rust protect the same system packages", () => {
+  const rust = readFileSync(new URL("../../src/protected.rs", import.meta.url), "utf8");
+  const list = name => {
+    const [, body] = rust.match(new RegExp(`const ${name}: &\\[&str\\] = &\\[([^\\]]*)\\]`));
+    return [...body.matchAll(/"([^"]+)"/g)].map(m => m[1]);
+  };
+  assert.ok(list("NAMES").length > 30);
+  assert.deepEqual(inventory.protectedNames, list("NAMES"));
+  assert.deepEqual(inventory.protectedPrefixes, list("PREFIXES"));
+  assert.deepEqual(inventory.protectedSuffixes, list("SUFFIXES"));
 });

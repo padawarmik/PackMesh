@@ -118,19 +118,7 @@ pub(super) async fn remove(
         "apt" | "pacman" | "foreign" => {
             !wanted.contains(&target.name)
                 && !wanted.contains(&format!("aur:{}", target.name))
-                && !matches!(
-                    target.name.as_str(),
-                    "packmesh-agent"
-                        | "pacman"
-                        | "apt"
-                        | "dpkg"
-                        | "systemd"
-                        | "glibc"
-                        | "linux"
-                        | "sudo"
-                        | "bash"
-                        | "base"
-                )
+                && !packmesh::protected_package(&target.name)
         }
         _ => false,
     };

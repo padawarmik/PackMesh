@@ -16,6 +16,8 @@ RUN cargo build --release --locked --bin packmesh-server
 FROM ${BASE_REGISTRY}debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
+# Renovate finds the release notes through this label.
+LABEL org.opencontainers.image.source=https://github.com/padawarmik/PackMesh
 WORKDIR /app
 COPY --from=server /build/target/release/packmesh-server /usr/local/bin/packmesh-server
 COPY --from=dashboard /build/web/dist/ /app/web/

@@ -31,6 +31,10 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build --build-arg BASE_REGISTRY=mirror.gcr.io/library/ -t packmesh:ci .
+      - name: Check the source label used for release notes
+        run: |
+          label=$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.source"}}' packmesh:ci)
+          test "$label" = https://github.com/padawarmik/PackMesh
       - run: |
           docker run --rm --entrypoint sh packmesh:ci -ec '
             test "$(id -u)" != 0

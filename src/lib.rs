@@ -101,6 +101,8 @@ struct Device {
 
 mod platform;
 pub use platform::{Platform, valid_apt_name};
+mod protected;
+pub use protected::protected_package;
 
 impl Profiles {
     pub fn parse(json: &str) -> Result<Self, String> {

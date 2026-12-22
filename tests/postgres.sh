@@ -67,6 +67,10 @@ for _ in {1..100}; do
 done
 read -r address <"$work/address"
 python3 tests/fleet.py "$address" "$db"
+# The partial index must keep matching the dashboard query as actions are added.
+actions=$(grep -o "action IN ([^)]*)" src/bin/fleet/mod.rs)
+docker exec "$db" psql -U postgres -c "SET enable_seqscan=off" -c "EXPLAIN SELECT id FROM operations
+    WHERE device='laptop' AND $actions ORDER BY id DESC LIMIT 1" | grep 'using latest_sync'
 # Exercise the starter migration twice against an existing fleet, then roll back.
 {
     printf 'BEGIN; CREATE TEMP TABLE baseline AS SELECT count(*) AS n FROM profile_revisions;\n'
