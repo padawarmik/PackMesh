@@ -1,11 +1,29 @@
 import { t } from "./i18n.ts";
 import { useState } from "react";
-import type { Catalog } from "./api";
+import type { api, Catalog, CatalogSource } from "./api";
+import type { Platform } from "./profiles";
 
-export function PackageSearch({ search, field }: {
-  search: (q: string) => Promise<Catalog>;
+type Choice = CatalogSource | "";
+const labels = {
+  "": "Arch Linux + Flathub", arch: "Pacman · Arch Linux", flathub: "Flathub",
+  aur: "AUR", debian: "APT · Debian", ubuntu: "APT · Ubuntu", winget: "WinGet", choco: "Chocolatey",
+};
+const choices: Record<Platform | "all", Choice[]> = {
+  arch: ["", "arch", "flathub", "aur"],
+  debian: ["debian", "flathub"],
+  ubuntu: ["ubuntu", "flathub"],
+  windows: ["winget", "choco"],
+  all: ["", "arch", "flathub", "aur", "debian", "ubuntu", "winget", "choco"],
+};
+
+export function PackageSearch({ search, field, platform }: {
+  search: ReturnType<typeof api>["catalog"];
   field: "packages" | "include";
+  platform?: Platform | null;
 }) {
+  const options = choices[platform ?? "all"];
+  const [choice, setChoice] = useState<Choice>(options[0]);
+  const sources: CatalogSource[] = choice ? [choice] : ["flathub", "arch"];
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Catalog>();
   const [pending, setPending] = useState(false);
@@ -16,7 +34,7 @@ export function PackageSearch({ search, field }: {
     setError(false);
     setResults(undefined);
     try {
-      setResults(await search(query.trim()));
+      setResults(await search(query.trim(), choice || undefined));
     } catch {
       setError(true);
     } finally {
@@ -24,19 +42,28 @@ export function PackageSearch({ search, field }: {
     }
   }
   return <details>
-    <summary>{t("Szukaj w Arch Linux i Flathub", "Search Arch Linux and Flathub")}</summary>
-    <p>{t("Zapytanie zostanie wysłane do obu katalogów. Kliknij wynik, aby dodać pakiet do formularza.", "Your query will be sent to both catalogs. Click a result to add the package to the form.")}</p>
+    <summary>{choice ? t(`Szukaj w ${labels[choice]}`, `Search ${labels[choice]}`) : t("Szukaj w Arch Linux i Flathub", "Search Arch Linux and Flathub")}</summary>
+    <label>{t("Źródło pakietów", "Package source")}
+      <select value={choice} disabled={pending} onChange={(e) => {
+        setChoice(e.target.value as Choice);
+        setResults(undefined);
+        setError(false);
+      }}>
+        {options.map(key => <option key={key} value={key}>{labels[key]}</option>)}
+      </select>
+    </label>
+    <p>{choice ? t("Zapytanie trafi tylko do wybranego katalogu.", "Only the selected catalog will receive your query.") : t("Zapytanie trafi do obu katalogów.", "Both catalogs will receive your query.")} {t("Kliknij wynik, aby dodać pakiet do formularza.", "Click a result to add the package to the form.")}</p>
     <div className="row">
       <input type="search" aria-label={t("Nazwa pakietu", "Package name")} value={query} disabled={pending} maxLength={100}
-        onChange={(e) => { setQuery(e.target.value); setResults(undefined); }}
+        onChange={(e) => { setQuery(e.target.value); setResults(undefined); setError(false); }}
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void run(); } }} />
       <button type="button" disabled={pending || query.trim().length < 2} onClick={run}>{pending ? t("Szukam…", "Searching…") : t("Szukaj", "Search")}</button>
     </div>
     {error && <p role="alert">{t("Wyszukiwanie nie powiodło się.", "Search failed.")}</p>}
-    {results && (["flathub", "arch"] as const).map((source) => {
+    {results && sources.map((source) => {
       const rows = results[source];
       return <div key={source}>
-        <strong>{source === "arch" ? "Pacman · Arch Linux" : "Flathub"}</strong>
+        <strong>{labels[source]}</strong>
         {!rows ? <p>{t("Katalog niedostępny.", "Catalog unavailable.")}</p> : !rows.length ? <p>{t("Brak wyników.", "No results.")}</p> : rows.map((pkg) => (
           <div key={`${pkg.source}:${pkg.id}`}>
             <button type="button" className="link" onClick={(e) => {

@@ -55,6 +55,7 @@ export type Device = {
   operation: Operation | null;
   name: string;
   paired: boolean;
+  removal_supported?: boolean;
   flatpak_status?: "blocked" | "not_verified" | "failed" | null;
   agent_version?: string | null;
   update_status?: keyof typeof updateLabels | null;

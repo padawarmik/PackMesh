@@ -1,10 +1,11 @@
 import { t } from "./i18n.ts";
-import { aptName, packageKey, resolvePackage, windowsName, type Device, type Profiles } from "./profiles.ts";
+import { aptName, type Fleet, managed, packageKey, resolvePackage, windowsName, type Device, type Profiles } from "./profiles.ts";
 export type Installed = {
   name: string;
   version: string;
   source: "apt" | "pacman" | "foreign" | "flatpak" | "winget" | "choco" | "registry";
   dependency: boolean;
+  removable?: boolean;
   update?: string;
   vulnerable?: boolean;
 };
@@ -12,6 +13,39 @@ export type Report = {
   last_seen: number | null;
   inventory: Installed[] | null;
 };
+const essentials = new Set([
+  "packmesh-agent", "base", "base-files", "base-passwd", "bash", "coreutils", "filesystem",
+  "glibc", "libc6", "systemd", "systemd-sysv", "init", "pacman", "apt", "dpkg", "sudo",
+  "linux", "grub", "mkinitcpio", "networkmanager", "network-manager", "openssh", "openssh-server",
+]);
+
+export function removalFilter(fleet: Fleet, name: string, seen: Report["last_seen"]) {
+  const device = fleet.devices.find(d => d.name === name);
+  if (!fleet.admin || !device?.paired || device.removal_supported !== true ||
+      device.revision !== fleet.revision || device.reported_mode !== "auto" ||
+      device.connection !== "online" ||
+      seen === null || seen !== device.last_seen ||
+      (device.operation && !device.operation.finished_at) ||
+      fleet.profiles.devices[name]?.mode !== "auto") return () => false;
+  const desired = managed(fleet.profiles, name, device.platform);
+  const windowsIds = device.platform === "windows"
+    ? new Set([...desired].map(pkg => pkg.split(":")[1]?.toLowerCase())) : undefined;
+  return (item: Installed) => {
+    if (!item.version || item.dependency !== false) return false;
+    if (windowsIds) {
+      const id = item.name.toLowerCase();
+      return item.removable === true && windowsName(`${item.source}:${item.name}`) &&
+        !windowsIds.has(id) && !/^(?:packmesh|chocolatey|microsoft\.desktopappinstaller$|winget$)/.test(id) &&
+        /^[A-Za-z0-9][A-Za-z0-9._+-]{0,255}$/.test(item.version) && item.version.toLowerCase() !== "unknown";
+    }
+    if (!["pacman", "foreign", "apt", "flatpak"].includes(item.source)) return false;
+    const base = item.name.split(":")[0];
+    if (essentials.has(base) || base.startsWith("linux-")) return false;
+    if (item.source === "flatpak") return !desired.has(`flatpak:${item.name}`);
+    const native = item.name.replace(/:amd64$/, "");
+    return !desired.has(native) && !desired.has(`aur:${native}`);
+  };
+}
 function inventoryKey({ source, name }: Installed) {
   if (source === "flatpak") return `flatpak:${name}`;
   if (source === "winget" || source === "choco" || source === "registry")

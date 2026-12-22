@@ -58,9 +58,97 @@ pub(super) async fn enqueue(
     .ok_or(Status::NOT_FOUND)?;
     let id=sqlx::query_scalar(
         "INSERT INTO operations(device,actor,action,result) VALUES($1,$2,'sync','queued')
-        ON CONFLICT(device) WHERE finished_at IS NULL DO UPDATE SET device=excluded.device RETURNING id",
+        ON CONFLICT(device) WHERE finished_at IS NULL DO UPDATE SET device=excluded.device WHERE operations.removal IS NULL RETURNING id",
     )
-        .bind(name).bind(user.subject).fetch_one(&mut *tx).await.map_err(|_|DB)?;
+        .bind(name).bind(user.subject).fetch_optional(&mut *tx).await.map_err(|_|DB)?.ok_or(Status::CONFLICT)?;
+    tx.commit().await.map_err(|_| DB)?;
+    f.changes.send_replace(());
+    Ok(Json(id))
+}
+
+pub(super) async fn remove(
+    State(f): State<Fleet>,
+    Path(name): Path<String>,
+    Extension(user): Extension<oidc::User>,
+    Json(target): Json<packmesh::Removal>,
+) -> Api<Json<i64>> {
+    let mut tx = f.pool.begin().await.map_err(|_| DB)?;
+    let (revision, data) = current(&mut tx).await?;
+    let profiles = Profiles::parse(&data.to_string()).map_err(|_| DB)?;
+    if profiles.mode(&name) != Some(Mode::Auto) || target.version.is_empty() {
+        return Err(Status::CONFLICT);
+    }
+    let platform: String = sqlx::query_scalar(
+        "SELECT platform FROM device_access WHERE name=$1 AND token_hash IS NOT NULL
+         AND removal_supported AND reported_mode='auto' AND revision=$2
+         AND last_seen >= now()-interval '30 minutes'
+         AND inventory @> jsonb_build_array($3::jsonb || CASE WHEN platform='windows'
+             THEN '{\"dependency\":false,\"removable\":true}'::jsonb ELSE '{\"dependency\":false}'::jsonb END) FOR UPDATE",
+    )
+    .bind(&name)
+    .bind(revision)
+    .bind(json!(target).to_string())
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| DB)?
+    .ok_or(Status::CONFLICT)?;
+    let platform = serde_json::from_value(json!(platform)).map_err(|_| DB)?;
+    let wanted = profiles
+        .desired_for(&name, platform)
+        .ok_or(Status::CONFLICT)?;
+    let allowed = match target.source.as_str() {
+        "winget" | "choco" if platform == Platform::Windows => {
+            let id = target.name.to_ascii_lowercase();
+            platform.supports(&format!("{}:{id}", target.source))
+                && !id.starts_with("packmesh")
+                && !id.starts_with("chocolatey")
+                && !matches!(id.as_str(), "microsoft.desktopappinstaller" | "winget")
+                && !target.version.eq_ignore_ascii_case("unknown")
+                && target.version.as_bytes()[0].is_ascii_alphanumeric()
+                && target
+                    .version
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._+-".contains(&c))
+                && !wanted.iter().any(|pkg| {
+                    pkg.split_once(':')
+                        .is_some_and(|(_, name)| name.eq_ignore_ascii_case(&id))
+                })
+        }
+        "flatpak" => !wanted.contains(&format!("flatpak:{}", target.name)),
+        "apt" | "pacman" | "foreign" => {
+            !wanted.contains(&target.name)
+                && !wanted.contains(&format!("aur:{}", target.name))
+                && !matches!(
+                    target.name.as_str(),
+                    "packmesh-agent"
+                        | "pacman"
+                        | "apt"
+                        | "dpkg"
+                        | "systemd"
+                        | "glibc"
+                        | "linux"
+                        | "sudo"
+                        | "bash"
+                        | "base"
+                )
+        }
+        _ => false,
+    };
+    if !allowed {
+        return Err(Status::CONFLICT);
+    }
+    let id = sqlx::query_scalar(
+        "INSERT INTO operations(device,actor,action,result,removal,removal_revision)
+         VALUES($1,$2,'remove','queued',$3::jsonb,$4) ON CONFLICT DO NOTHING RETURNING id",
+    )
+    .bind(name)
+    .bind(user.subject)
+    .bind(json!(target).to_string())
+    .bind(revision)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| DB)?
+    .ok_or(Status::CONFLICT)?;
     tx.commit().await.map_err(|_| DB)?;
     f.changes.send_replace(());
     Ok(Json(id))
@@ -69,6 +157,8 @@ pub(super) async fn enqueue(
 #[derive(Deserialize)]
 pub(super) struct Poll {
     scheduled: bool,
+    #[serde(default)]
+    removal: bool,
     agent_version: Option<String>,
     since: Option<packmesh::PollStamp>,
 }
@@ -115,11 +205,38 @@ pub(super) async fn claim(
         update_generation: generation,
     };
     let refresh = p.since.as_ref().is_some_and(|last| last != &stamp);
-    let mut id=sqlx::query_scalar(
+    let capable = p.scheduled && p.since.is_some() && p.removal;
+    let capability_changed = p.scheduled
+        && sqlx::query(
+            "UPDATE device_access SET removal_supported=$2 WHERE name=$1 AND removal_supported<>$2",
+        )
+        .bind(&name)
+        .bind(capable)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| DB)?
+        .rows_affected()
+            > 0;
+    let claimed: Option<(i64, Option<String>)> = sqlx::query_as(
         "UPDATE operations SET result='running',started_at=now()
-         WHERE device=$1 AND $2 AND result='queued' AND requested_at >= now()-interval '5 minutes' RETURNING id",
+         WHERE device=$1 AND $2 AND result='queued' AND requested_at >= now()-interval '5 minutes'
+         AND (removal IS NULL OR ($3 AND removal_revision=$4 AND EXISTS (
+           SELECT FROM device_access WHERE name=$1 AND last_seen <= operations.requested_at)))
+         RETURNING id,removal::text",
     )
-        .bind(&name).bind(p.scheduled).fetch_optional(&mut *tx).await.map_err(|_|DB)?;
+    .bind(&name)
+    .bind(p.scheduled)
+    .bind(capable)
+    .bind(revision)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| DB)?;
+    let (mut id, removal) = claimed.unzip();
+    let removal = removal
+        .flatten()
+        .map(|s| serde_json::from_str(&s))
+        .transpose()
+        .map_err(|_| DB)?;
     // A rollout must not wait for the full inventory interval. Wake once per
     // eligible target; the actual claim still rechecks mode, window and wave.
     let wake: Option<i64> = if p.scheduled
@@ -178,13 +295,14 @@ pub(super) async fn claim(
         .map_err(|_| DB)?;
     }
     tx.commit().await.map_err(|_| DB)?;
-    if id.is_some() {
+    if id.is_some() || capability_changed {
         f.changes.send_replace(());
     }
     // Older agents expect a bare number or null.
     Ok(Json(if p.since.is_some() {
         json!(packmesh::PollReply {
             operation_id: id,
+            removal,
             stamp
         })
     } else {
@@ -201,7 +319,15 @@ pub(super) async fn finish(
 ) -> Api<bool> {
     let changed = sqlx::query(
         "UPDATE operations SET result=$3,finished_at=now()
-         WHERE device=$1 AND id=$2 AND result='running'",
+         WHERE device=$1 AND id=$2 AND result='running'
+         AND (removal IS NULL OR $3 <> 'ok' OR EXISTS (
+           SELECT FROM device_access a WHERE a.name=$1 AND a.inventory IS NOT NULL
+             AND a.reported_mode='auto' AND a.revision=removal_revision
+             AND NOT EXISTS (SELECT FROM jsonb_array_elements(a.inventory) item
+               WHERE CASE WHEN removal->>'source' IN ('winget','choco') THEN
+                 item->>'source'=removal->>'source' AND lower(item->>'name')=lower(removal->>'name')
+               ELSE item->>'name'=removal->>'name'
+                 AND (item->>'source'='flatpak')=(removal->>'source'='flatpak') END)))",
     )
     .bind(name)
     .bind(id)

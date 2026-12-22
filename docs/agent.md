@@ -184,6 +184,19 @@ Runtime dependencies can require substantial disk space. Apps are not launched,
 updated or removed. Unavailable or unverified apps stay in the missing list;
 the dashboard shows a reason. Interactive approval still uses the normal `flathub` remote.
 
+### One-click removal
+
+An admin can queue one exact package from the last successful inventory in Auto.
+Only scheduled polls advertising removal support can claim it. A changed profile
+revision or newer inventory before claim invalidates the request. The agent
+checks the current plan, source, version and explicit installation locally. It
+skips normal installs, rollouts and agent updates during this operation.
+The system installer rechecks native targets before a non-recursive Pacman
+removal (including foreign packages) or `dpkg --remove` on amd64 Debian/Ubuntu.
+User Flatpaks require an unambiguous app ref. No dependency cleanup or purge is
+requested. Package hooks can still run. Success requires a fresh inventory
+without the package. There is no automatic retry after a failed removal.
+
 ### Native installer
 
 The Arch package starts `packmesh-install.socket` during installation or upgrade
@@ -191,7 +204,8 @@ and on boot. The user timer retains `NoNewPrivileges=yes`. Auto needs no sudo,
 new pairing or local mode switch for existing `wheel` users. Manual `--apply`
 still prompts locally. No sudoers or group membership changes are made.
 
-**Local trust boundary:** every member of `wheel` can directly request installs
+**Local trust boundary:** every member of `wheel` (or `sudo` on APT systems)
+can directly request installs and eligible native removals
 through this socket, even without pairing. Only install this package on systems
 where that group is trusted for this capability. Non-members can still report
 inventory but cannot request automatic installs. A separate root service checks

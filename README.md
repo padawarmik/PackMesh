@@ -20,7 +20,7 @@ The command checks the pinned installer SHA-256 before execution. The default lo
 is empty; see the manual setup for package permissions or pairing an existing installation.
 
 ```powershell
-& { $ErrorActionPreference='Stop'; $id=[Security.Principal.WindowsIdentity]::GetCurrent(); if ([Security.Principal.WindowsPrincipal]::new($id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use a non-elevated terminal' }; $p=Start-Process 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList ('-NoProfile -Command "$ErrorActionPreference=''Stop''; $file=Join-Path ''C:\Program Files'' ([guid]::NewGuid().ToString() + ''.ps1''); try { Invoke-WebRequest -UseBasicParsing ''https://github.com/padawarmik/PackMesh/releases/download/v0.10.4/install.ps1'' -OutFile $file; if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne ''aa68e57db30eae0aadff9c3cc48991f691bab365f84351ec4f66242f0c48c4aa'') { throw ''Invalid installer hash'' }; & $file -Server ''https://fleet.example.org'' -Device ''laptop'' -UserSid ' + $id.User.Value + ' } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }"'); if ($p.ExitCode -ne 0) { throw 'Machine setup failed' }; & 'C:\Program Files\PackMesh\packmesh-agent.exe' provision 'https://fleet.example.org' 'laptop'; if ($LASTEXITCODE) { throw 'Provisioning failed' } }
+& { $ErrorActionPreference='Stop'; $id=[Security.Principal.WindowsIdentity]::GetCurrent(); if ([Security.Principal.WindowsPrincipal]::new($id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use a non-elevated terminal' }; $p=Start-Process 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList ('-NoProfile -Command "$ErrorActionPreference=''Stop''; $file=Join-Path ''C:\Program Files'' ([guid]::NewGuid().ToString() + ''.ps1''); try { Invoke-WebRequest -UseBasicParsing ''https://github.com/padawarmik/PackMesh/releases/download/v0.11.0/install.ps1'' -OutFile $file; if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne ''6460a86b90d267c330db62d340d43327e51996e5380d9bdbd9b78d01a1d4f69b'') { throw ''Invalid installer hash'' }; & $file -Server ''https://fleet.example.org'' -Device ''laptop'' -UserSid ' + $id.User.Value + ' } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }"'); if ($p.ExitCode -ne 0) { throw 'Machine setup failed' }; & 'C:\Program Files\PackMesh\packmesh-agent.exe' provision 'https://fleet.example.org' 'laptop'; if ($LASTEXITCODE) { throw 'Provisioning failed' } }
 ```
 
 Windows targets use exact package manager IDs. For example, add this property
@@ -57,7 +57,7 @@ requires neither Rust nor a local checkout.
 
 **Local permissions:** the installer socket allows `wheel` members on Arch
 (core/extra) or `sudo` members on Debian/Ubuntu (configured APT sources) to
-install missing packages even without pairing. Only deploy where those groups
+install missing packages and remove eligible native packages even without pairing. Only deploy where those groups
 and repositories are trusted. The timer
 itself runs without privilege escalation; Auto does not use sudo.
 
@@ -225,11 +225,26 @@ version differences, and a suggested group of explicit packages with matching
 sources. Foreign packages require confirmation before mapping them to AUR.
 Use the device list to change mode or attach/detach a group in one revision.
 
-In the group or device editor, submitting a catalog search sends the query to
-archlinux.org and flathub.org via the server (outbound HTTPS). It does not send
-inventory or device details. Results show up to 25 Arch packages and 5 Flathub
-apps, with versions where available. Verified is informational; the agent still
-checks eligibility independently. Selecting a result only edits the draft.
+For an online device in **Auto**, the **×** beside an eligible installed
+package queues a real uninstall immediately, without a confirmation dialog.
+Only administrators can request it. The agent runs it on the next scheduled
+poll; an unclaimed request expires after five minutes. Check the operation result
+and refreshed inventory. This does not edit the profile. Desired packages and
+protected targets are excluded. Linux also excludes dependencies. See
+[Linux safeguards](docs/agent.md#one-click-removal). Windows requires a separate
+[local removal allowlist](packaging/windows/README.md#allowing-one-click-removals)
+for WinGet and Chocolatey. Registry-only entries are never removal targets.
+Run the server migration and upgrade the server, agent and installer first.
+
+In the group editor, search Arch Linux, Flathub, AUR, Debian, Ubuntu, WinGet
+or Chocolatey. Device editors show sources for the reported platform. Arch,
+groups and devices with no reported platform default to Arch Linux and Flathub
+together. Debian and Ubuntu default to their own APT catalog, and Windows to
+WinGet. APT searches cover Debian stable and Ubuntu 24.04 LTS. WinGet search
+uses the third-party winstall index (`api.winstall.app`), not the local Windows
+catalog. The server sends the query to the selected source or pair over HTTPS,
+without inventory or device details. Selecting a result only edits the draft.
+Flathub's Verified label is informational; the agent checks eligibility independently.
 
 ## Run a private fleet
 
@@ -312,7 +327,7 @@ For new machines, see [provisioning and group matching](docs/agent.md#provision-
 Use [local-only dotfiles](docs/agent.md#local-only-dotfiles) to keep file contents out of revision history.
 
 Devices inherit the union of their groups. `include` adds individual packages;
-`exclude` wins over both groups and includes. Local extras are never removed.
+`exclude` wins over both groups and includes. Profile reconciliation never removes local extras.
 Use bare Pacman or APT names, `aur:paru` or `flatpak:org.videolan.VLC`. Pacman and AUR
 share the installed package database. Comparison is by name, not version.
 

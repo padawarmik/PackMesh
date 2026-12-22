@@ -140,7 +140,8 @@ url, flow = begin("viewer")
 session = auth(url, flow)["Set-Cookie"].split(";")[0]
 assert not api(state, admin)["admin"]
 with subscribe():
-    for path, verb in [(profiles, "PUT"), (pair, "POST"), (pair.removesuffix("/pair"), "DELETE"), (sync_request, "POST")]:
+    for path, verb in [(profiles, "PUT"), (pair, "POST"), (pair.removesuffix("/pair"), "DELETE"),
+                       (sync_request, "POST"), (pair.removesuffix("pair") + "remove", "POST")]:
         api(path, admin, {}, 403, verb)
 api("/auth/logout", admin, status=204, method="POST")
 api(events, admin, status=401)
@@ -794,6 +795,70 @@ if os.environ.get("BROWSER_TEST") == "1":
     subprocess.run(["node", "tests/projection.cjs", origin], check=True, env=browser_env)
     assert laptop_state()["revision"] == 8 and laptop_state()["projected"]
 print('Rollouts: windows, concurrent claims, waves, failure barrier, reports and agent socket passed')
+# A removal is a single, version-bound operation, not a profile edit.
+snapshot = api(state, admin)
+policy = snapshot['profiles']
+policy['devices']['laptop'] = {'groups': [], 'mode': 'auto', 'include': ['git']}
+api(profiles, admin, {'revision': snapshot['revision'], 'profiles': policy}, method='PUT')
+key = enroll('laptop')
+remove = '/v1/admin/devices/laptop/remove'
+target = {'name': 'vlc', 'source': 'pacman', 'version': '1'}
+report = {'revision': api(state, admin)['revision'], 'missing': [], 'mode': 'auto',
+          'inventory': [target | {'dependency': False}, target | {'name': 'git', 'dependency': False},
+                        target | {'name': 'libfoo', 'dependency': True}]}
+api(device + '/report', key, report, 204)
+api(remove, admin, target, 409)
+poll = {'scheduled': True, 'since': before, 'removal': True}
+first = api(device + '/claim', key, poll)
+if first['operation_id']:
+    api(device + '/report', key, report | {'operation_id': first['operation_id']}, 204)
+assert laptop_state()['removal_supported']
+api(remove, key, target, 401)
+for invalid in [{'name': 'git'}, {'name': 'libfoo'}, {'version': '2'}, {'source': 'foreign'}]:
+    api(remove, admin, target | invalid, 409)
+op = api(remove, admin, target)
+api(remove, admin, target, 409)
+api(sync_request, admin, {}, 409)
+assert api(device + '/claim', key, {'scheduled': True}) is None
+claim = api(device + '/claim', key, poll)
+assert claim['operation_id'] == op and claim['removal'] == target
+assert 'removal' not in api(device + '/claim', key, poll)
+api(device + '/report', key, report | {'operation_id': op}, 409)
+assert laptop_state()['operation']['result'] == 'running'
+api(device + '/report', key, report | {'operation_id': op, 'inventory': report['inventory'][1:]}, 204)
+assert laptop_state()['operation']['result'] == 'ok'
+api(remove, admin, target, 409)
+# A profile change invalidates the queued request before the next poll.
+api(device + '/report', key, report, 204)
+api(remove, admin, target)
+policy['devices']['laptop']['mode'] = 'read_only'
+api(profiles, admin, {'revision': report['revision'], 'profiles': policy}, method='PUT')
+assert 'removal' not in api(device + '/claim', key, poll)
+api(remove, admin, target, 409)
+print('Removal: capability, inventory, profile, exclusive claim and completion passed')
+policy['devices']['laptop'] = {'groups': [], 'mode': 'auto', 'include': ['winget:Git.Git']}
+api(profiles, admin, {'revision': api(state, admin)['revision'], 'profiles': policy}, method='PUT')
+key = enroll('laptop')
+assert api(device + '/plan', key, platform='windows')['removals']
+win_target = {'name': 'Vendor.App', 'source': 'winget', 'version': '2.0'}
+win_items = [win_target | {'dependency': False, 'removable': True},
+             win_target | {'dependency': False, 'source': 'registry'},
+             win_target | {'dependency': False, 'source': 'choco', 'name': 'git.git', 'removable': True},
+             win_target | {'dependency': False, 'source': 'choco', 'name': 'vlc'}]
+win_poll = api(device + '/claim', key, poll, platform='windows')
+win_body = {'revision': api(state, admin)['revision'], 'mode': 'auto', 'inventory': win_items, 'missing': []}
+api(device + '/report', key, win_body | {'operation_id': win_poll['operation_id']}, 204, platform='windows')
+for blocked in win_items[1:]:
+    api(remove, admin, {field: blocked[field] for field in win_target}, 409)
+if os.environ.get('BROWSER_TEST') == '1':
+    subprocess.run(['node', 'tests/windows-removal.cjs', origin], check=True, env=browser_env)
+    op = laptop_state()['operation']['id']
+else:
+    op = api(remove, admin, win_target)
+assert api(device + '/claim', key, poll, platform='windows')['removal'] == win_target
+api(device + '/report', key, win_body | {'operation_id': op, 'inventory': win_items[1:]}, 204, platform='windows')
+assert laptop_state()['operation']['result'] == 'ok'
+print('Windows removal: local approval, manager identity and registry exclusion passed')
 auth(origin + "/auth/logout", session, 403, "POST")
 with subscribe() as stream:
     api("/auth/logout", admin, status=204, method="POST")

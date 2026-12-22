@@ -270,6 +270,7 @@ function Dashboard({
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
   const [inventory, setInventory] = useState(false);
+  const [removal, setRemoval] = useState<{ id: number; pkg: string }>();
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState("All");
   const lang = language();
@@ -346,6 +347,9 @@ function Dashboard({
     panel?.kind === "device"
       ? devices.find((d) => d.name === panel.name)
       : undefined;
+  const operation = removal && (selected?.operation?.id === removal.id
+    ? selected.operation
+    : fleet.operations.find(op => op.id === removal.id));
   const visible = devices.filter(
     (d) =>
       (filter === "All" || status(d, revision) === filter) &&
@@ -355,6 +359,7 @@ function Dashboard({
   );
   function open(next?: Panel) {
     setInventory(false);
+    setRemoval(undefined);
     setPanel(next);
     setDeferred(false);
     setError("");
@@ -434,6 +439,14 @@ function Dashboard({
             "Nowsza wersja profilu pojawi się po zamknięciu okna. Twoje zmiany nie zostały nadpisane.",
             "A newer profile will appear when you close this dialog. Your changes have not been overwritten.",
           )}
+        </p>
+      )}
+      {removal && (
+        <p role={operation?.finished_at && operation.result !== "ok" ? "alert" : "status"}>
+          {operation && operation.result !== "queued"
+            ? `${t("Odinstalowanie", "Uninstall")} · ${results[operation.result]}`
+            : t("Zlecono odinstalowanie", "Uninstall queued")}
+          {": "}{removal.pkg} · #{removal.id}
         </p>
       )}
       {notice && <p role="status">{notice}</p>}
@@ -761,6 +774,11 @@ function Dashboard({
                     </button>
                   ))}
                 </div>
+                {!removal && selected.operation?.action === "remove" && (
+                  <p role={selected.operation.finished_at && selected.operation.result !== "ok" ? "alert" : "status"}>
+                    {t("Odinstalowanie #", "Uninstall #")}{selected.operation.id} · {results[selected.operation.result]}
+                  </p>
+                )}
                 {inventory && !selected.paired && (
                   <p>
                     {t(
@@ -774,12 +792,26 @@ function Dashboard({
                     name={selected.name}
                     fleet={fleet}
                     load={client.inventory}
+                    remove={busy || stale || deferred || (removal && !operation?.finished_at)
+                      ? undefined
+                      : item => run(async () => {
+                          setRemoval(undefined);
+                          try {
+                            const id = await client.remove(selected.name, item);
+                            setRemoval({ id, pkg: item.name });
+                          } catch {
+                            setError(t(
+                              `Nie udało się zlecić odinstalowania: ${item.name}. Odśwież raport.`,
+                              `Failed to queue uninstall: ${item.name}. Refresh the report.`,
+                            ));
+                          }
+                        })}
                     publish={publish}
                   />
                 )}
                 <div hidden={inventory}>
                   <DeviceSummary device={selected} fleet={fleet} />
-                  {selected.operation && (
+                  {selected.operation && selected.operation.action !== "remove" && (
                     <p role="status">
                       {t("Synchronizacja #", "Sync #")}
                       {selected.operation.id} ·{" "}

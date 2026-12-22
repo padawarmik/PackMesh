@@ -284,6 +284,7 @@ fn response<T: serde::de::DeserializeOwned>(req: RequestBuilder) -> Result<T> {
 #[derive(Deserialize)]
 struct Poll {
     operation_id: Option<i64>,
+    removal: Option<Removal>,
     #[serde(flatten)]
     stamp: Stamp,
 }
@@ -328,14 +329,16 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
     let endpoint = format!("{base}/v1/devices/{device}");
     let post = |path: &str| device_request(client.post(format!("{endpoint}/{path}")), &c.token);
     let mut operation = None;
+    let mut removal = None;
     if action == Action::Poll {
-        let poll: Poll = response(
-            post("claim").json(&json!({"scheduled":true,"agent_version":VERSION,"since":c.since})),
-        )?;
+        let poll: Poll = response(post("claim").json(
+            &json!({"scheduled":true,"agent_version":VERSION,"since":c.since,"removal":true}),
+        ))?;
         let Some(id) = poll.operation_id else {
             return Ok(());
         };
         operation = Some(id);
+        removal = poll.removal.map(|r| (poll.stamp.revision, r));
         c.since = poll.stamp;
         if store.save(&c).is_err() {
             eprintln!("Cannot save poll cursor.");
@@ -355,13 +358,27 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
                 .context("sync already running")?,
             );
         }
+        ensure!(
+            removal
+                .as_ref()
+                .is_none_or(|(rev, _)| *rev == plan.revision),
+            "profile changed after removal claim"
+        );
         let outcome = reconcile(
             &plan,
             action,
             operation,
+            removal.as_ref().map(|(_, r)| r),
             || {
                 reason = "inventory_failed";
-                scan()
+                let mut inventory = scan()?;
+                if plan.removals
+                    && let Ok(policy) = fs::read(r"C:\Program Files\PackMesh\policy.json")
+                    && policy.len() <= 65536
+                {
+                    inventory.mark_removable(&policy);
+                }
+                Ok(inventory)
             },
             install,
         )?;
@@ -390,6 +407,6 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
             .json(&json!({"operation_id":id,"reason":reason}))
             .send();
     }
-    ensure!(!result?, "one or more installations failed");
+    ensure!(!result?, "package operation failed");
     Ok(())
 }

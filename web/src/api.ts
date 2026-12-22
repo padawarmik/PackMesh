@@ -50,7 +50,9 @@ export function api(onUnauthorized?: () => void) {
     rollout: (id: number) => request<Rollout>(`/v1/admin/rollouts/${id}`),
     logout: () => request<void>("/auth/logout", "POST"),
     state: () => request<Fleet>("/v1/admin/state"),
-    catalog: (q: string) => request<Catalog>(`/v1/admin/catalog?q=${encodeURIComponent(q)}`),
+    catalog: (q: string, source?: CatalogSource) => request<Catalog>(
+      `/v1/admin/catalog?q=${encodeURIComponent(q)}${source ? `&source=${encodeURIComponent(source)}` : ""}`,
+    ),
     revision: (id: number) => request<Profiles>(`/v1/admin/revisions/${id}`),
     publish: (revision: number, profiles: Profiles) =>
       request<{ revision: number }>("/v1/admin/profiles", "PUT", {
@@ -61,6 +63,7 @@ export function api(onUnauthorized?: () => void) {
       request<Report>(
         `/v1/admin/devices/${encodeURIComponent(name)}/inventory`,
       ),
+    remove: (device: string, { name, source, version }: import("./inventory").Installed) => request<number>(`/v1/admin/devices/${encodeURIComponent(device)}/remove`, "POST", { name, source, version }),
     sync: (name: string) =>
       request<number>(`/v1/admin/devices/${encodeURIComponent(name)}/sync`, "POST"),
     pair: (name: string) =>
@@ -74,7 +77,8 @@ export function api(onUnauthorized?: () => void) {
 }
 
 export type CatalogItem = { id: string; source: string; version: string | null; verified?: boolean | null };
-export type Catalog = { arch: CatalogItem[] | null; flathub: CatalogItem[] | null };
+export type CatalogSource = "arch" | "flathub" | "aur" | "debian" | "ubuntu" | "winget" | "choco";
+export type Catalog = Record<CatalogSource, CatalogItem[] | null>;
 type Period = { starts: number; ends: number };
 
 export function rolloutBlock(d: Device, profiles: Profiles, now: number, key?: string | null) {

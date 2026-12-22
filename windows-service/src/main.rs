@@ -7,7 +7,8 @@ fn acl(sid: &str) -> String {
     format!("D:P(A;;GA;;;SY)(A;;0x12008b;;;{sid})")
 }
 
-const INSTALL: &str = r"$ErrorActionPreference = 'Stop'
+const MAX_REQUEST: usize = 540;
+const IMPORT: &str = r"$ErrorActionPreference = 'Stop'
 $PSModuleAutoLoadingPreference = 'None'
 $root = 'C:\Program Files\WindowsPowerShell\Modules\Microsoft.WinGet.Client'
 $manifest = $root + '\Microsoft.WinGet.Client.psd1'
@@ -20,17 +21,37 @@ foreach ($dir in [IO.Directory]::GetDirectories($root)) {
     }
 }
 Import-Module -Name $manifest -ErrorAction Stop
-$r = Microsoft.WinGet.Client\Install-WinGetPackage -Id $env:PACKMESH_ID -MatchOption Equals -Source winget -Scope Machine -Mode Silent -AcceptPackageAgreements -AcceptSourceAgreements -Confirm:$false
+";
+const INSTALL: &str = r"$r = Microsoft.WinGet.Client\Install-WinGetPackage -Id $env:PACKMESH_ID -MatchOption Equals -Source winget -Scope Machine -Mode Silent -AcceptPackageAgreements -AcceptSourceAgreements -Confirm:$false
 if ($r.Status -ne 'Ok' -or $r.Id -cne $env:PACKMESH_ID) { exit 1 }
 exit 0";
 
-impl Package<'_> {
+// Get/Uninstall have no -Scope. WinGet maps installed Machine metadata to System.
+// Fail closed if the module no longer exposes the underlying catalog object.
+const REMOVE: &str = r"$items = @(Microsoft.WinGet.Client\Get-WinGetPackage -Id $env:PACKMESH_ID -MatchOption Equals -Source winget -AcceptSourceAgreements)
+if ($items.Count -ne 1) { exit 1 }
+$pkg = $items[0]
+if ($pkg.Id -cne $env:PACKMESH_ID -or $pkg.Source -cne 'winget' -or $pkg.InstalledVersion -cne $env:PACKMESH_VERSION) { exit 1 }
+$property = $pkg.GetType().BaseType.GetProperty('CatalogPackageCOM', [Reflection.BindingFlags]'Instance,NonPublic')
+$installed = $property.GetValue($pkg).InstalledVersion
+if ($installed.GetMetadata('InstalledScope') -cne 'System') { exit 1 }
+$r = Microsoft.WinGet.Client\Uninstall-WinGetPackage -PSCatalogPackage $pkg -Mode Silent -Confirm:$false
+if ($r.Status -ne 'Ok' -or $r.Id -cne $env:PACKMESH_ID) { exit 1 }
+exit 0";
+
+#[derive(Debug, PartialEq)]
+struct Request<'a> {
+    package: Package<'a>,
+    removal_version: Option<&'a str>,
+}
+
+impl Request<'_> {
     fn command(&self) -> Command {
-        let mut cmd = match self {
-            Self::Winget(_) => {
+        let mut cmd = match self.package {
+            Package::Winget(_) => {
                 Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
             }
-            Self::Choco(_) => Command::new(r"C:\ProgramData\chocolatey\bin\choco.exe"),
+            Package::Choco(_) => Command::new(r"C:\ProgramData\chocolatey\bin\choco.exe"),
         };
         // Only the SCM's LocalSystem profile, not an interactive user's environment.
         cmd.env_clear()
@@ -70,19 +91,30 @@ impl Package<'_> {
         cmd.env("Path",r"C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0");
         cmd.env("ComSpec", r"C:\Windows\System32\cmd.exe");
         cmd.env("PSModulePath",r"C:\Windows\System32\WindowsPowerShell\v1.0\Modules;C:\Program Files\WindowsPowerShell\Modules");
-        match self {
-            Self::Winget(id) => {
+        match self.package {
+            Package::Winget(id) => {
+                let action = if let Some(version) = self.removal_version {
+                    cmd.env("PACKMESH_VERSION", version);
+                    REMOVE
+                } else {
+                    INSTALL
+                };
                 cmd.env("PACKMESH_ID", id).args([
                     "-NoLogo",
                     "-NoProfile",
                     "-NonInteractive",
                     "-Command",
-                    INSTALL,
+                    &format!("{IMPORT}{action}"),
                 ]);
             }
-            Self::Choco(id) => {
-                cmd.env("ChocolateyInstall", r"C:\ProgramData\chocolatey")
-                    .args([
+            Package::Choco(id) => {
+                cmd.env("ChocolateyInstall", r"C:\ProgramData\chocolatey");
+                if let Some(version) = self.removal_version {
+                    cmd.args(["uninstall", id])
+                        .arg(format!("--version={version}"))
+                        .arg("--yes");
+                } else {
+                    cmd.args([
                         "install",
                         id,
                         "--yes",
@@ -90,6 +122,7 @@ impl Package<'_> {
                         "--require-checksums",
                         "--source=https://community.chocolatey.org/api/v2/",
                     ]);
+                }
             }
         }
         cmd
@@ -106,6 +139,8 @@ fn main() {
 struct Policy {
     sid: String,
     packages: Vec<String>,
+    #[serde(default)]
+    removals: Vec<String>,
 }
 #[derive(Debug, PartialEq)]
 enum Package<'a> {
@@ -127,7 +162,7 @@ impl Policy {
         {
             return None;
         }
-        for package in &policy.packages {
+        for package in policy.packages.iter().chain(&policy.removals) {
             let (source, id) = package.split_once(':')?;
             if id.len() > 255
                 || !id.split('.').all(|part| {
@@ -147,22 +182,55 @@ impl Policy {
                 _ => return None,
             }
         }
+        for package in &policy.removals {
+            let (_, id) = package.split_once(':')?;
+            let lower = id.to_ascii_lowercase();
+            if lower.starts_with("packmesh")
+                || lower.starts_with("chocolatey")
+                || matches!(
+                    lower.as_str(),
+                    "microsoft.desktopappinstaller" | "winget" | "unknown" | "all"
+                )
+            {
+                return None;
+            }
+        }
         Some(policy)
     }
-    fn authorize<'a>(&self, line: &'a [u8]) -> Option<Package<'a>> {
-        if line.len() > 264 {
+    fn authorize<'a>(&self, line: &'a [u8]) -> Option<Request<'a>> {
+        if line.len() > MAX_REQUEST {
             return None;
         }
         let request = std::str::from_utf8(line).ok()?.strip_suffix('\n')?;
-        if !self.packages.iter().any(|s| s == request) {
+        let (key, removal_version, allowed) = if let Some(args) = request.strip_prefix("remove ") {
+            let (key, version) = args.split_once(' ')?;
+            if version.len() > 256
+                || !version.as_bytes().first()?.is_ascii_alphanumeric()
+                || !version
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+                || version.eq_ignore_ascii_case("unknown")
+                || version.eq_ignore_ascii_case("all")
+            {
+                return None;
+            }
+            (key, Some(version), &self.removals)
+        } else {
+            (request, None, &self.packages)
+        };
+        if !allowed.iter().any(|s| s == key) {
             return None;
         }
-        let (source, id) = request.split_once(':')?;
-        match source {
-            "winget" => Some(Package::Winget(id)),
-            "choco" => Some(Package::Choco(id)),
-            _ => None,
-        }
+        let (source, id) = key.split_once(':')?;
+        let package = match source {
+            "winget" => Package::Winget(id),
+            "choco" => Package::Choco(id),
+            _ => return None,
+        };
+        Some(Request {
+            package,
+            removal_version,
+        })
     }
 }
 #[cfg(windows)]
@@ -176,9 +244,9 @@ fn reply(
     reader: &mut impl std::io::Read,
     policy: &Policy,
     expired: impl Fn() -> bool,
-    install: impl FnOnce(Package<'_>) -> bool,
+    execute: impl FnOnce(Request<'_>) -> bool,
 ) -> &'static [u8] {
-    let mut buf = [0; 264];
+    let mut buf = [0; MAX_REQUEST];
     let mut used = 0;
     while used < buf.len() && !expired() {
         let n = match reader.read(&mut buf[used..]) {
@@ -192,7 +260,7 @@ fn reply(
         };
         used += n;
         if buf[..used].contains(&b'\n') {
-            if !expired() && policy.authorize(&buf[..used]).is_some_and(install) {
+            if !expired() && policy.authorize(&buf[..used]).is_some_and(execute) {
                 return b"OK\n";
             }
             break;
@@ -232,7 +300,11 @@ mod tests {
     use super::*;
     #[test]
     fn constrained_launch() {
-        let winget = Package::Winget("Vendor.App").command();
+        let winget = Request {
+            package: Package::Winget("Vendor.App"),
+            removal_version: None,
+        }
+        .command();
         assert_eq!(
             winget.get_program(),
             r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
@@ -248,7 +320,11 @@ mod tests {
             assert!(script.contains(flag));
         }
         assert!(!script.contains("Vendor.App"));
-        let choco = Package::Choco("git.install").command();
+        let choco = Request {
+            package: Package::Choco("git.install"),
+            removal_version: None,
+        }
+        .command();
         assert_eq!(
             choco.get_program(),
             r"C:\ProgramData\chocolatey\bin\choco.exe"
@@ -330,6 +406,118 @@ mod tests {
         );
     }
     #[test]
+    fn explicit_removal() {
+        let policy = Policy::parse(br#"{"sid":"S-1-5-21-1-2-3-1001","packages":["choco:app"],"removals":["choco:vlc","winget:Vendor.App"]}"#).unwrap();
+        assert!(policy.authorize(b"remove choco:app 1\n").is_none());
+        assert!(policy.authorize(b"choco:vlc\n").is_none());
+        let cmd = policy
+            .authorize(b"remove choco:vlc 1.0\n")
+            .unwrap()
+            .command();
+        assert_eq!(
+            cmd.get_args().collect::<Vec<_>>(),
+            ["uninstall", "vlc", "--version=1.0", "--yes"]
+        );
+        let cmd = policy
+            .authorize(b"remove winget:Vendor.App 1.2.3\n")
+            .unwrap()
+            .command();
+        let script = cmd.get_args().last().unwrap().to_str().unwrap();
+        for check in [
+            "Get-WinGetPackage -Id $env:PACKMESH_ID -MatchOption Equals -Source winget",
+            "Count -ne 1",
+            "InstalledVersion -cne $env:PACKMESH_VERSION",
+            "GetMetadata('InstalledScope') -cne 'System'",
+            "Uninstall-WinGetPackage -PSCatalogPackage $pkg -Mode Silent",
+        ] {
+            assert!(script.contains(check), "{check}");
+        }
+        assert!(!script.contains("Vendor.App") && !script.contains("1.2.3"));
+        for (k, v) in [("PACKMESH_ID", "Vendor.App"), ("PACKMESH_VERSION", "1.2.3")] {
+            assert!(cmd
+                .get_envs()
+                .any(|(key, value)| key == k && value.unwrap() == v));
+        }
+    }
+    #[test]
+    fn removal_protocol() {
+        let max = format!("winget:A.{}", "x".repeat(253));
+        let parse = |key: &str| {
+            Policy::parse(&serde_json::to_vec(&serde_json::json!({"sid":"S-1-5-21-1-2-3-1001","packages":[],"removals":[key]})).unwrap())
+        };
+        for bad in [
+            "choco:ALL",
+            "choco:Unknown",
+            "choco:Winget",
+            "winget:pAcKmEsH.Agent",
+            "choco:PackMeshInstaller",
+            "winget:Microsoft.DesktopAppINSTALLER",
+            "choco:CHOCOLATEY-core.extension",
+            "winget:Chocolatey.Cli",
+            "choco:--help",
+            "choco:a b",
+            "winget:A..B",
+            "winget:Vendor.App 1",
+            "cmd:app",
+        ] {
+            assert!(parse(bad).is_none(), "{bad}");
+        }
+        let policy = parse(&max).unwrap();
+        let version = "1".repeat(256);
+        let line = format!("remove {max} {version}\n");
+        assert_eq!(
+            reply(
+                &mut line.as_bytes(),
+                &policy,
+                || false,
+                |req| req.removal_version == Some(version.as_str())
+            ),
+            b"OK\n"
+        );
+        for invalid in [
+            "",
+            "uNkNoWn",
+            "ALL",
+            "-v",
+            ".1",
+            "_1",
+            "+1",
+            "1;exit",
+            "1/2",
+            "1\r",
+            "1 2",
+            "1\n2",
+            "1é",
+            &format!("{version}a"),
+        ] {
+            assert!(
+                policy
+                    .authorize(format!("remove {max} {invalid}\n").as_bytes())
+                    .is_none(),
+                "{invalid}"
+            );
+        }
+        let policy = parse("choco:vlc").unwrap();
+        assert!(policy
+            .authorize(b"remove choco:vlc A1.0_rc-2+build\n")
+            .is_some());
+        for bad in [
+            "remove choco:vlc 1",
+            "remove choco:vlc\n",
+            "remove choco:VLC 1\n",
+            "Remove choco:vlc 1\n",
+            "remove  choco:vlc 1\n",
+            "remove choco:vlc  1\n",
+            "remove choco:vlc 1\nchoco:vlc\n",
+        ] {
+            assert_eq!(
+                reply(&mut bad.as_bytes(), &policy, || false, |_| panic!()),
+                b"ERROR\n"
+            );
+        }
+        assert!(policy.authorize(b"remove choco:vlc \xff\n").is_none());
+    }
+    #[test]
     fn exact_authorization() {
         let policy = Policy::parse(
             br#"{"sid":"S-1-5-21-1-2-3-1001","packages":["winget:Vendor.App","choco:app"]}"#,
@@ -337,13 +525,21 @@ mod tests {
         .unwrap();
         assert_eq!(
             policy.authorize(b"winget:Vendor.App\n"),
-            Some(Package::Winget("Vendor.App"))
+            Some(Request {
+                package: Package::Winget("Vendor.App"),
+                removal_version: None
+            })
         );
         assert_eq!(
             policy.authorize(b"choco:app\n"),
-            Some(Package::Choco("app"))
+            Some(Request {
+                package: Package::Choco("app"),
+                removal_version: None
+            })
         );
         for bad in [
+            "remove winget:Vendor.App 1.0\n",
+            "remove choco:app 1\n",
             "winget:Vendor.app\n",
             "choco:app",
             "choco:app\r\n",

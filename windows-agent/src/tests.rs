@@ -101,6 +101,7 @@ fn sync_rechecks_after_install_and_reports_remaining_gaps() {
         &p,
         Action::Poll,
         Some(12),
+        None,
         || {
             scan_count += 1;
             let mut scan = Inventory::default();
@@ -132,6 +133,7 @@ fn manual_prompts_for_each_and_failed_scan_never_reports() {
         &p,
         Action::Apply,
         None,
+        None,
         || Ok(Inventory::default()),
         |_, confirm| {
             assert!(confirm);
@@ -147,6 +149,7 @@ fn manual_prompts_for_each_and_failed_scan_never_reports() {
             &p,
             Action::Poll,
             None,
+            None,
             || bail!("scan failed"),
             |_, _| panic!()
         )
@@ -160,6 +163,7 @@ fn manual_prompts_for_each_and_failed_scan_never_reports() {
         let out = reconcile(
             &plan(mode),
             action,
+            None,
             None,
             || Ok(Inventory::default()),
             |_, _| panic!(),
@@ -246,6 +250,7 @@ fn unsupported_actions_cannot_reach_installers() {
             &p,
             Action::Poll,
             Some(3),
+            None,
             || Ok(Inventory::default()),
             |_, _| panic!("unexpected installer for {field}"),
         )
@@ -290,12 +295,110 @@ fn service_receives_one_exact_request_and_only_ok_succeeds() {
         });
 }
 #[test]
+fn removal_requires_exact_local_permission_and_a_fresh_scan() {
+    let mut p = plan("auto");
+    p.removals = true;
+    p.operations = true;
+    let mut r = Removal {
+        source: "winget".into(),
+        name: "Vendor.App".into(),
+        version: "2.0".into(),
+    };
+    let policy =
+        br#"{"packages":["winget:Git.Git"],"removals":["winget:Vendor.App","choco:tool"]}"#;
+    let scan = || {
+        let mut inventory = Inventory::default();
+        inventory.winget(
+            br#"{"Sources":[{"Packages":[{"PackageIdentifier":"Vendor.App","Version":"2.0"}]}]}"#,
+        )?;
+        inventory.choco("tool|1.1")?;
+        inventory.mark_removable(policy);
+        Ok(inventory)
+    };
+    let mut attempts = Vec::new();
+    let mut scans = 0;
+    let result = reconcile(
+        &p,
+        Action::Poll,
+        Some(1),
+        Some(&r),
+        || {
+            scans += 1;
+            if scans == 1 {
+                return scan();
+            }
+            let mut fresh = Inventory::default();
+            fresh.winget(br#"{"Sources":[]}"#)?;
+            Ok(fresh)
+        },
+        |t, confirm| {
+            assert!(!confirm);
+            attempts.push(t.line());
+            Ok(true)
+        },
+    )
+    .unwrap();
+    assert_eq!(attempts, ["remove winget:Vendor.App 2.0\n"]);
+    assert_eq!(result.body["apply_failed"], false);
+    assert_eq!(scans, 2);
+    for (action, id) in [
+        (Action::Sync, Some(1)),
+        (Action::Poll, None),
+        (Action::Apply, Some(1)),
+    ] {
+        assert!(reconcile(&p, action, id, Some(&r), scan, |_, _| panic!()).is_err());
+    }
+    for mode in [Mode::Manual, Mode::ReadOnly] {
+        p.mode = mode;
+        assert!(reconcile(&p, Action::Poll, Some(1), Some(&r), scan, |_, _| panic!()).is_err());
+    }
+    p.mode = Mode::Auto;
+    let failed = |p: &Plan, r: &Removal| {
+        reconcile(p, Action::Poll, Some(1), Some(r), scan, |_, _| panic!())
+            .unwrap()
+            .failed
+    };
+    p.packages.insert("choco:vendor.app".into());
+    assert!(failed(&p, &r));
+    p.packages.clear();
+    r.version = "2.1".into();
+    assert!(failed(&p, &r));
+    r = Removal {
+        source: "choco".into(),
+        name: "tool".into(),
+        version: "1.1".into(),
+    };
+    let result = reconcile(&p, Action::Poll, Some(2), Some(&r), scan, |t, _| {
+        assert_eq!(t.line(), "remove choco:tool 1.1\n");
+        Ok(true)
+    })
+    .unwrap();
+    assert!(result.failed, "unchanged inventory is not success");
+    let mut unapproved = Inventory::default();
+    unapproved.choco("tool|1.1").unwrap();
+    unapproved.mark_removable(br#"{"packages":["choco:tool"]}"#);
+    assert!(
+        reconcile(
+            &p,
+            Action::Poll,
+            Some(3),
+            Some(&r),
+            || Ok(std::mem::take(&mut unapproved)),
+            |_, _| panic!()
+        )
+        .unwrap()
+        .failed
+    );
+}
+
+#[test]
 fn service_denial_reports_failed_operation_without_fallback() {
     let mut attempts = 0;
     let result = reconcile(
         &plan("auto"),
         Action::Poll,
         Some(7),
+        None,
         || Ok(Inventory::default()),
         |_, _| {
             attempts += 1;

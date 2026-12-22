@@ -186,7 +186,8 @@ async fn state(
     let operations: Value = serde_json::from_str(&operations).map_err(|_| DB)?;
     let devices:Vec<(String,Option<Vec<String>>)>=sqlx::query_as("SELECT json_build_object('name', d.name, 'paired', a.token_hash IS NOT NULL,
         'connection', CASE WHEN a.last_seen IS NULL THEN 'never' WHEN a.last_seen < now()-make_interval(secs=>2*$2::int) THEN 'offline' ELSE 'online' END,
-        'operation', (SELECT to_json(o) FROM operations o WHERE device=d.name AND action IN ('sync','scheduled','cli') ORDER BY id DESC LIMIT 1),
+        'removal_supported', coalesce(a.removal_supported,false),
+        'operation', (SELECT to_json(o) FROM operations o WHERE device=d.name AND action IN ('sync','scheduled','cli','remove') ORDER BY id DESC LIMIT 1),
         'platform', a.platform, 'maintenance', a.maintenance, 'update_status', a.update_status, 'flatpak_status', a.flatpak_status, 'agent_version', a.agent_version, 'reported_mode', a.reported_mode, 'system', a.system_info, 'last_seen', extract(epoch from a.last_seen), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text,
         CASE WHEN a.token_hash IS NOT NULL AND a.revision <> $3 AND a.inventory IS NOT NULL THEN
           ARRAY(SELECT CASE WHEN item->>'source' IN ('flatpak','winget','choco','registry') THEN (item->>'source') || ':' ELSE '' END || (item->>'name')
@@ -268,7 +269,7 @@ struct Pair {
 async fn pair(State(f): State<Fleet>, Json(p): Json<Pair>) -> Api<Json<Value>> {
     let mut tx = f.pool.begin().await.map_err(|_| DB)?;
     let token = secret()?;
-    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,last_attempt=NULL,last_seen=NULL,platform=NULL,revision=NULL,system_info=NULL,inventory=NULL,attempted_version=NULL,version_attempt_at=NULL,maintenance=NULL,update_status=NULL,flatpak_status=NULL,agent_version=NULL,reported_mode=NULL,missing='{}'
+    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,removal_supported=false,last_attempt=NULL,last_seen=NULL,platform=NULL,revision=NULL,system_info=NULL,inventory=NULL,attempted_version=NULL,version_attempt_at=NULL,maintenance=NULL,update_status=NULL,flatpak_status=NULL,agent_version=NULL,reported_mode=NULL,missing='{}'
         WHERE name=$1 AND code_hash=$2 AND expires_at>now()")
         .bind(&p.device).bind(digest(&p.code).as_slice()).bind(digest(&token).as_slice()).execute(&mut *tx).await.map_err(|_|DB)?;
     if result.rows_affected() != 1 {
@@ -323,7 +324,7 @@ async fn plan(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) ->
         updates::offer(&f.pool, &profiles, revision, &name, &bearer(&h)?).await?
     };
     Ok(Json(
-        json!({"platform":platform,"protocol":1,"server_version":updates::TARGET,"auto_update":auto_update,"revision":revision,"operations":true,"rollouts":linux,"central_rollouts":linux,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":linux && profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
+        json!({"platform":platform,"protocol":1,"server_version":updates::TARGET,"auto_update":auto_update,"revision":revision,"operations":true,"removals":true,"rollouts":linux,"central_rollouts":linux,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":linux && profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
     ))
 }
 async fn packages_for_device(
@@ -372,6 +373,8 @@ struct InstalledPackage {
     source: String,
     dependency: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    removable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     update: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     vulnerable: Option<bool>,
@@ -390,6 +393,7 @@ fn valid_inventory(items: &[InstalledPackage], platform: Platform) -> bool {
             .as_ref()
             .is_some_and(|s| s.is_empty() || s.len() > 256 || s.contains(char::is_control))
             || (item.source == "flatpak" && (item.update.is_some() || item.vulnerable.is_some()))
+            || (item.removable.is_some() && !matches!(item.source.as_str(), "winget" | "choco"))
             || item.name.len() > 255
             || (!matches!(item.source.as_str(), "apt" | "registry") && item.name.contains(':'))
             || item.version.len() > 256
@@ -576,7 +580,7 @@ async fn report(
     Ok(Status::NO_CONTENT)
 }
 async fn health(State(f): State<Fleet>) -> Api<Status> {
-    sqlx::query("SELECT device_access.platform, device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, rollout_targets.wake_sent, operations.canary_version FROM device_access, profile_revisions, operations, rollout_targets LIMIT 0")
+    sqlx::query("SELECT device_access.platform, device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, device_access.removal_supported, rollout_targets.wake_sent, operations.canary_version, operations.removal, operations.removal_revision FROM device_access, profile_revisions, operations, rollout_targets LIMIT 0")
         .execute(&f.pool)
         .await
         .map_err(|_| DB)?;
@@ -618,6 +622,7 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         )
         .route("/v1/admin/rollouts/{id}", get(rollouts::report))
         .route("/v1/admin/devices/{name}/sync", post(operations::enqueue))
+        .route("/v1/admin/devices/{name}/remove", post(operations::remove))
         .route("/v1/admin/events", get(events))
         .route("/v1/admin/state", get(state))
         .route("/v1/admin/catalog", get(catalog::search))
