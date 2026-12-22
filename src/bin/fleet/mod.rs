@@ -354,7 +354,7 @@ async fn plan(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) ->
         updates::offer(&f.pool, &profiles, revision, &name, &bearer(&h)?).await?
     };
     Ok(Json(
-        json!({"platform":platform,"protocol":1,"server_version":updates::TARGET,"auto_update":auto_update,"revision":revision,"operations":true,"removals":true,"rollouts":linux,"central_rollouts":linux,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":linux && profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
+        json!({"platform":platform,"protocol":1,"security_reports":true,"server_version":updates::TARGET,"auto_update":auto_update,"revision":revision,"operations":true,"removals":true,"rollouts":linux,"central_rollouts":linux,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":linux && profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
     ))
 }
 async fn packages_for_device(
@@ -377,6 +377,8 @@ struct SystemInfo {
     pending_updates: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     vulnerable_packages: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    security: Option<SecurityReport>,
     kind: String,
     packages: Option<u32>,
 }
@@ -408,6 +410,90 @@ struct InstalledPackage {
     update: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     vulnerable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    advisories: Option<Vec<Advisory>>,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Advisory {
+    cve: String,
+    severity: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fixed: Option<String>,
+}
+
+fn valid_cve(id: &str) -> bool {
+    let Some((year, number)) = id.strip_prefix("CVE-").and_then(|s| s.split_once('-')) else {
+        return false;
+    };
+    year.len() == 4
+        && (4..=16).contains(&number.len())
+        && year
+            .bytes()
+            .chain(number.bytes())
+            .all(|b| b.is_ascii_digit())
+}
+
+fn valid_severity(s: &str) -> bool {
+    matches!(s, "Critical" | "High" | "Medium" | "Low" | "Unknown")
+}
+
+fn valid_fix(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 256 && s.bytes().all(|b| b.is_ascii_graphic())
+}
+
+impl Advisory {
+    fn valid(&self) -> bool {
+        valid_cve(&self.cve)
+            && valid_severity(&self.severity)
+            && self.fixed.as_deref().is_none_or(valid_fix)
+    }
+}
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct SecurityReport {
+    source: String,
+    status: String,
+    patches: Vec<SecurityPatch>,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct SecurityPatch {
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fixed: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    severity: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cves: Vec<String>,
+}
+
+impl SecurityReport {
+    fn valid(&self, platform: Platform) -> bool {
+        let expected = match platform {
+            Platform::Windows => "windows_update",
+            Platform::Debian | Platform::Ubuntu => "apt",
+            Platform::Arch => "arch_audit",
+        };
+        self.source == expected
+            && match self.status.as_str() {
+                "partial" => platform != Platform::Arch && self.patches.len() <= 512,
+                "disabled" | "unsupported" | "error" => self.patches.is_empty(),
+                _ => false,
+            }
+            && self.patches.iter().all(|p| {
+                !p.name.trim().is_empty()
+                    && p.name.chars().count() <= 256
+                    && !p.name.chars().any(char::is_control)
+                    && p.fixed.as_deref().is_none_or(valid_fix)
+                    && p.severity.as_deref().is_none_or(valid_severity)
+                    && p.cves.len() <= 128
+                    && p.cves.iter().all(|id| valid_cve(id))
+            })
+    }
 }
 
 fn valid_inventory(items: &[InstalledPackage], platform: Platform) -> bool {
@@ -423,6 +509,11 @@ fn valid_inventory(items: &[InstalledPackage], platform: Platform) -> bool {
             .as_ref()
             .is_some_and(|s| s.is_empty() || s.len() > 256 || s.contains(char::is_control))
             || (item.source == "flatpak" && (item.update.is_some() || item.vulnerable.is_some()))
+            || item.advisories.as_ref().is_some_and(|entries| {
+                !matches!(item.source.as_str(), "pacman" | "foreign")
+                    || item.vulnerable != Some(true)
+                    || !entries.iter().all(Advisory::valid)
+            })
             || (item.removable.is_some() && !matches!(item.source.as_str(), "winget" | "choco"))
             || item.name.len() > 255
             || (!matches!(item.source.as_str(), "apt" | "registry") && item.name.contains(':'))
@@ -473,6 +564,43 @@ fn valid_inventory(items: &[InstalledPackage], platform: Platform) -> bool {
         }
     }
     packmesh::check_packages(&names).is_ok()
+}
+
+#[test]
+fn inventory_advisories_round_trip_only_for_affected_arch_packages() {
+    let mut row = serde_json::json!({"name":"git","version":"1","source":"pacman","dependency":false,"vulnerable":true});
+    let round_trip = |row: &Value| {
+        let item: InstalledPackage = serde_json::from_value(row.clone()).ok()?;
+        valid_inventory(std::slice::from_ref(&item), Platform::Arch)
+            .then(|| serde_json::to_value(item).unwrap())
+    };
+    assert_eq!(round_trip(&row).as_ref(), Some(&row));
+    row["advisories"] = serde_json::json!([
+        {"cve":"CVE-2025-1234","severity":"High","fixed":"1:2-1"},
+        {"cve":"CVE-2025-54321","severity":"Unknown"}
+    ]);
+    assert_eq!(round_trip(&row).as_ref(), Some(&row));
+    row["advisories"][1]["fixed"] = Value::Null;
+    assert!(round_trip(&row).is_some());
+    for (field, bad) in [
+        ("severity", "Urgent"),
+        ("cve", "CVE-2025-123"),
+        ("cve", "CVE-202X-1234"),
+        ("fixed", "2\n"),
+        ("fixed", ""),
+        ("fixed", &"x".repeat(257)),
+        ("url", "bad"),
+    ] {
+        let mut invalid = row.clone();
+        invalid["advisories"][0][field] = Value::from(bad);
+        assert!(round_trip(&invalid).is_none(), "{field}: {bad:?}");
+    }
+    row["vulnerable"] = Value::Bool(false);
+    assert!(round_trip(&row).is_none());
+    row.as_object_mut().unwrap().remove("vulnerable");
+    row["source"] = Value::from("flatpak");
+    row["name"] = Value::from("org.example.App");
+    assert!(round_trip(&row).is_none());
 }
 
 // Keep potentially large, private snapshots out of the fleet overview.
@@ -558,6 +686,10 @@ async fn report(
         || missing.len() != missing_count
         || !missing.is_subset(&packages)
         || r.system.as_ref().is_some_and(|s| !s.valid())
+        || r.system
+            .as_ref()
+            .and_then(|s| s.security.as_ref())
+            .is_some_and(|security| !security.valid(platform))
     {
         return Err((INVALID, [("X-PackMesh-Error", "invalid-report")]).into());
     }

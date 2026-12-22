@@ -72,6 +72,17 @@ Use bare names for native packages and `name:architecture` for foreign ones.
 dependencies. User Flatpak apps remain separate. Optional health checks use
 cached APT metadata, not a privileged refresh or the Arch Security Tracker.
 
+With system reporting and `PACKMESH_REPORT_HEALTH=1`, a server advertising
+`security_reports` enables the optional `python3-apt` check. The Security tab
+lists matching upgrades whose selected candidate comes from a trusted
+Debian-Security or Ubuntu security archive. It does not infer CVEs from version
+strings. Stale lists, superseded security builds, third-party packages and
+Flatpaks are not reliably covered. Missing Python bindings are reported as
+unsupported, not as zero outstanding patches. Both APT and Windows Update
+report partial coverage, limited to 512 patches per device and up to 128 CVE
+identifiers per patch. Upgrade the server first; older agents may not report
+security information.
+
 The installer socket is for the local `sudo` group, not `wheel`. Trust all
 configured APT repositories and hooks before enabling Auto. Manual installation
 uses sudo after confirmation. The agent does not manage Snap inventory, add
@@ -316,9 +327,17 @@ and leave system reporting enabled. This adds external requests on each sync:
 - `checkupdates --nocolor` (pacman-contrib and fakeroot) refreshes a private,
   disposable `CHECKUPDATES_DB`, not the system sync database. It never installs
   packages. Only updates matching the inventory's installed version are shown.
-- `arch-audit -qq` checks the Arch Security Tracker. Findings count distinct
-  installed package names, not CVEs. Coverage depends on the tracker; do not
-  treat no matches as a security guarantee for derivatives or foreign packages.
+- `arch-audit --json` checks the Arch Security Tracker. Each affected Pacman
+  or foreign package keeps `vulnerable: true`; `system.vulnerable_packages`
+  counts distinct installed packages, not CVEs. The optional `advisories` array
+  contains entries such as `{"cve":"CVE-2025-1234","severity":"High","fixed":"1:2-1"}`.
+  Severity (`Critical`, `High`, `Medium`, `Low` or `Unknown`) and the fixed
+  version come from the same Arch advisory as the CVE, not from other findings
+  for the package or from `checkupdates`. Missing severity becomes `Unknown`;
+  a missing or null `fixed` means no fix version was reported. Older agents and
+  findings without usable CVEs can omit the array. Coverage depends on the
+  tracker; no matches are not a security guarantee for derivatives or foreign
+  packages.
 - Installed kernel images are matched by release, then by a unique matching
   flavour in `/usr/lib/modules`. A mismatch suggests a reboot. Ambiguous or
   missing images give no recommendation. Flatpaks are not checked.

@@ -364,7 +364,7 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
                 .is_none_or(|(rev, _)| *rev == plan.revision),
             "profile changed after removal claim"
         );
-        let outcome = reconcile(
+        let mut outcome = reconcile(
             &plan,
             action,
             operation,
@@ -382,10 +382,10 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
             },
             install,
         )?;
+        security::attach(&mut outcome.body, &plan, security::query);
         println!("{}", outcome.body["missing"]);
         reason = "report_failed";
-        let body = serde_json::to_vec(&outcome.body)?;
-        ensure!(body.len() <= 8 * 1024 * 1024, "report exceeds 8 MiB");
+        let body = security::encode(outcome.body, 8 * 1024 * 1024)?;
         let response = post("report")
             .header("Content-Type", "application/json")
             .body(body)

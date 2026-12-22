@@ -161,10 +161,17 @@ export function DeviceSummary({
               <small>{t("Aktualizacje", "Updates")}{isApt(d.platform) && " APT"}</small>
               {system.pending_updates ?? "—"}
             </div>
-            <div>
-              <small>{t("Pakiety z podatnościami", "Vulnerable packages")}</small>
-              {system.vulnerable_packages ?? "—"}
-            </div>
+            {isApt(d.platform) || d.platform === "windows" ? (
+              <div>
+                <small>{t("Poprawki bezpieczeństwa", "Security patches")}</small>
+                {system.security?.status === "partial" ? system.security.patches.length : "—"}
+              </div>
+            ) : (
+              <div>
+                <small>{t("Pakiety z podatnościami", "Vulnerable packages")}</small>
+                {system.vulnerable_packages ?? "—"}
+              </div>
+            )}
           </div>
         </details>
       )}

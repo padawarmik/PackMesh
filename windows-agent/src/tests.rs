@@ -1,6 +1,128 @@
 use super::*;
 
 #[test]
+fn security_never_displaces_inventory() {
+    let mut body = json!({"inventory":["test"],"system":{"os":"Windows"}});
+    let legacy = serde_json::to_vec(&body).unwrap();
+    body["system"]["security"] = security_report(json!([]));
+    assert_eq!(
+        security::encode(body.clone(), legacy.len()).unwrap(),
+        legacy
+    );
+    assert!(security::encode(body, 4).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn security_timeout_terminates_query() {
+    let mut child = std::process::Command::new("/bin/sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    assert!(security::wait(&mut child, std::time::Duration::from_millis(10)).is_err());
+    assert!(child.try_wait().unwrap().is_some());
+}
+
+#[test]
+fn security_query_is_offline_and_read_only() {
+    let script = include_str!("pending.ps1");
+    assert!(script.find(".Online = $false").unwrap() < script.find(".Search(").unwrap());
+    for key in [
+        "IsInstalled=0",
+        "0fa1201d-4330-4fa8-8ae9-b877473b6441",
+        "KBArticleIDs",
+        "CveIDs",
+        "MsrcSeverity",
+    ] {
+        assert!(script.contains(key));
+    }
+    for forbidden in [
+        "CreateUpdateDownloader",
+        "CreateUpdateInstaller",
+        "Invoke-WebRequest",
+        "Start-Process",
+    ] {
+        assert!(!script.contains(forbidden));
+    }
+}
+
+#[test]
+fn security_bounds() {
+    let ids = (1000..1140)
+        .map(|id| format!("CVE-2025-{id}"))
+        .collect::<Vec<_>>();
+    let row = json!({"kb":[],"title":"x","severity":"other","cves":[]});
+    let mut rows = vec![row; 514];
+    rows[0]["title"] = json!("\n");
+    rows[1]["title"] = json!("ą".repeat(300));
+    rows[1]["cves"] = json!(ids);
+    let report = security_report(json!(rows));
+    let patches = report["patches"].as_array().unwrap();
+    assert_eq!(patches.len(), 512);
+    assert_eq!(patches[0]["cves"].as_array().unwrap().len(), 128);
+    assert_eq!(patches[0]["severity"], "Unknown");
+    assert_eq!(patches[0]["name"], "ą".repeat(256));
+}
+
+fn security_report(raw: Value) -> Value {
+    let mut p = plan("read_only");
+    p.security_reports = json!(true);
+    let mut body = json!({"system":{}});
+    security::attach(&mut body, &p, || Ok(serde_json::to_vec(&raw)?));
+    body["system"]["security"].take()
+}
+
+#[test]
+fn security_only_uses_wua_metadata() {
+    assert_eq!(security_report(json!([]))["status"], "partial");
+    assert_eq!(security_report(json!({}))["status"], "error");
+    let report = security_report(json!([
+        {"title":"Update","kb":["1234567","KB7654321"],"severity":"Important", "cves":["CVE-2025-12345","CVE-2025-12345","CVE-2025-123","CVE-202X-1234","CVE-2024-1234!"]},
+        {"title":"CVE-2024-9999","kb":[],"severity":"Moderate","cves":[]}
+    ]));
+    assert_eq!(
+        report,
+        json!({"source":"windows_update","status":"partial","patches":[
+            {"name":"KB1234567, KB7654321","severity":"High","cves":["CVE-2025-12345"]},
+            {"name":"CVE-2024-9999","severity":"Medium","cves":[]}
+        ]})
+    );
+}
+
+#[test]
+fn security_requires_explicit_capability_and_system_reporting() {
+    let mut raw = json!({"platform":"windows","revision":4,"packages":[]});
+    for flag in [
+        None,
+        Some(json!(false)),
+        Some(json!("true")),
+        Some(json!(true)),
+    ] {
+        if let Some(value) = flag {
+            raw["security_reports"] = value;
+        }
+        let plan: Plan = serde_json::from_value(raw.clone()).unwrap();
+        let mut body = json!({"inventory":[]});
+        security::attach(&mut body, &plan, || panic!("system disabled"));
+        assert!(body.get("system").is_none());
+        body["system"] = json!({"os":"Windows"});
+        let enabled = raw["security_reports"] == true;
+        security::attach(&mut body, &plan, || {
+            assert!(enabled);
+            bail!("timeout")
+        });
+        if enabled {
+            assert_eq!(
+                body["system"]["security"],
+                json!({"source":"windows_update","status":"error","patches":[]})
+            );
+        } else {
+            assert!(body["system"].get("security").is_none());
+        }
+    }
+}
+
+#[test]
 fn report_diagnostics_only_display_known_reasons() {
     assert!(report_hint(Some("invalid-inventory")).contains("inventory"));
     assert!(report_hint(Some("invalid-report")).contains("fields"));

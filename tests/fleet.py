@@ -316,6 +316,10 @@ api(device + "/report", token, {"revision": 1, "missing": [], "inventory": [
 apt_snapshot = snapshot | {"inventory": [entry | {"source": "apt"}, entry | {"source": "apt", "name": "libc6:i386"}, items[2]]}
 api(device + "/report", token, apt_snapshot, 400)
 api(device + "/report", token, snapshot, 400, platform="debian")
+for family in ("ubuntu", "debian"):
+    patch_status = {"source": "apt", "status": "partial", "patches": [{"name": entry["name"], "fixed": "2:1.0-1"}]}
+    api(device + "/report", token, apt_snapshot | {"system": system | {"security": patch_status}}, 204, platform=family)
+    assert laptop_state()["system"]["security"] == patch_status
 api(device + "/report", token, apt_snapshot, 204, platform="debian")
 before_change = laptop_state()
 assert before_change["platform"] == "debian"
@@ -332,6 +336,7 @@ assert projected["missing"] == ["firefox-esr", "git", "nano"] and projected["pro
 for family, browser in [("debian", "firefox-esr"), ("ubuntu", "firefox")]:
     apt_plan = api(device + "/plan", token, platform=family)
     assert apt_plan["platform"] == family and apt_plan["auto_update"] is None
+    assert apt_plan["security_reports"] is True
     assert apt_plan["packages"] == [browser, "flatpak:org.example.App", "git", "nano", "vim"]
     assert api(device + "/packages", token, platform=family) == apt_plan["packages"]
 assert projected["revision"] == 1 and projected["last_seen"] == before_change["last_seen"]
@@ -530,7 +535,11 @@ print('enabled' if sys.argv[2] == 'is-enabled' else 'active')
     ]
     assert 'pending_updates{device="laptop"}' not in metrics()
     (Path(tmp) / "timeout").symlink_to("/usr/bin/timeout")
-    for tool, cmd in [("checkupdates", 'test -d "$CHECKUPDATES_DB" || exit 1; echo "git 2.50-1 -> 2.51-1"'), ("arch-audit", "echo git")]:
+    audit = [{"packages": ["git"], "issues": ["CVE-2025-1234"], "severity": "High", "fixed": "2.52-1"}]
+    for tool, cmd in [
+        ("checkupdates", 'test -d "$CHECKUPDATES_DB" || exit 1; echo "git 2.50-1 -> 2.51-1"'),
+        ("arch-audit", f'''test "$1" = --json || exit 1; echo '{json.dumps(audit)}' '''),
+    ]:
         stub = Path(tmp) / tool
         stub.write_text("#!/bin/sh\n" + cmd + "\n")
         stub.chmod(0o700)
@@ -538,6 +547,7 @@ print('enabled' if sys.argv[2] == 'is-enabled' else 'active')
     subprocess.check_output(sync, env=env)
     pkg = api(inventory, admin)["inventory"][0]
     assert pkg["update"] == "2.51-1" and pkg["vulnerable"]
+    assert pkg["advisories"] == [{"cve": "CVE-2025-1234", "severity": "High", "fixed": "2.52-1"}]
     assert not list(Path(tmp).glob("packmesh-*"))
     for metric in ("pending_updates", "vulnerable_packages"):
         assert "packmesh_device_" + metric + '{device="laptop"} 1\n' in metrics()
@@ -583,6 +593,7 @@ tokens = [enroll(n) for n in names]
 win = '/v1/devices/pc4'
 win_plan = api(win + '/plan', tokens[1], platform='windows')
 assert win_plan['platform'] == 'windows' and win_plan['packages'] == ['choco:Git', 'winget:Mozilla.Firefox']
+assert win_plan['security_reports'] is True
 assert win_plan['auto_update'] is None and not any(win_plan[k] for k in ('rollouts', 'central_rollouts', 'flatpak_auto'))
 win_items = [entry | {'source': source, 'name': name} for source, name in
              [('winget', 'Microsoft.VCRedist.2015+.x64'), ('winget', 'Microsoft.VCRedist.2015+.x86'),
@@ -593,6 +604,14 @@ for invalid in [{'inventory': items}, {'inventory': win_items + [win_items[0] | 
                 {'update_status': 'waiting'}, {'missing': ['git']}, {'maintenance': maintenance}]:
     api(win + '/report', tokens[1], win_report | invalid, 400, platform='windows')
 api(win + '/report', tokens[1], win_report, 204, platform='windows')
+security = {'source': 'windows_update', 'status': 'partial', 'patches': [
+    {'name': 'KB1234567', 'severity': 'High', 'cves': ['CVE-2025-1234']}]}
+for invalid in [security | {'status': 'error'}, security | {'source': 'apt'},
+                security | {'patches': [{'name': 'KB', 'cves': ['invalid']}]},
+                security | {'patches': [{'name': 'X'}] * 513}]:
+    api(win + '/report', tokens[1], win_report | {'system': system | {'security': invalid}}, 400, platform='windows')
+api(win + '/report', tokens[1], win_report | {'system': system | {'security': security}}, 204, platform='windows')
+assert next(d for d in api(state, admin)['devices'] if d['name'] == 'pc4')['system']['security'] == security
 assert api('/v1/admin/devices/pc4/inventory', admin)['inventory'] == win_items
 for bad in ['Vendor.App --force', 'Vendor..App', 'Vendor.App/extra', 'Vendor.App:extra']:
     invalid = win_report | {'inventory': [win_items[0] | {'name': bad}]}

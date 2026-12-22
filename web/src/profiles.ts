@@ -67,6 +67,11 @@ export type Device = {
     installed_kernel?: string;
     pending_updates?: number;
     vulnerable_packages?: number;
+    security?: {
+      source: "apt" | "windows_update" | "arch_audit";
+      status: "partial" | "error" | "unsupported" | "disabled";
+      patches: { name: string; fixed?: string; severity?: string; cves?: string[] }[];
+    };
     kind: "desktop" | "laptop" | "unknown";
     packages: number | null;
   } | null;

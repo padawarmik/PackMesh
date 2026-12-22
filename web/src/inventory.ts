@@ -8,6 +8,7 @@ export type Installed = {
   removable?: boolean;
   update?: string;
   vulnerable?: boolean;
+  advisories?: { cve: string; severity: string; fixed?: string | null }[];
 };
 export type Report = {
   last_seen: number | null;

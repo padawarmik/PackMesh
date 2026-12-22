@@ -13,11 +13,14 @@ import {
   type Fleet,
 } from "./profiles";
 import { BulkForm, ProfileForm } from "./ProfileForm";
+import { Security } from "./Security";
 import { Inventory } from "./Inventory";
 import { Rollouts } from "./Rollouts";
 import "./style.css";
 
 import {
+  ArrowLeft,
+  ShieldCheck,
   LayoutDashboard,
   Columns2,
   Layers,
@@ -206,9 +209,7 @@ function Modal({
   close,
   children,
   busy,
-  dismissOnBackdrop,
 }: {
-  dismissOnBackdrop: boolean;
   close: () => void;
   children: ReactNode;
   busy: boolean;
@@ -223,7 +224,6 @@ function Modal({
     <dialog
       ref={ref}
       aria-labelledby="title"
-      closedby={dismissOnBackdrop && !busy ? "any" : "closerequest"}
       onCancel={(e) => {
         e.preventDefault();
         if (!busy) close();
@@ -241,6 +241,14 @@ function Modal({
     </dialog>
   );
 }
+function deviceName(hash: string) {
+  try {
+    return decodeURIComponent(hash.slice("#device/".length));
+  } catch {
+    return undefined;
+  }
+}
+
 function Dashboard({
   picker,
   client,
@@ -253,18 +261,20 @@ function Dashboard({
   logout: () => void;
 }) {
   const pages = [
-    [t("Przegląd", "Overview"), LayoutDashboard, t("Urządzenia", "Devices")],
-    [
-      t("Porównanie", "Compare"),
-      Columns2,
-      t("Porównanie pakietów", "Package comparison"),
-    ],
-    [t("Grupy", "Groups"), Layers, t("Grupy pakietów", "Package groups")],
-    [t("Aktualizacje", "Updates"), Download, t("Aktualizacje", "Updates")],
-    [t("Historia", "History"), History, t("Historia", "History")],
+    ["overview", t("Przegląd", "Overview"), LayoutDashboard, t("Urządzenia", "Devices")],
+    ["compare", t("Porównanie", "Compare"), Columns2, t("Porównanie pakietów", "Package comparison")],
+    ["groups", t("Grupy", "Groups"), Layers, t("Grupy pakietów", "Package groups")],
+    ["updates", t("Aktualizacje", "Updates"), Download],
+    ["security", t("Bezpieczeństwo", "Security"), ShieldCheck],
+    ["history", t("Historia", "History"), History],
   ] as const;
-  const [fleet, setFleet] = useState(initial),
-    [page, setPage] = useState(0);
+  const [fleet, setFleet] = useState(initial);
+  const [hash, setHash] = useState(location.hash);
+  const current = pages.find(([id]) => hash === `#${id}`) ?? pages[0];
+  const page = hash.startsWith("#device/") ? "device" : current[0];
+  const from = window.history.state?.from;
+  const device = page === "device" ? deviceName(hash) : undefined;
+  const selected = fleet.devices.find((d) => d.name === device);
   const [panel, setPanel] = useState<Panel>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -299,7 +309,7 @@ function Dashboard({
         if (!active) return;
         setStale(false);
         // Keep the draft's base revision for optimistic concurrency checks.
-        const hold = !!panel && next.revision !== revision;
+        const hold = (!!panel || (!!selected && admin)) && next.revision !== revision;
         setDeferred(hold);
         if (!hold) setFleet(next);
         else
@@ -341,12 +351,8 @@ function Dashboard({
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refreshLive);
     };
-  }, [client, busy, panel, revision]);
+  }, [client, busy, panel, selected?.name, admin, revision]);
   const profiles = dashboardProfiles(revision, fleet.profiles);
-  const selected =
-    panel?.kind === "device"
-      ? devices.find((d) => d.name === panel.name)
-      : undefined;
   const operation = removal && (selected?.operation?.id === removal.id
     ? selected.operation
     : fleet.operations.find(op => op.id === removal.id));
@@ -436,8 +442,8 @@ function Dashboard({
       {deferred && (
         <p role="status">
           {t(
-            "Nowsza wersja profilu pojawi się po zamknięciu okna. Twoje zmiany nie zostały nadpisane.",
-            "A newer profile will appear when you close this dialog. Your changes have not been overwritten.",
+            "Nowsza wersja profilu pojawi się po wyjściu z edytora. Twoje zmiany nie zostały nadpisane.",
+            "A newer profile will appear when you leave the editor. Your changes have not been overwritten.",
           )}
         </p>
       )}
@@ -453,27 +459,37 @@ function Dashboard({
     </>
   );
 
-  function go(index: number) {
-    open();
-    setPage(index);
-    window.scrollTo(0, 0);
-  }
+  useEffect(() => {
+    function navigate(event: HashChangeEvent) {
+      const next = new URL(event.newURL).hash;
+      if (next.startsWith("#device/") && !window.history.state) {
+        // Keep the originating view on this history entry, including on reload.
+        const from = new URL(event.oldURL).hash || "#overview";
+        window.history.replaceState({ from }, "");
+      }
+      open();
+      setHash(next);
+      window.scrollTo(0, 0);
+    }
+    window.addEventListener("hashchange", navigate);
+    return () => window.removeEventListener("hashchange", navigate);
+  }, []);
   function edit(d: Device) {
-    if (!busy) open({ kind: "device", name: d.name });
+    if (!busy) location.hash = `device/${encodeURIComponent(d.name)}`;
   }
-  const nav = pages.map(([name, Icon], index) => (
+  const nav = pages.map(([id, name, Icon]) => (
     <button
       disabled={busy}
       key={name}
       title={name}
       aria-label={name}
-      aria-current={page === index ? "page" : undefined}
-      className={page === index ? "active" : ""}
-      onClick={() => go(index)}
+      aria-current={page === id ? "page" : undefined}
+      className={page === id ? "active" : ""}
+      onClick={() => { location.hash = id; }}
     >
       <Icon />
       <span>{name}</span>
-      {index === 2 && <b>{Object.keys(profiles.groups).length}</b>}
+      {id === "groups" && <b>{Object.keys(profiles.groups).length}</b>}
     </button>
   ));
   return (
@@ -530,14 +546,30 @@ function Dashboard({
       <main aria-busy={busy}>
         <div className="title">
           <div>
-            <h1>{pages[page][2]}</h1>
-            {page === 0 && (
+            {page === "device" && (
+              <button
+                className="device-back"
+                disabled={busy}
+                onClick={() => from ? window.history.back() : location.replace("#overview")}
+              >
+                <ArrowLeft />
+                {from === "#security"
+                  ? t("Wróć do bezpieczeństwa", "Back to security")
+                  : from === "#compare"
+                    ? t("Wróć do porównania", "Back to comparison")
+                    : t("Wróć do przeglądu", "Back to overview")}
+              </button>
+            )}
+            <h1>{page === "device"
+              ? selected?.name ?? t("Nie znaleziono urządzenia", "Device not found")
+              : current[3] ?? current[1]}</h1>
+            {page === "overview" && (
               <p>
                 {t("Wszystkie:", "Total:")} {devices.length} · Online:{" "}
                 {devices.filter((d) => d.connection === "online").length}
               </p>
             )}
-            {page === 1 && (
+            {page === "compare" && (
               <p>
                 {t(
                   "Tylko pakiety zarządzane. Stan nieznany oznacza brak aktualnych danych.",
@@ -546,7 +578,7 @@ function Dashboard({
               </p>
             )}
           </div>
-          {page === 0 && admin && (
+          {page === "overview" && admin && (
             <div className="row">
               {!!devices.length && (
                 <button
@@ -566,7 +598,7 @@ function Dashboard({
               </button>
             </div>
           )}
-          {admin && page === 2 && (
+          {admin && page === "groups" && (
             <button
               className="primary"
               disabled={busy}
@@ -578,8 +610,147 @@ function Dashboard({
           )}
         </div>
         {!panel && feedback}
-        {page === 3 && <Rollouts client={client} fleet={fleet} />}
-        {page === 0 && !!devices.length && (
+        {selected && (
+          <fieldset className="device-page box" disabled={busy} key={selected.name}>
+            <div className="tabs device-tabs">
+              {[
+                t("Profil", "Profile"),
+                t("Zainstalowane pakiety", "Installed packages"),
+              ].map((label, i) => (
+                <button
+                  key={label}
+                  aria-pressed={inventory === !!i}
+                  className={inventory === !!i ? "on" : ""}
+                  onClick={() => {
+                    setError("");
+                    setInventory(!!i);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {!removal && selected.operation?.action === "remove" && (
+              <p role={selected.operation.finished_at && selected.operation.result !== "ok" ? "alert" : "status"}>
+                {t("Odinstalowanie #", "Uninstall #")}{selected.operation.id} · {results[selected.operation.result]}
+              </p>
+            )}
+            {inventory && !selected.paired && (
+              <p>
+                {t(
+                  "Najpierw sparuj urządzenie w zakładce Profil.",
+                  "Pair the device in the Profile tab first.",
+                )}
+              </p>
+            )}
+            {inventory && selected.paired && (
+              <Inventory
+                name={selected.name}
+                fleet={fleet}
+                load={client.inventory}
+                remove={busy || stale || deferred || (removal && !operation?.finished_at)
+                  ? undefined
+                  : item => run(async () => {
+                      setRemoval(undefined);
+                      try {
+                        const id = await client.remove(selected.name, item);
+                        setRemoval({ id, pkg: item.name });
+                      } catch {
+                        setError(t(
+                          `Nie udało się zlecić odinstalowania: ${item.name}. Odśwież raport.`,
+                          `Failed to queue uninstall: ${item.name}. Refresh the report.`,
+                        ));
+                      }
+                    })}
+                publish={publish}
+              />
+            )}
+            <div hidden={inventory}>
+              <DeviceSummary device={selected} fleet={fleet} />
+              {selected.operation && selected.operation.action !== "remove" && (
+                <p role="status">
+                  {t("Synchronizacja #", "Sync #")}
+                  {selected.operation.id} ·{" "}
+                  {results[selected.operation.result]}
+                </p>
+              )}
+              {admin && (
+                <div className="row">
+                  {selected.paired && (
+                    <button
+                      className="outline"
+                      disabled={
+                        !!selected.operation &&
+                        !selected.operation.finished_at
+                      }
+                      onClick={() =>
+                        run(async () => {
+                          const id = await client.sync(selected.name);
+                          setNotice(
+                            t(`Synchronizacja #${id}.`, `Sync #${id}.`),
+                          );
+                        })
+                      }
+                    >
+                      {t("Synchronizuj teraz", "Sync now")}
+                    </button>
+                  )}
+                  <button
+                    onClick={() =>
+                      run(async () =>
+                        open({
+                          kind: "code",
+                          name: selected.name,
+                          ...(await client.pair(selected.name)),
+                        }),
+                      )
+                    }
+                  >
+                    {t("Wygeneruj kod", "Generate code")}
+                  </button>
+                  <button
+                    className="danger"
+                    onClick={() => {
+                      if (
+                        confirm(
+                          t(
+                            `Cofnąć dostęp dla ${selected.name}? Profil pozostanie.`,
+                            `Revoke access for ${selected.name}? The profile will be kept.`,
+                          ),
+                        )
+                      )
+                        run(async () => {
+                          await client.revoke(selected.name);
+                          await finish(
+                            t(
+                              `Cofnięto dostęp dla ${selected.name}.`,
+                              `Access revoked for ${selected.name}.`,
+                            ),
+                          );
+                        });
+                    }}
+                  >
+                    {t("Cofnij dostęp", "Revoke access")}
+                  </button>
+                </div>
+              )}
+              {admin && <hr />}
+              {admin && (
+                <ProfileForm
+                  key={revision}
+                  report={selected}
+                  search={client.catalog}
+                  panel={{ kind: "device", name: selected.name }}
+                  profiles={profiles}
+                  publish={publish}
+                />
+              )}
+            </div>
+          </fieldset>
+        )}
+        {page === "security" && <Security fleet={fleet} client={client} />}
+        {page === "updates" && <Rollouts client={client} fleet={fleet} />}
+        {page === "overview" && !!devices.length && (
           <div className="row controls">
             <div className="search">
               <Search />
@@ -610,12 +781,12 @@ function Dashboard({
             </select>
           </div>
         )}
-        {page < 2 && !devices.length && (
+        {(page === "overview" || page === "compare") && !devices.length && (
           <section className="box empty">
             {t("Brak urządzeń.", "No devices.")}
           </section>
         )}
-        {page === 0 && !!devices.length && (
+        {page === "overview" && !!devices.length && (
           <div className="cards box">
             <div className="columns" aria-hidden="true">
               <span>{t("Urządzenie", "Device")}</span>
@@ -639,10 +810,10 @@ function Dashboard({
             )}
           </div>
         )}
-        {page === 1 && !!devices.length && (
+        {page === "compare" && !!devices.length && (
           <Comparison fleet={fleet} edit={edit} />
         )}
-        {page === 2 && (
+        {page === "groups" && (
           <section className="box">
             {Object.entries(profiles.groups).map(([name, packages]) => (
               <div className="spread group" key={name}>
@@ -676,7 +847,7 @@ function Dashboard({
             )}
           </section>
         )}
-        {page === 4 && (
+        {page === "history" && (
           <>
             <Reports fleet={fleet} />
             <section className="box">
@@ -749,139 +920,9 @@ function Dashboard({
         <Modal
           key={panel.kind}
           busy={busy}
-          dismissOnBackdrop={!!selected}
           close={() => open()}
         >
           <fieldset disabled={busy}>
-            {selected && (
-              <>
-                <h2 id="title">{selected.name}</h2>
-                <div className="tabs device-tabs">
-                  {[
-                    t("Profil", "Profile"),
-                    t("Zainstalowane pakiety", "Installed packages"),
-                  ].map((label, i) => (
-                    <button
-                      key={label}
-                      aria-pressed={inventory === !!i}
-                      className={inventory === !!i ? "on" : ""}
-                      onClick={() => {
-                        setError("");
-                        setInventory(!!i);
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                {!removal && selected.operation?.action === "remove" && (
-                  <p role={selected.operation.finished_at && selected.operation.result !== "ok" ? "alert" : "status"}>
-                    {t("Odinstalowanie #", "Uninstall #")}{selected.operation.id} · {results[selected.operation.result]}
-                  </p>
-                )}
-                {inventory && !selected.paired && (
-                  <p>
-                    {t(
-                      "Najpierw sparuj urządzenie w zakładce Profil.",
-                      "Pair the device in the Profile tab first.",
-                    )}
-                  </p>
-                )}
-                {inventory && selected.paired && (
-                  <Inventory
-                    name={selected.name}
-                    fleet={fleet}
-                    load={client.inventory}
-                    remove={busy || stale || deferred || (removal && !operation?.finished_at)
-                      ? undefined
-                      : item => run(async () => {
-                          setRemoval(undefined);
-                          try {
-                            const id = await client.remove(selected.name, item);
-                            setRemoval({ id, pkg: item.name });
-                          } catch {
-                            setError(t(
-                              `Nie udało się zlecić odinstalowania: ${item.name}. Odśwież raport.`,
-                              `Failed to queue uninstall: ${item.name}. Refresh the report.`,
-                            ));
-                          }
-                        })}
-                    publish={publish}
-                  />
-                )}
-                <div hidden={inventory}>
-                  <DeviceSummary device={selected} fleet={fleet} />
-                  {selected.operation && selected.operation.action !== "remove" && (
-                    <p role="status">
-                      {t("Synchronizacja #", "Sync #")}
-                      {selected.operation.id} ·{" "}
-                      {results[selected.operation.result]}
-                    </p>
-                  )}
-                  {admin && (
-                    <div className="row">
-                      {selected.paired && (
-                        <button
-                          className="outline"
-                          disabled={
-                            !!selected.operation &&
-                            !selected.operation.finished_at
-                          }
-                          onClick={() =>
-                            run(async () => {
-                              const id = await client.sync(selected.name);
-                              setNotice(
-                                t(`Synchronizacja #${id}.`, `Sync #${id}.`),
-                              );
-                            })
-                          }
-                        >
-                          {t("Synchronizuj teraz", "Sync now")}
-                        </button>
-                      )}
-                      <button
-                        onClick={() =>
-                          run(async () =>
-                            open({
-                              kind: "code",
-                              name: selected.name,
-                              ...(await client.pair(selected.name)),
-                            }),
-                          )
-                        }
-                      >
-                        {t("Wygeneruj kod", "Generate code")}
-                      </button>
-                      <button
-                        className="danger"
-                        onClick={() => {
-                          if (
-                            confirm(
-                              t(
-                                `Cofnąć dostęp dla ${selected.name}? Profil pozostanie.`,
-                                `Revoke access for ${selected.name}? The profile will be kept.`,
-                              ),
-                            )
-                          )
-                            run(async () => {
-                              await client.revoke(selected.name);
-                              await finish(
-                                t(
-                                  `Cofnięto dostęp dla ${selected.name}.`,
-                                  `Access revoked for ${selected.name}.`,
-                                ),
-                              );
-                            });
-                        }}
-                      >
-                        {t("Cofnij dostęp", "Revoke access")}
-                      </button>
-                    </div>
-                  )}
-                  {admin && <hr />}
-                </div>
-              </>
-            )}
             {admin && panel.kind === "bulk" && (
               <BulkForm profiles={profiles} publish={publish} />
             )}
@@ -891,7 +932,6 @@ function Dashboard({
                 panel.kind === "json") && (
                 <div hidden={inventory}>
                   <ProfileForm
-                    report={selected}
                     search={client.catalog}
                     panel={panel}
                     profiles={profiles}
