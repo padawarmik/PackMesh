@@ -38,14 +38,16 @@ pub(super) async fn schedule(
     {
         return Err(INVALID);
     }
-    let valid: bool =
-        sqlx::query_scalar("SELECT $1::bigint > extract(epoch FROM clock_timestamp())")
-            .bind(s.ends)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|e| db(e))?;
-    if !valid {
+    let now = maintenance::now(&mut tx).await?;
+    if s.ends <= now {
         return Err(INVALID);
+    }
+    // Reject jobs that would only expire because a group window never opens.
+    let windows = maintenance::occurrences(&mut tx, &profiles, s.starts.max(now), s.ends).await?;
+    if s.devices.iter().any(|name| {
+        maintenance::allowed(&profiles, name, &windows).is_some_and(|open| open.is_empty())
+    }) {
+        return Err(Status::PRECONDITION_FAILED);
     }
     let busy: bool = sqlx::query_scalar("SELECT EXISTS (
         SELECT rollout FROM rollout_targets WHERE ends > extract(epoch FROM clock_timestamp())
@@ -143,6 +145,9 @@ pub(super) async fn claim(
     if profiles.mode(&name) != Some(Mode::Auto) {
         return Err(DENIED);
     }
+    let Some(closes) = maintenance::closes(&mut tx, &profiles, &name).await? else {
+        return Ok(Json(Value::Null));
+    };
     let job: Option<(i64,i64,i64)> = sqlx::query_as(
         "UPDATE rollout_targets t SET state='running'
         FROM device_access d WHERE d.name=$1 AND d.token_hash=$2 AND t.name=d.name AND t.enrollment=d.token_hash
@@ -156,6 +161,8 @@ pub(super) async fn claim(
     tx.commit().await.map_err(|e| db(e))?;
     Ok(Json(
         job.map(|(id, starts, ends)| {
+            // The installer enforces this deadline, so it must not outlive the group window.
+            let ends = ends.min(closes);
             let mut job = json!({"id":id,"starts":starts,"ends":ends});
             if h.contains_key("x-packmesh-signed-rollout")
                 && let Some(key) = &f.rollout_key

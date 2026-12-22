@@ -16,7 +16,18 @@ export type Profile = {
   files?: Record<string, string>;
 };
 export type Platform = "arch" | "debian" | "ubuntu" | "windows";
+export const dayLabels = {
+  get mon() { return t("pn", "Mon"); },
+  get tue() { return t("wt", "Tue"); },
+  get wed() { return t("śr", "Wed"); },
+  get thu() { return t("cz", "Thu"); },
+  get fri() { return t("pt", "Fri"); },
+  get sat() { return t("sb", "Sat"); },
+  get sun() { return t("nd", "Sun"); },
+};
+export type GroupWindow = { timezone: string; days: string[]; start: string; end: string };
 export type Profiles = {
+  maintenance?: Record<string, GroupWindow>;
   mappings?: Record<string, Partial<Record<Platform, string>>>;
   groups: Record<string, string[]>;
   devices: Record<string, Profile>;
@@ -79,6 +90,9 @@ export type Device = {
   projected?: boolean;
   maintenance?: { starts: number; ends: number } | { device: string; public_key: string } | null;
   missing: string[];
+  unmanaged?: number | null;
+  // Absent without group windows; null when the groups share no window.
+  next_window?: [starts: number, ends: number] | null;
   revision: number | null;
 };
 export type Fleet = {
@@ -137,12 +151,20 @@ function packages(values: unknown) {
   }
   return true;
 }
+function groupWindow(value: unknown) {
+  if (!record(value)) return false;
+  const { timezone, days, start, end, ...rest } = value;
+  const time = (s: unknown) => typeof s === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+  return !Object.keys(rest).length && typeof timezone === "string" && !!timezone &&
+    strings(days) && !!days.length && days.every(day => Object.hasOwn(dayLabels, day)) &&
+    time(start) && time(end) && start !== end;
+}
 export function validate(data: unknown): Profiles {
   if (
     !record(data) ||
     !record(data.groups) ||
     !record(data.devices) ||
-    Object.keys(data).some((k) => !["groups", "devices", "mappings"].includes(k))
+    Object.keys(data).some((k) => !["groups", "devices", "mappings", "maintenance"].includes(k))
   )
     throw Error(t("Oczekiwano obiektu z polami groups i devices.", "Expected an object with groups and devices fields."));
   if ("mappings" in data) {
@@ -167,6 +189,15 @@ export function validate(data: unknown): Profiles {
   for (const [name, list] of Object.entries(data.groups))
     if (!name.trim() || !packages(list))
       throw Error(t(`Grupa „${name}” wymaga nazwy i listy pakietów.`, `Group “${name}” requires a name and a package list.`));
+  if ("maintenance" in data) {
+    if (!record(data.maintenance)) throw Error(t("Pole maintenance musi być obiektem.", "The maintenance field must be an object."));
+    for (const [group, w] of Object.entries(data.maintenance))
+      if (!Object.hasOwn(data.groups, group) || !groupWindow(w))
+        throw Error(t(
+          `maintenance.${group}: podaj istniejącą grupę, strefę czasową, co najmniej jeden dzień (mon–sun) oraz różne godziny start i end (GG:MM).`,
+          `maintenance.${group}: provide an existing group, a time zone, at least one day (mon–sun) and different start and end times (HH:MM).`,
+        ));
+  }
   for (const [name, d] of Object.entries(data.devices)) {
     if (!/^[A-Za-z0-9_-]+$/.test(name) || !record(d) || !strings(d.groups))
       throw Error(
@@ -395,6 +426,30 @@ export function autoWarning({ devices }: Profiles, reports: Pick<Device, "name" 
 
 export function formPackages(data: FormData, key: string) {
   return [...new Set(String(data.get(key) ?? "").split(/[\s,]+/).filter(Boolean))];
+}
+
+function withWindow(profiles: Profiles, group: string, window?: GroupWindow): Profiles {
+  const { maintenance, ...rest } = profiles;
+  const { [group]: _, ...windows } = maintenance ?? {};
+  if (window) windows[group] = window;
+  // Omit an empty field: servers without group windows reject it.
+  return Object.keys(windows).length ? { ...rest, maintenance: windows } : rest;
+}
+
+export function setGroup(profiles: Profiles, id: string, data: FormData): Profiles {
+  const text = (key: string) => String(data.get(key) ?? "");
+  const days = data.getAll("days").map(String);
+  return withWindow(
+    { ...profiles, groups: { ...profiles.groups, [id]: formPackages(data, "packages") } }, id,
+    days.length ? { timezone: text("timezone"), days, start: text("start"), end: text("end") } : undefined,
+  );
+}
+
+export function removeGroup(profiles: Profiles, id: string): Profiles {
+  const next = withWindow(structuredClone(profiles), id);
+  delete next.groups[id];
+  for (const d of Object.values(next.devices)) d.groups = d.groups.filter((g) => g !== id);
+  return next;
 }
 
 export function initialAutoUpdate(device?: Profile, platform?: Platform | null) {

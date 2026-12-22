@@ -15,6 +15,7 @@ import {
 import { BulkForm, ProfileForm } from "./ProfileForm";
 import { Security } from "./Security";
 import { Inventory } from "./Inventory";
+import { Changes } from "./Changes";
 import { Rollouts } from "./Rollouts";
 import "./style.css";
 
@@ -279,7 +280,8 @@ function Dashboard({
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
-  const [inventory, setInventory] = useState(false);
+  const [tab, setTab] = useState<"profile" | "inventory" | "changes">("profile");
+  const inventory = tab === "inventory";
   const [removal, setRemoval] = useState<{ id: number; pkg: string }>();
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState("All");
@@ -364,7 +366,7 @@ function Dashboard({
       ),
   );
   function open(next?: Panel) {
-    setInventory(false);
+    setTab("profile");
     setRemoval(undefined);
     setPanel(next);
     setDeferred(false);
@@ -613,17 +615,18 @@ function Dashboard({
         {selected && (
           <fieldset className="device-page box" disabled={busy} key={selected.name}>
             <div className="tabs device-tabs">
-              {[
-                t("Profil", "Profile"),
-                t("Zainstalowane pakiety", "Installed packages"),
-              ].map((label, i) => (
+              {([
+                ["profile", t("Profil", "Profile")],
+                ["inventory", t("Zainstalowane pakiety", "Installed packages")],
+                ["changes", t("Historia pakietów", "Package history")],
+              ] as const).map(([id, label]) => (
                 <button
-                  key={label}
-                  aria-pressed={inventory === !!i}
-                  className={inventory === !!i ? "on" : ""}
+                  key={id}
+                  aria-pressed={tab === id}
+                  className={tab === id ? "on" : ""}
                   onClick={() => {
                     setError("");
-                    setInventory(!!i);
+                    setTab(id);
                   }}
                 >
                   {label}
@@ -665,7 +668,10 @@ function Dashboard({
                 publish={publish}
               />
             )}
-            <div hidden={inventory}>
+            {tab === "changes" && (
+              <Changes name={selected.name} seen={selected.last_seen} load={client.changes} />
+            )}
+            <div hidden={tab !== "profile"}>
               <DeviceSummary device={selected} fleet={fleet} />
               {selected.operation && selected.operation.action !== "remove" && (
                 <p role="status">
@@ -930,7 +936,7 @@ function Dashboard({
               (panel.kind === "group" ||
                 panel.kind === "device" ||
                 panel.kind === "json") && (
-                <div hidden={inventory}>
+                <div>
                   <ProfileForm
                     search={client.catalog}
                     panel={panel}

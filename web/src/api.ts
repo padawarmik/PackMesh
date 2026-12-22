@@ -1,5 +1,5 @@
-import { t } from "./i18n.ts";
-import type { Report } from "./inventory";
+import { t, locale } from "./i18n.ts";
+import type { Change, Report } from "./inventory";
 import type { Device, Fleet, Profiles } from "./profiles";
 export type Rollout = {
   id: number; starts: number; ends: number; final: boolean;
@@ -34,6 +34,8 @@ export function api(onUnauthorized?: () => void) {
       onUnauthorized?.();
       throw Error(t("Sesja wygasła.", "Session expired."));
     }
+    if (response.status === 412)
+      throw Error(t("Termin nie obejmuje okna serwisowego grup każdego z wybranych urządzeń.", "The schedule does not overlap the group maintenance window of every selected device."));
     if (response.status === 403) throw Error(t("Brak uprawnień.", "Access denied."));
     if (!response.ok) {
       const hint = response.status === 400 || response.status === 422
@@ -63,6 +65,10 @@ export function api(onUnauthorized?: () => void) {
       request<Report>(
         `/v1/admin/devices/${encodeURIComponent(name)}/inventory`,
       ),
+    changes: (name: string, before?: number) =>
+      request<Change[]>(
+        `/v1/admin/devices/${encodeURIComponent(name)}/changes${before === undefined ? "" : `?before=${before}`}`,
+      ),
     remove: (device: string, { name, source, version }: import("./inventory").Installed) => request<number>(`/v1/admin/devices/${encodeURIComponent(device)}/remove`, "POST", { name, source, version }),
     sync: (name: string) =>
       request<number>(`/v1/admin/devices/${encodeURIComponent(name)}/sync`, "POST"),
@@ -85,6 +91,7 @@ export function rolloutBlock(d: Device, profiles: Profiles, now: number, key?: s
   if (d.platform === "windows") return t("Aktualizacje systemu Windows nie są obsługiwane", "Windows system upgrades are not supported");
   if (!d.paired) return t("Urządzenie niesparowane", "Device not paired");
   if (profiles.devices[d.name]?.mode !== "auto") return t("Wymagany tryb Auto", "Auto mode required");
+  if (d.next_window === null) return t("Okna grup nie mają wspólnego terminu", "Group windows have no time in common");
   const w = d.maintenance;
   if (w === undefined) return t("Nieznane okno — sprawdź wersję i raport agenta", "Unknown maintenance window — check the agent version and report");
   if (!w) return t("Na urządzeniu włącz zarządzanie centralne lub zatwierdź termin na pełną aktualizację systemu", "On the device, enable central management or approve a maintenance window for a full system upgrade");
@@ -119,5 +126,9 @@ export function rolloutPlan(fleet: Fleet, devices: string[], now: number, period
       throw Error(`${name}: ${t("termin poza lokalnym oknem serwisowym.", "outside the local maintenance window.")}`);
     ends = Math.min(ends, w.ends);
   }
+  // Check the next occurrence only. The server knows later ones and has the final say.
+  for (const { name, next_window: next } of fleet.devices)
+    if (next && devices.includes(name) && ends <= next[0])
+      throw Error(`${name}: ${t("termin kończy się przed najbliższym oknem grup", "the schedule ends before the next group window")} (${new Date(next[0] * 1000).toLocaleString(locale())}).`);
   return { devices, starts, ends };
 }

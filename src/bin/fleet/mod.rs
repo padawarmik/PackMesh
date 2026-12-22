@@ -1,4 +1,6 @@
 mod catalog;
+mod changes;
+mod maintenance;
 mod oidc;
 mod operations;
 mod rollouts;
@@ -112,7 +114,12 @@ pub async fn publish(pool: &PgPool, expected: Option<i64>, actor: &str, value: V
         .get("devices")
         .and_then(Value::as_object)
         .ok_or(INVALID)?;
-    if !devices.values().all(Value::is_object) {
+    let windows = value.get("maintenance").and_then(Value::as_object);
+    if !devices
+        .values()
+        .chain(windows.into_iter().flat_map(|w| w.values()))
+        .all(Value::is_object)
+    {
         return Err(INVALID);
     }
     let profiles = Profiles::parse(&text).map_err(|_| INVALID)?;
@@ -123,6 +130,7 @@ pub async fn publish(pool: &PgPool, expected: Option<i64>, actor: &str, value: V
         .execute(&mut *tx)
         .await
         .map_err(|e| db(e))?;
+    maintenance::check_timezones(&mut tx, &profiles).await?;
     if let Some(revision) = expected
         && current(&mut tx).await?.0 != revision
     {
@@ -214,32 +222,46 @@ async fn state(
     let operations:String=sqlx::query_scalar("SELECT coalesce(jsonb_agg(o ORDER BY id DESC),'[]')::text FROM (SELECT * FROM operations ORDER BY id DESC LIMIT 100) o")
         .fetch_one(&mut *tx).await.map_err(|e| db(e))?;
     let operations: Value = serde_json::from_str(&operations).map_err(|e| stored(e))?;
-    let devices:Vec<(String,Option<Vec<String>>)>=sqlx::query_as("SELECT json_build_object('name', d.name, 'paired', a.token_hash IS NOT NULL,
+    type Row = (String, Option<Vec<String>>, Option<Vec<String>>);
+    let devices:Vec<Row>=sqlx::query_as("SELECT json_build_object('name', d.name, 'paired', a.token_hash IS NOT NULL,
         'connection', CASE WHEN a.last_seen IS NULL THEN 'never' WHEN a.last_seen < now()-make_interval(secs=>2*$2::int) THEN 'offline' ELSE 'online' END,
         'removal_supported', coalesce(a.removal_supported,false),
         'operation', (SELECT to_json(o) FROM operations o WHERE device=d.name AND action IN ('sync','scheduled','cli','remove') ORDER BY id DESC LIMIT 1),
         'platform', a.platform, 'maintenance', a.maintenance, 'update_status', a.update_status, 'flatpak_status', a.flatpak_status, 'agent_version', a.agent_version, 'reported_mode', a.reported_mode, 'system', a.system_info, 'last_seen', extract(epoch from a.last_seen), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text,
         CASE WHEN a.token_hash IS NOT NULL AND a.revision <> $3 AND a.inventory IS NOT NULL THEN
           ARRAY(SELECT CASE WHEN item->>'source' IN ('flatpak','winget','choco','registry') THEN (item->>'source') || ':' ELSE '' END || (item->>'name')
-                FROM jsonb_array_elements(a.inventory) item) END
+                FROM jsonb_array_elements(a.inventory) item) END,
+        CASE WHEN a.inventory IS NOT NULL THEN
+          ARRAY(SELECT CASE WHEN item->>'source' IN ('flatpak','winget','choco','registry') THEN (item->>'source') || ':' ELSE '' END || (item->>'name')
+                FROM jsonb_array_elements(a.inventory) item WHERE item->>'dependency'='false' AND item->>'source'<>'registry') END
         FROM jsonb_object_keys($1::jsonb->'devices') AS d(name) LEFT JOIN device_access a USING(name) ORDER BY d.name")
         .bind(profiles.to_string()).bind(operations::INTERVAL).bind(revision).fetch_all(&mut *tx).await.map_err(|e| db(e))?;
+    let desired = Profiles::parse(&profiles.to_string()).map_err(|e| stored(e))?;
+    let now = maintenance::now(&mut tx).await?;
+    // A daylight saving change can skip one weekly occurrence, so look past two weeks.
+    let windows = maintenance::occurrences(&mut tx, &desired, now, now + 15 * 86400).await?;
     tx.commit().await.map_err(|e| db(e))?;
     // Reconcile desired packages with the last inventory, never acknowledging
     // a new revision or mode on behalf of an agent.
-    let desired = Profiles::parse(&profiles.to_string()).map_err(|e| stored(e))?;
     let mut summaries = Vec::with_capacity(devices.len());
-    for (row, inventory) in devices {
+    for (row, inventory, explicit) in devices {
         let mut device: Value = serde_json::from_str(&row).map_err(|e| stored(e))?;
+        let name = device["name"].as_str().ok_or(DB)?.to_owned();
+        let packages = desired
+            .desired_for(
+                &name,
+                serde_json::from_value::<Option<Platform>>(device["platform"].clone())
+                    .map_err(|e| stored(e))?
+                    .unwrap_or_default(),
+            )
+            .ok_or(DB)?;
+        device["unmanaged"] = json!(explicit.map(|items| {
+            packmesh::unmanaged_packages(&packages, &items.into_iter().collect()).len()
+        }));
+        if let Some(open) = maintenance::allowed(&desired, &name, &windows) {
+            device["next_window"] = json!(open.first());
+        }
         if let Some(items) = inventory {
-            let packages = desired
-                .desired_for(
-                    device["name"].as_str().ok_or(DB)?,
-                    serde_json::from_value::<Option<Platform>>(device["platform"].clone())
-                        .map_err(|e| stored(e))?
-                        .unwrap_or_default(),
-                )
-                .ok_or(DB)?;
             device["missing"] = json!(packmesh::missing_packages(
                 &packages,
                 &items.into_iter().collect()
@@ -605,16 +627,34 @@ fn inventory_advisories_round_trip_only_for_affected_arch_packages() {
 
 // Keep potentially large, private snapshots out of the fleet overview.
 async fn inventory(State(f): State<Fleet>, Path(name): Path<String>) -> Api<Json<Value>> {
-    let text: String = sqlx::query_scalar(
-        "SELECT json_build_object('inventory', inventory, 'last_seen', extract(epoch from last_seen))::text
+    let (text, platform, explicit, profiles): (String, Option<String>, Option<Vec<String>>, String) =
+        sqlx::query_as(
+            "SELECT json_build_object('inventory', inventory, 'last_seen', extract(epoch from last_seen))::text, platform,
+            CASE WHEN inventory IS NOT NULL THEN
+              ARRAY(SELECT CASE WHEN item->>'source' IN ('flatpak','winget','choco','registry') THEN (item->>'source') || ':' ELSE '' END || (item->>'name')
+                    FROM jsonb_array_elements(inventory) item WHERE item->>'dependency'='false' AND item->>'source'<>'registry') END,
+            (SELECT profiles::text FROM profile_revisions ORDER BY revision DESC LIMIT 1)
          FROM device_access WHERE name=$1 AND token_hash IS NOT NULL",
-    )
-    .bind(name)
-    .fetch_optional(&f.pool)
-    .await
-    .map_err(|e| db(e))?
-    .ok_or(Status::NOT_FOUND)?;
-    Ok(Json(serde_json::from_str(&text).map_err(|e| stored(e))?))
+        )
+        .bind(&name)
+        .fetch_optional(&f.pool)
+        .await
+        .map_err(|e| db(e))?
+        .ok_or(Status::NOT_FOUND)?;
+    let mut report: Value = serde_json::from_str(&text).map_err(|e| stored(e))?;
+    if let Some(items) = explicit {
+        let platform: Option<Platform> =
+            serde_json::from_value(json!(platform)).map_err(|e| stored(e))?;
+        let desired = Profiles::parse(&profiles)
+            .map_err(|e| stored(e))?
+            .desired_for(&name, platform.unwrap_or_default())
+            .ok_or(Status::NOT_FOUND)?;
+        report["unmanaged"] = json!(packmesh::unmanaged_packages(
+            &desired,
+            &items.into_iter().collect()
+        ));
+    }
+    Ok(Json(report))
 }
 
 #[derive(Deserialize)]
@@ -693,7 +733,13 @@ async fn report(
     {
         return Err((INVALID, [("X-PackMesh-Error", "invalid-report")]).into());
     }
+    let inventory = r
+        .inventory
+        .map(|items| serde_json::to_string(&items))
+        .transpose()
+        .map_err(|_| INVALID)?;
     let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
+    changes::record(&mut tx, &name, bearer(&h)?.as_slice(), inventory.as_deref()).await?;
     let result = sqlx::query(
         "UPDATE device_access SET revision=$3, missing=$4, system_info=$5::jsonb, inventory=$6::jsonb, reported_mode=$7, agent_version=$8, flatpak_status=$9, update_status=$10, maintenance=$11::jsonb, platform=$12, last_seen=now()
         WHERE name=$1 AND token_hash=$2 AND $3=(SELECT max(revision) FROM profile_revisions)",
@@ -703,7 +749,7 @@ async fn report(
     .bind(revision)
     .bind(Vec::from_iter(missing))
     .bind(r.system.map(|info| json!(info).to_string()))
-    .bind(r.inventory.map(|items| serde_json::to_string(&items)).transpose().map_err(|_| INVALID)?)
+    .bind(inventory)
     .bind(json!(r.mode).as_str())
     .bind(r.agent_version.as_deref())
     .bind(r.flatpak_status)
@@ -742,7 +788,7 @@ async fn report(
     Ok(Status::NO_CONTENT)
 }
 async fn health(State(f): State<Fleet>) -> Api<Status> {
-    sqlx::query("SELECT device_access.platform, device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, device_access.removal_supported, rollout_targets.wake_sent, operations.canary_version, operations.removal, operations.removal_revision FROM device_access, profile_revisions, operations, rollout_targets LIMIT 0")
+    sqlx::query("SELECT device_access.platform, device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, device_access.removal_supported, rollout_targets.wake_sent, operations.canary_version, operations.removal, operations.removal_revision, package_changes.new_version FROM device_access, profile_revisions, operations, rollout_targets, package_changes LIMIT 0")
         .execute(&f.pool)
         .await
         .map_err(|e| db(e))?;
@@ -791,6 +837,7 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .route("/v1/admin/revisions/{id}", get(revision))
         .route("/v1/admin/profiles", put(save))
         .route("/v1/admin/devices/{name}/inventory", get(inventory))
+        .route("/v1/admin/devices/{name}/changes", get(changes::list))
         .route("/v1/admin/devices/{name}/pair", post(issue))
         .route("/v1/admin/devices/{name}", delete(revoke))
         .route("/auth/logout", post(oidc::logout))
