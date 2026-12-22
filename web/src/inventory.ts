@@ -13,6 +13,10 @@ export type Installed = {
 export type Report = {
   last_seen: number | null;
   inventory: Installed[] | null;
+  unmanaged?: string[];
+};
+export type Change = {
+  id: number; at: string; source: Installed["source"]; name: string; old: string | null; new: string | null;
 };
 // Mirrors src/protected.rs. The server and the device installer enforce it.
 export const protectedNames = [
@@ -55,6 +59,10 @@ export function removalFilter(fleet: Fleet, name: string, seen: Report["last_see
     const native = item.name.replace(/:amd64$/, "");
     return !desired.has(native) && !desired.has(`aur:${native}`);
   };
+}
+// The server decides what is unmanaged; match its names to inventory rows.
+export function unmanagedKeys(report: Report) {
+  return new Set(report.unmanaged?.map(id => /^(winget|choco):/.test(id) ? id.toLowerCase() : id));
 }
 function inventoryKey({ source, name }: Installed) {
   if (source === "flatpak") return `flatpak:${name}`;

@@ -72,6 +72,10 @@ the internal ClusterIP and the proxy-to-pod hop use HTTP on port 8080.
 
 ## Operations and metrics (0.4.0)
 
+Package history needs migration 0020. If runtime and migration roles differ,
+grant the runtime role SELECT and INSERT on `package_changes` and USAGE on its
+identity sequence.
+
 Upgrade the server before agents. Run migration 0009; if runtime and migration
 roles differ, grant the runtime role SELECT, INSERT and UPDATE on `operations`
 and USAGE on its identity sequence. History shows the latest 100 operations.

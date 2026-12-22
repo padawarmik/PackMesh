@@ -99,6 +99,7 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
                 <span>
                   {block && <strong className="amber">{block}</strong>}
                   {w && ("public_key" in w ? <small>{t("Termin z panelu", "Scheduled from the dashboard")}</small> : <small>{w.ends <= now ? t("Minione", "Past") : w.starts > now ? t("Przyszłe", "Upcoming") : t("Aktywne", "Active")} · {range(w)}</small>)}
+                  {d.next_window && <small>{t("Okno grup", "Group window")}: {range({ starts: d.next_window[0], ends: d.next_window[1] })}</small>}
                 </span>
               </label>
             );

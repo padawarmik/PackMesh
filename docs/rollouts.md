@@ -39,6 +39,24 @@ A schedule is a one-off job, not a recurring upgrade. Auto alone is not consent.
    An issued signature remains valid until its deadline or first use, even
    after server-side unpairing. Remove the pin locally before re-enrollment.
 
+## Group maintenance windows
+
+A group can limit when its devices start full upgrades, e.g. production on
+Sundays 02:00-04:00. Windows recur weekly in the chosen time zone and follow
+daylight saving time. A window entirely within the hour skipped in spring does
+not open that day. An end before the start falls on the next day. A device in
+several groups with windows needs all of them open at once.
+
+Windows only restrict rollouts; they never start one. The rollout interval must
+overlap a window of every selected device, otherwise the server rejects it. The
+agent gets the job only while the window is open, and the job's deadline (signed
+in central mode) is shortened to the end of the window. The installer checks it
+before starting the package manager, but a transaction already running is not
+interrupted. The first device also has to finish before the next wave starts, so
+leave enough time in the window. Changing a window affects devices that have not
+claimed their job yet. Missing-package installs are not restricted. No agent
+upgrade is needed.
+
 ## Local approval (alternative)
 
 Only enable on machines where **all enabled system repositories**, Pacman

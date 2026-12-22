@@ -10,10 +10,12 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -881,6 +883,136 @@ assert api(device + '/claim', key, poll, platform='windows')['removal'] == win_t
 api(device + '/report', key, win_body | {'operation_id': op, 'inventory': win_items[1:]}, 204, platform='windows')
 assert laptop_state()['operation']['result'] == 'ok'
 print('Windows removal: local approval, manager identity and registry exclusion passed')
+# Drift, package history and group maintenance windows share one enrolled Arch device.
+policy['groups'].update(prod=['git'], lab=[])
+policy['devices']['laptop'] = {'groups': ['prod', 'lab'], 'mode': 'auto', 'include': ['aur:paru']}
+
+
+def publish_policy():
+    current = api(state, admin)['revision']
+    return api(profiles, admin, {'revision': current, 'profiles': policy}, method='PUT')['revision']
+
+
+def installed(name, version='1', **extra):
+    return {'name': name, 'version': version, 'source': 'pacman', 'dependency': False} | extra
+
+
+def send(*rows, **extra):
+    body = {'revision': api(state, admin)['revision'], 'mode': 'auto', 'missing': [], 'inventory': list(rows)}
+    api(device + '/report', key, body | extra, 204)
+
+
+publish_policy()
+key = enroll('laptop')
+changes = '/v1/admin/devices/laptop/changes'
+api(changes, status=401)
+api(changes, key, status=401)
+assert laptop_state()['unmanaged'] is None
+known = [row['id'] for row in api(changes, admin)]
+base = [installed('git'), installed('paru', source='foreign'), installed('linux'),
+        installed('htop'), installed('lib', dependency=True)]
+send(*base)
+assert [row['id'] for row in api(changes, admin)] == known, 'the first inventory is a baseline'
+assert laptop_state()['unmanaged'] == 1
+assert api(inventory, admin)['unmanaged'] == ['htop']
+send(installed('git', '2'), installed('paru'), installed('linux'), installed('lib', dependency=True),
+     installed('org.example.App', '', source='flatpak'))
+rows = [row for row in api(changes, admin) if row['id'] not in known]
+assert sorted((r['name'], r['source'], r['old'], r['new']) for r in rows) == [
+    ('git', 'pacman', '1', '2'), ('htop', 'pacman', '1', None), ('org.example.App', 'flatpak', None, '')]
+assert all(r['at'] for r in rows)
+known = [row['id'] for row in api(changes, admin)]
+# A rejected or duplicate report must not add history. Neither must a missing scan.
+api(device + '/report', key, {'revision': 1, 'missing': [], 'inventory': []}, 409)
+api(device + '/report', key, {'revision': api(state, admin)['revision'], 'missing': []}, 204)
+send(*base)
+assert [row['id'] for row in api(changes, admin)] == known
+key = enroll('laptop')
+send(installed('git'))
+assert [row['id'] for row in api(changes, admin)] == known, 're-pairing starts a new baseline'
+send(installed('git'), *[installed(f'bulk-{n}') for n in range(150)])
+page = api(changes, admin)
+older = api(f"{changes}?before={page[-1]['id']}", admin)
+assert len(page) == 100 and [r['id'] for r in page] == sorted((r['id'] for r in page), reverse=True)
+assert older[0]['id'] < page[-1]['id'] and len({r['name'] for r in page + older[:50]}) == 150
+# Publishing a profile updates drift without waiting for the agent.
+policy['groups']['lab'] = [f'bulk-{n}' for n in range(149)]
+publish_policy()
+assert laptop_state()['projected'] and laptop_state()['unmanaged'] == 1
+print('Drift and history: baseline, changes, rejected reports, re-pairing and paging passed')
+
+
+def hhmm(offset):
+    return datetime.fromtimestamp(time.time() + offset, timezone.utc).strftime('%H:%M')
+
+
+def group_window(starts, ends, days=('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'), tz='UTC'):
+    return {'timezone': tz, 'days': list(days), 'start': starts, 'end': ends}
+
+
+def upgrade(length, status=200):
+    period = {'starts': int(time.time()) - 5, 'ends': int(time.time()) + length}
+    return period, api(rollouts, admin, period | {'devices': ['laptop']}, status)
+
+
+def claim_upgrade():
+    return api(device + '/rollouts/claim', key, {})
+
+
+sql("UPDATE rollout_targets SET state='failed' WHERE state='pending'")  # Left over from the cases above.
+assert 'next_window' not in laptop_state()
+before_publish = api(state, admin)['revision']
+policy['maintenance'] = {'prod': group_window('02:00', '04:00', tz='Mars/Olympus')}
+api(profiles, admin, {'revision': before_publish, 'profiles': policy}, 400, 'PUT')
+assert api(state, admin)['revision'] == before_publish
+policy['maintenance'] = {'prod': ['UTC', ['sun'], '02:00', '04:00']}
+api(profiles, admin, {'revision': before_publish, 'profiles': policy}, 400, 'PUT')
+# Clocks skip 02:00-03:00 on the last Sunday of March, so that window does not open.
+policy['maintenance'] = {'prod': group_window('02:00', '03:00', ['sun'], 'Europe/Warsaw')}
+publish_policy()
+skipped = datetime(datetime.now(timezone.utc).year + 1, 3, 31, tzinfo=timezone.utc)
+skipped -= timedelta(days=(skipped.weekday() + 1) % 7)
+for day, status in [(skipped, 412), (skipped + timedelta(days=7), 200)]:
+    start = int(day.timestamp()) - 3600
+    api(rollouts, admin, {'starts': start, 'ends': start + 14400, 'devices': ['laptop']}, status)
+sql("UPDATE rollout_targets SET state='failed' WHERE state='pending'")
+# Local wall-clock time, including a window that ends on the next day.
+for start, end, hours in [('02:00', '04:00', 2), ('23:00', '01:00', 2)]:
+    policy['maintenance'] = {'prod': group_window(start, end, ['wed'], 'Europe/Warsaw')}
+    publish_policy()
+    starts, ends = laptop_state()['next_window']
+    local = datetime.fromtimestamp(starts, ZoneInfo('Europe/Warsaw'))
+    assert (local.weekday(), local.strftime('%H:%M')) == (2, start) and ends - starts == hours * 3600
+    assert ends > time.time() and starts < time.time() + 8 * 86400
+policy['maintenance'] = {'prod': group_window(hhmm(10800), hhmm(14400))}
+publish_policy()
+upgrade(600, 412)
+period, job = upgrade(18000)
+rid = job['id']
+assert claim_upgrade() is None
+# A closed window must not spend the one-time wake-up.
+send(installed('git'))
+closed_poll = api(device + '/claim', key, {'scheduled': True})
+assert closed_poll is None, closed_poll
+# Every group with a window must allow the upgrade.
+policy['maintenance'] = {'prod': group_window(hhmm(-3600), hhmm(3600)), 'lab': group_window(hhmm(10800), hhmm(14400))}
+publish_policy()
+assert laptop_state()['next_window'] is None and claim_upgrade() is None
+policy['maintenance']['lab'] = group_window(hhmm(-7200), hhmm(1800))
+publish_policy()
+send(installed('git'))
+woken = api(device + '/claim', key, {'scheduled': True})
+assert woken, 'an open window should wake the agent'
+send(installed('git'), operation_id=woken)
+job = claim_upgrade()
+assert job['id'] == rid and job['starts'] == period['starts']
+assert job['ends'] == laptop_state()['next_window'][1] < period['ends'], 'authorization must end with the window'
+api(f"{device}/rollouts/{rid}", key, {'success': True}, 204)
+assert waves()['final']
+del policy['maintenance']
+publish_policy()
+assert 'next_window' not in laptop_state()
+print('Group maintenance: time zones, overnight, intersection, claims and signed deadline passed')
 auth(origin + "/auth/logout", session, 403, "POST")
 with subscribe() as stream:
     api("/auth/logout", admin, status=204, method="POST")
