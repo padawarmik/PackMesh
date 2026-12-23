@@ -981,6 +981,43 @@ publish_policy()
 assert laptop_state()['projected'] and laptop_state()['unmanaged'] == 1
 print('Drift and history: baseline, changes, rejected reports, re-pairing and paging passed')
 
+operations = '/v1/admin/operations'
+api(operations, status=401)
+api(operations, key, status=401)
+url, flow = begin("viewer")
+session = auth(url, flow)["Set-Cookie"].split(";")[0]
+api(operations, admin)
+session = admin_session
+for bad in ['kind=typo', 'status=typo', 'before=x', 'routine=x']:
+    api(f'{operations}?{bad}', admin, status=400)
+sql("INSERT INTO operations(device,actor,action,result,finished_at) "
+    "SELECT 'busy','agent','scheduled',CASE n WHEN 7 THEN 'report_failed' ELSE 'ok' END,now() FROM generate_series(1,120) n")
+# Routine syncs fill the plain list. The default view must still reach older events.
+assert {op['device'] for op in api(operations + '?routine=true', admin)} == {'busy'}
+latest = api(operations, admin)
+assert [op['result'] for op in latest if op['device'] == 'busy'] == ['report_failed']
+assert any(op['action'].startswith('publish #') for op in latest)
+paged, before = [], ''
+while page := api(f'{operations}?routine=true&device=busy{before}', admin):
+    assert len(page) <= 50
+    paged += page
+    before = f"&before={page[-1]['id']}"
+ids = [op['id'] for op in paged]
+assert len(ids) == 120 and ids == sorted(set(ids), reverse=True)
+def actions(query):
+    return {op['action'].split(' #')[0] for op in api(f'{operations}?{query}', admin)}
+
+
+assert actions('kind=profiles') == {'publish'}
+assert actions('kind=access') <= {'pair', 'revoke', 'issue code'} and 'pair' in actions('kind=access')
+assert actions('kind=agent') == {'agent canary'}
+assert actions('kind=sync') <= {'sync', 'cli', 'scheduled'}
+outcomes = {status: {op['result'] for op in api(f'{operations}?status={status}', admin)} for status in ['ok', 'failed', 'active']}
+assert outcomes['ok'] <= {'ok', 'confirmed'} and 'report_failed' in outcomes['failed']
+assert not outcomes['failed'] & {'ok', 'confirmed', 'queued', 'running', 'selected', 'offered'}
+assert outcomes['active'] <= {'queued', 'running', 'selected', 'offered'}
+print('Operation history: access, filters, routine syncs and paging passed')
+
 
 def checks_header():
     request = Request(origin + device + '/packages', headers={'Authorization': 'Bearer ' + key})

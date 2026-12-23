@@ -1,5 +1,5 @@
 use super::*;
-use axum::Extension;
+use axum::{Extension, extract::Query};
 
 pub(super) const INTERVAL: i32 = 900;
 
@@ -140,6 +140,76 @@ pub(super) async fn remove(
     tx.commit().await.map_err(|e| db(e))?;
     f.changes.send_replace(());
     Ok(Json(id))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Sync,
+    Packages,
+    Profiles,
+    Rollouts,
+    Access,
+    Agent,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Outcome {
+    Active,
+    Ok,
+    Failed,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Filter {
+    before: Option<i64>,
+    device: Option<String>,
+    kind: Option<Kind>,
+    status: Option<Outcome>,
+    /// Include successful scheduled syncs, which otherwise bury everything else.
+    #[serde(default)]
+    routine: bool,
+}
+
+pub(super) async fn list(State(f): State<Fleet>, Query(q): Query<Filter>) -> Api<Json<Value>> {
+    // Some actions carry a number, as in "publish #7".
+    let actions: Option<&[&str]> = q.kind.map(|kind| match kind {
+        Kind::Sync => &["sync", "scheduled", "cli"][..],
+        Kind::Packages => &["remove"],
+        Kind::Profiles => &["publish"],
+        Kind::Rollouts => &["rollout"],
+        Kind::Access => &["pair", "revoke", "issue code"],
+        Kind::Agent => &["agent canary"],
+    });
+    const ACTIVE: &[&str] = &["queued", "running", "selected", "offered"];
+    const DONE: &[&str] = &["ok", "confirmed"];
+    let results: Option<Vec<&str>> = q.status.as_ref().map(|status| match status {
+        Outcome::Active => ACTIVE.to_vec(),
+        Outcome::Ok => DONE.to_vec(),
+        Outcome::Failed => [ACTIVE, DONE].concat(),
+    });
+    // A failure is any result outside the known active and successful ones.
+    let negate = matches!(q.status, Some(Outcome::Failed));
+    let text: String = sqlx::query_scalar(
+        "SELECT coalesce(jsonb_agg(o ORDER BY id DESC),'[]')::text FROM (
+            SELECT * FROM operations WHERE id < $1
+            AND ($2::text IS NULL OR device=$2)
+            AND ($3::text[] IS NULL OR split_part(action,' #',1)=ANY($3))
+            AND ($4::text[] IS NULL OR (result=ANY($4)) <> $5)
+            AND ($6 OR action<>'scheduled' OR result<>'ok')
+            ORDER BY id DESC LIMIT 50) o",
+    )
+    .bind(q.before.unwrap_or(i64::MAX))
+    .bind(q.device)
+    .bind(actions)
+    .bind(results)
+    .bind(negate)
+    .bind(q.routine)
+    .fetch_one(&f.pool)
+    .await
+    .map_err(|e| db(e))?;
+    Ok(Json(serde_json::from_str(&text).map_err(|e| stored(e))?))
 }
 
 #[derive(Deserialize)]

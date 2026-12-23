@@ -31,7 +31,7 @@ test("offline devices, empty profiles, counts and canary results say what is kno
   });
   t.after(() => server.close());
   const { Card, DeviceSummary, Reports, status, tone } = await server.ssrLoadModule("/src/Devices.tsx");
-  const { Operations } = await server.ssrLoadModule("/src/Operations.tsx");
+  const { OperationList } = await server.ssrLoadModule("/src/Operations.tsx");
   const render = (component, props) => renderToStaticMarkup(createElement(component, props));
   const fleet = (d, groups = ["base"]) => ({ admin: true, server_version: "0.14.0", revision: 3, devices: [d], operations: [],
     profiles: { groups: { base: ["git"] }, devices: { box: { groups } } } });
@@ -52,7 +52,7 @@ test("offline devices, empty profiles, counts and canary results say what is kno
   }
   assert.match(render(DeviceSummary, { device, fleet: fleet(device, []), settings() {} }), /Pusty profil.*nie zawiera pakietów.*Uzupełnij profil/);
 
-  const canary = result => render(Operations, { operations: [{ id: 908, device: "box", actor: "server", action: "agent canary",
+  const canary = result => render(OperationList, { operations: [{ id: 908, device: "box", actor: "server", action: "agent canary",
     canary_version: "0.14.0", requested_at: "2026-12-23T10:00:00Z", started_at: null, finished_at: null, result }] });
   for (const [result, color, label] of [["selected", "muted", "czeka na agenta"], ["offered", "muted", "Czeka na potwierdzenie"],
     ["confirmed", "mint", "Potwierdzono"], ["failed", "danger", "Nie powiodło się"]]) {
