@@ -19,6 +19,8 @@ pub struct Status {
     /// Local choice. None follows the dashboard.
     pub health_local: Option<bool>,
     pub missing_tools: Vec<String>,
+    /// Windows: whether the dashboard may install any WinGet package. None elsewhere.
+    pub panel_winget: Option<bool>,
     pub last_run_ok: Option<bool>,
     pub last_run: Option<u64>,
 }

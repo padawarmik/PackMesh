@@ -178,13 +178,35 @@ fn main() {
     std::process::exit(1);
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Policy {
     sid: String,
     packages: Vec<String>,
     #[serde(default)]
     removals: Vec<String>,
+    /// Permits installing any WinGet package. Never covers Chocolatey or removals.
+    #[serde(default)]
+    panel_winget: bool,
+}
+fn valid_package(package: &str) -> bool {
+    let Some((source, id)) = package.split_once(':') else {
+        return false;
+    };
+    id.len() <= 255
+        && id.split('.').all(|part| {
+            part.as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphanumeric)
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        })
+        && match source {
+            "winget" => id.contains('.'),
+            "choco" => id.len() <= 100 && !id.eq_ignore_ascii_case("all"),
+            _ => false,
+        }
 }
 #[derive(Debug, PartialEq)]
 enum Package<'a> {
@@ -208,25 +230,13 @@ impl Policy {
         {
             return None;
         }
-        for package in policy.packages.iter().chain(&policy.removals) {
-            let (source, id) = package.split_once(':')?;
-            if id.len() > 255
-                || !id.split('.').all(|part| {
-                    part.as_bytes()
-                        .first()
-                        .is_some_and(u8::is_ascii_alphanumeric)
-                        && part
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-                })
-            {
-                return None;
-            }
-            match source {
-                "winget" if id.contains('.') => (),
-                "choco" if id.len() <= 100 && !id.eq_ignore_ascii_case("all") => (),
-                _ => return None,
-            }
+        if !policy
+            .packages
+            .iter()
+            .chain(&policy.removals)
+            .all(|package| valid_package(package))
+        {
+            return None;
         }
         for package in &policy.removals {
             let (_, id) = package.split_once(':')?;
@@ -270,7 +280,11 @@ impl Policy {
         } else {
             (request, None, &self.packages)
         };
-        if !allowed.iter().any(|s| s == key) {
+        let from_panel = self.panel_winget
+            && removal_version.is_none()
+            && key.starts_with("winget:")
+            && valid_package(key);
+        if !from_panel && !allowed.iter().any(|s| s == key) {
             return None;
         }
         let (source, id) = key.split_once(':')?;
@@ -288,8 +302,14 @@ impl Policy {
 #[cfg(windows)]
 mod service;
 #[cfg(windows)]
-fn main() -> windows_service::Result<()> {
-    service::dispatch()
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => service::dispatch()?,
+        ["panel-winget", state @ ("on" | "off")] => service::set_panel_winget(state == "on")?,
+        _ => return Err("usage: packmesh-installer panel-winget on|off".into()),
+    }
+    Ok(())
 }
 
 fn reply(
@@ -618,6 +638,39 @@ mod tests {
             );
         }
         assert!(policy.authorize(b"remove choco:vlc \xff\n").is_none());
+    }
+    #[test]
+    fn panel_consent_covers_only_winget_installs() {
+        let policy = |consent: &str| {
+            Policy::parse(
+                format!(r#"{{"sid":"S-1-5-21-1-2-3-1001","packages":["choco:app"]{consent}}}"#)
+                    .as_bytes(),
+            )
+            .unwrap()
+        };
+        for off in ["", r#","panel_winget":false"#] {
+            assert!(policy(off).authorize(b"winget:Git.Git\n").is_none());
+        }
+        let on = policy(r#","panel_winget":true"#);
+        assert_eq!(
+            on.authorize(b"winget:Git.Git\n").unwrap().package,
+            Package::Winget("Git.Git")
+        );
+        assert!(on.authorize(b"choco:app\n").is_some());
+        for bad in [
+            "choco:other\n",
+            "remove winget:Git.Git 1.0\n",
+            "winget:Git\n",
+            "winget:Git.Git;exit\n",
+            "winget:--help.x\n",
+            "winget:Git.Git --override\n",
+            "msstore:Git.Git\n",
+        ] {
+            assert!(on.authorize(bad.as_bytes()).is_none(), "{bad}");
+        }
+        // Changing the consent keeps every other permission.
+        let saved = Policy::parse(&serde_json::to_vec(&on).unwrap()).unwrap();
+        assert!(saved.panel_winget && saved.packages == ["choco:app"] && saved.removals.is_empty());
     }
     #[test]
     fn exact_authorization() {

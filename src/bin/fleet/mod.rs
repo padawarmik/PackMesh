@@ -227,7 +227,7 @@ async fn state(
         'connection', CASE WHEN a.last_seen IS NULL THEN 'never' WHEN a.last_seen < now()-make_interval(secs=>2*$2::int) THEN 'offline' ELSE 'online' END,
         'removal_supported', coalesce(a.removal_supported,false),
         'operation', (SELECT to_json(o) FROM operations o WHERE device=d.name AND action IN ('sync','scheduled','cli','remove') ORDER BY id DESC LIMIT 1),
-        'platform', a.platform, 'maintenance', a.maintenance, 'update_status', a.update_status, 'flatpak_status', a.flatpak_status, 'agent_version', a.agent_version, 'reported_mode', a.reported_mode, 'system', a.system_info, 'last_seen', extract(epoch from a.last_seen), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text,
+        'platform', a.platform, 'maintenance', a.maintenance, 'update_status', a.update_status, 'flatpak_status', a.flatpak_status, 'installs', a.installs, 'agent_version', a.agent_version, 'reported_mode', a.reported_mode, 'system', a.system_info, 'last_seen', extract(epoch from a.last_seen), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text,
         CASE WHEN a.token_hash IS NOT NULL AND a.revision <> $3 AND a.inventory IS NOT NULL THEN
           ARRAY(SELECT CASE WHEN item->>'source' IN ('flatpak','winget','choco','registry') THEN (item->>'source') || ':' ELSE '' END || (item->>'name')
                 FROM jsonb_array_elements(a.inventory) item) END,
@@ -321,7 +321,7 @@ struct Pair {
 async fn pair(State(f): State<Fleet>, Json(p): Json<Pair>) -> Api<Json<Value>> {
     let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
     let token = secret()?;
-    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,removal_supported=false,last_attempt=NULL,last_seen=NULL,platform=NULL,revision=NULL,system_info=NULL,inventory=NULL,attempted_version=NULL,version_attempt_at=NULL,maintenance=NULL,update_status=NULL,flatpak_status=NULL,agent_version=NULL,reported_mode=NULL,missing='{}'
+    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,removal_supported=false,last_attempt=NULL,last_seen=NULL,platform=NULL,revision=NULL,system_info=NULL,inventory=NULL,attempted_version=NULL,version_attempt_at=NULL,maintenance=NULL,update_status=NULL,flatpak_status=NULL,installs=NULL,agent_version=NULL,reported_mode=NULL,missing='{}'
         WHERE name=$1 AND code_hash=$2 AND expires_at>now()")
         .bind(&p.device).bind(digest(&p.code).as_slice()).bind(digest(&token).as_slice()).execute(&mut *tx).await.map_err(|e| db(e))?;
     if result.rows_affected() != 1 {
@@ -665,6 +665,13 @@ async fn inventory(State(f): State<Fleet>, Path(name): Path<String>) -> Api<Json
     Ok(Json(report))
 }
 
+/// What a Windows device lets the dashboard install.
+#[derive(Deserialize, serde::Serialize)]
+struct LocalInstalls {
+    panel_winget: bool,
+    /// Missing packages without local approval.
+    blocked: Packages,
+}
 #[derive(Deserialize)]
 struct Report {
     operation_id: Option<i64>,
@@ -673,6 +680,7 @@ struct Report {
     maintenance: Option<packmesh::MaintenancePolicy>,
     update_status: Option<String>,
     flatpak_status: Option<String>,
+    installs: Option<LocalInstalls>,
     agent_version: Option<String>,
     mode: Option<Mode>,
     inventory: Option<Vec<InstalledPackage>>,
@@ -731,6 +739,9 @@ async fn report(
                     .all(|c| c.is_ascii_alphanumeric() || b".-+".contains(&c))
         })
         || (r.mode.is_some() && r.mode != profiles.mode(&name))
+        || r.installs
+            .as_ref()
+            .is_some_and(|i| platform != Platform::Windows || !i.blocked.is_subset(&missing))
         || missing.len() != missing_count
         || !missing.is_subset(&packages)
         || r.system.as_ref().is_some_and(|s| !s.valid())
@@ -749,7 +760,7 @@ async fn report(
     let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
     changes::record(&mut tx, &name, bearer(&h)?.as_slice(), inventory.as_deref()).await?;
     let result = sqlx::query(
-        "UPDATE device_access SET revision=$3, missing=$4, system_info=$5::jsonb, inventory=$6::jsonb, reported_mode=$7, agent_version=$8, flatpak_status=$9, update_status=$10, maintenance=$11::jsonb, platform=$12, last_seen=now()
+        "UPDATE device_access SET revision=$3, missing=$4, system_info=$5::jsonb, inventory=$6::jsonb, reported_mode=$7, agent_version=$8, flatpak_status=$9, update_status=$10, maintenance=$11::jsonb, platform=$12, installs=$13::jsonb, last_seen=now()
         WHERE name=$1 AND token_hash=$2 AND $3=(SELECT max(revision) FROM profile_revisions)",
     )
     .bind(&name)
@@ -764,6 +775,7 @@ async fn report(
     .bind(r.update_status.as_deref())
     .bind(r.maintenance.map(|w| json!(w).to_string()))
     .bind(platform.as_str())
+    .bind(r.installs.map(|i| json!(i).to_string()))
     .execute(&mut *tx)
     .await
     .map_err(|e| db(e))?;
@@ -797,7 +809,7 @@ async fn report(
     Ok(Status::NO_CONTENT)
 }
 async fn health(State(f): State<Fleet>) -> Api<Status> {
-    sqlx::query("SELECT device_access.platform, device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, device_access.removal_supported, rollout_targets.wake_sent, operations.canary_version, operations.removal, operations.removal_revision, package_changes.new_version FROM device_access, profile_revisions, operations, rollout_targets, package_changes LIMIT 0")
+    sqlx::query("SELECT device_access.platform, device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, device_access.removal_supported, device_access.installs, rollout_targets.wake_sent, operations.canary_version, operations.removal, operations.removal_revision, package_changes.new_version FROM device_access, profile_revisions, operations, rollout_targets, package_changes LIMIT 0")
         .execute(&f.pool)
         .await
         .map_err(|e| db(e))?;

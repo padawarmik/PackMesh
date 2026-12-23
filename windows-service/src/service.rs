@@ -8,7 +8,7 @@ use std::{
     io::{self, Read, Write},
     mem::size_of_val,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    path::Path,
+    path::{Path, PathBuf},
     process::Child,
     ptr::null_mut,
     sync::{
@@ -95,7 +95,7 @@ fn run(_: Vec<OsString>) {
         if Path::new(ROOT).join("update").exists() {
             let _ = powershell(&setup_script(RESUME)).spawn();
         }
-        serve(&mut pipe, &policy)
+        serve(&mut pipe, &policy.sid)
     })();
     let _ = report(
         ServiceState::Stopped,
@@ -131,6 +131,18 @@ fn load() -> io::Result<Policy> {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
     }
+    Ok(read_policy()?.1)
+}
+
+/// Run by an administrator. Written in place: a replacement file could belong to a
+/// personal account, which the service rejects.
+pub fn set_panel_winget(on: bool) -> io::Result<()> {
+    let (path, mut policy) = read_policy()?;
+    policy.panel_winget = on;
+    std::fs::write(path, serde_json::to_vec(&policy)?)
+}
+
+fn read_policy() -> io::Result<(PathBuf, Policy)> {
     let exe = std::env::current_exe()?.canonicalize()?;
     let dir = exe.parent().ok_or(io::ErrorKind::InvalidInput)?;
     if !dir.starts_with(std::fs::canonicalize(r"C:\Program Files")?) {
@@ -144,11 +156,12 @@ fn load() -> io::Result<Policy> {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let mut bytes = Vec::new();
-    File::open(path)?.take(65537).read_to_end(&mut bytes)?;
+    File::open(&path)?.take(65537).read_to_end(&mut bytes)?;
     if bytes.len() > 65536 {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    Policy::parse(&bytes).ok_or(io::ErrorKind::InvalidData.into())
+    let policy = Policy::parse(&bytes).ok_or(io::ErrorKind::InvalidData)?;
+    Ok((path, policy))
 }
 
 // Reject reparse points, untrusted owners and even conditional/unrecognized
@@ -273,7 +286,7 @@ impl Read for Pipe {
 
 // Keep one handle for the entire SCM lifetime. With NOWAIT, a nonzero
 // ConnectNamedPipe result means listening, not that a client has arrived.
-fn serve(pipe: &mut Pipe, policy: &Policy) -> io::Result<()> {
+fn serve(pipe: &mut Pipe, sid: &str) -> io::Result<()> {
     let h = pipe.0.as_raw_handle();
     while !stopping() {
         if unsafe { ConnectNamedPipe(h, null_mut()) } == 0 {
@@ -281,12 +294,17 @@ fn serve(pipe: &mut Pipe, policy: &Policy) -> io::Result<()> {
             match e.raw_os_error().map(|n| n as u32) {
                 Some(ERROR_PIPE_CONNECTED) => {
                     let start = Instant::now();
-                    let response = reply(
-                        pipe,
-                        policy,
-                        || stopping() || start.elapsed() >= Duration::from_secs(5),
-                        execute,
-                    );
+                    // Read per request, so a permission change or revocation applies at
+                    // once. Only the account that may open this pipe can be served.
+                    let response = match load() {
+                        Ok(policy) if policy.sid == sid => reply(
+                            pipe,
+                            &policy,
+                            || stopping() || start.elapsed() >= Duration::from_secs(5),
+                            execute,
+                        ),
+                        _ => b"ERROR\n",
+                    };
                     // No blocking FlushFileBuffers: allow the reader to drain and close.
                     if pipe.0.write(response).is_ok_and(|n| n == response.len()) {
                         let sent = Instant::now();

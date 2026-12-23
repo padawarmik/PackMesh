@@ -71,6 +71,8 @@ export type Device = {
   name: string;
   paired: boolean;
   removal_supported?: boolean;
+  // Windows only: local permission to install packages.
+  installs?: { panel_winget: boolean; blocked: string[] } | null;
   flatpak_status?: "blocked" | "not_verified" | "failed" | null;
   agent_version?: string | null;
   update_status?: keyof typeof updateLabels | null;
@@ -118,6 +120,10 @@ function strings(value: unknown): value is string[] {
     Array.isArray(value) &&
     value.every((x) => typeof x === "string" && x.trim())
   );
+}
+/** Only names without a source prefix can have per-platform equivalents. */
+export function mappable(name: string) {
+  return nativeName.test(name);
 }
 const nativeName = /^[a-zA-Z0-9_@+][a-zA-Z0-9_@+.-]*$/;
 function archName(name: string) {
@@ -271,6 +277,18 @@ export function resolvePackage(profiles: Profiles, pkg: string, platform?: Platf
   const name = normalizeNative(profiles.mappings?.[alias]?.[target] ?? alias, target);
   return (target === "arch" ? archName(name) : aptName(name)) ? name : null;
 }
+/** Set a package's name on one platform. An empty or unchanged name restores the default. */
+export function setMapping(mappings: Profiles["mappings"], pkg: string, platform: Platform, target: string) {
+  const { [pkg]: previous, ...rest } = mappings ?? {};
+  const targets: Partial<Record<Platform, string>> = { ...previous };
+  delete targets[platform];
+  if (target && target !== pkg) targets[platform] = target;
+  return Object.keys(targets).length ? { ...rest, [pkg]: targets } : rest;
+}
+/** Missing packages that the Windows device refuses to install. */
+export function blockedInstalls(d: Device) {
+  return d.installs?.blocked.filter(pkg => d.missing.includes(pkg)) ?? [];
+}
 type Sources = Map<string, { name: string; groups: Set<string> }>;
 function sourceFor(sources: Sources, name: string) {
   const key = packageKey(name);
@@ -392,8 +410,8 @@ export function supportsSelfUpdate(platform?: Platform | null) {
 }
 export function windowsScope() {
   return t(
-    "Windows: tryb automatyczny dotyczy tylko pakietów WinGet i Chocolatey. Wpisy rejestru służą wyłącznie do odczytu.",
-    "Windows: automatic mode applies only to WinGet and Chocolatey packages. Registry entries are read only.",
+    "Windows: tryb automatyczny dotyczy tylko pakietów WinGet i Chocolatey. Komputer musi na nie zezwolić w aplikacji PackMesh lub lokalnej polityce. Wpisy rejestru służą wyłącznie do odczytu.",
+    "Windows: automatic mode applies only to WinGet and Chocolatey packages. The computer must allow them in the PackMesh app or its local policy. Registry entries are read only.",
   );
 }
 export function aptScope() {
@@ -475,8 +493,16 @@ export function followsChecks(version?: string | null) {
 export function setGroup(profiles: Profiles, id: string, data: FormData): Profiles {
   const text = (key: string) => String(data.get(key) ?? "");
   const days = data.getAll("days").map(String);
+  // Includes a name typed but not yet added to the table.
+  const packages = [...new Set([...formPackages(data, "packages"), ...formPackages(data, "new_packages")])];
+  const { mappings: saved, ...rest } = profiles;
+  const mappings: Profiles["mappings"] = data.has("mappings") ? JSON.parse(text("mappings")) : saved;
   return withWindow(
-    withChecks({ ...profiles, groups: { ...profiles.groups, [id]: formPackages(data, "packages") } }, id, data.has("security_checks")), id,
+    withChecks({
+      ...rest,
+      ...(mappings && Object.keys(mappings).length ? { mappings } : {}),
+      groups: { ...profiles.groups, [id]: packages },
+    }, id, data.has("security_checks")), id,
     days.length ? { timezone: text("timezone"), days, start: text("start"), end: text("end") } : undefined,
   );
 }

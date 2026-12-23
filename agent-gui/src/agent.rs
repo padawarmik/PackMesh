@@ -88,6 +88,34 @@ pub fn set(key: &str, value: &str) -> Result<()> {
     run(&["configure", key, value], &[], None).map(drop)
 }
 
+/// Ask Windows for administrator approval, then let the installer change its own policy.
+pub fn set_panel_winget(on: bool) -> Result<()> {
+    let state = if on { "on" } else { "off" };
+    let _ = command(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe".into())
+        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"])
+        .arg(
+            "Start-Process -FilePath $env:PACKMESH_INSTALLER \
+             -ArgumentList 'panel-winget', $env:PACKMESH_STATE \
+             -Verb RunAs -WindowStyle Hidden -Wait",
+        )
+        .env(
+            "PACKMESH_INSTALLER",
+            program().with_file_name("packmesh-installer.exe"),
+        )
+        .env("PACKMESH_STATE", state)
+        .status();
+    // The policy itself is the only reliable result: the prompt may be declined.
+    if status()?.panel_winget == Some(on) {
+        Ok(())
+    } else {
+        Err(t(
+            "brak zgody administratora. Nic nie zmieniono.",
+            "administrator approval was not given. Nothing changed.",
+        )
+        .into())
+    }
+}
+
 /// Report now. Without `--apply` the agent installs and removes nothing.
 pub fn sync(s: &Status) -> Result<()> {
     let flag = |on| if on { "1" } else { "0" };
