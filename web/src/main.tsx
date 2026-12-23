@@ -784,7 +784,8 @@ function Dashboard({
               <Changes name={selected.name} seen={selected.last_seen} load={client.changes} />
             )}
             </div>}
-            {tab === "status" && <DeviceSummary device={selected} fleet={fleet} load={client.inventory} />}
+            {tab === "status" && <DeviceSummary device={selected} fleet={fleet} load={client.inventory}
+              settings={admin ? () => setTab("settings") : undefined} />}
             {tab === "compare" && <Comparison device={selected} fleet={fleet} edit={edit} />}
             {/* Stays mounted, so switching tabs never discards a draft. */}
             {admin && (

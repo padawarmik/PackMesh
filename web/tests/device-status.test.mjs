@@ -1,0 +1,61 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "vite";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { outdatedAgent, outdatedAgentNote } from "../src/profiles.ts";
+
+const system = { os: "Arch Linux", kernel: "7.3", kind: "desktop", packages: 10, pending_updates: 0, vulnerable_packages: 14 };
+const device = {
+  name: "box", platform: "arch", paired: true, connection: "online", last_seen: 100, revision: 3,
+  agent_version: "0.14.0", reported_mode: "auto", update_status: "current", missing: [], operation: null, system,
+};
+
+test("only a known older version counts as outdated", () => {
+  for (const version of ["0.12.0", "v0.13.9", "0.14.0"]) assert.equal(outdatedAgent(version, "0.14.1"), true, version);
+  for (const version of ["0.14.1", "0.15.0", "1.0.0", "", "dev", null, undefined])
+    assert.equal(outdatedAgent(version, "0.14.1"), false, String(version));
+  const note = (platform, auto) => outdatedAgentNote({ agent_version: "0.12.0", platform }, auto, "0.14.0");
+  assert.match(note("arch", false), /v0\.14\.0.*wyłączona/);
+  assert.match(note("arch", true), /włączona/);
+  assert.match(note("debian", true), /ręcznie/);
+  assert.doesNotMatch(note("windows", false), /ustawieniach/);
+  assert.equal(outdatedAgentNote(device, false, "0.14.0"), null);
+});
+
+test("offline devices, empty profiles, counts and canary results say what is known", async t => {
+  const server = await createServer({
+    root: new URL("../", import.meta.url).pathname,
+    server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
+  t.after(() => server.close());
+  const { Card, DeviceSummary, Reports, status, tone } = await server.ssrLoadModule("/src/Devices.tsx");
+  const { Operations } = await server.ssrLoadModule("/src/Operations.tsx");
+  const render = (component, props) => renderToStaticMarkup(createElement(component, props));
+  const fleet = (d, groups = ["base"]) => ({ admin: true, server_version: "0.14.0", revision: 3, devices: [d], operations: [],
+    profiles: { groups: { base: ["git"] }, devices: { box: { groups } } } });
+  const card = (d, groups) => render(Card, { device: d, fleet: fleet(d, groups) });
+
+  assert.equal(status(device, 3), "Bez braków");
+  assert.match(card(device), /Bez braków/);
+  assert.match(card(device), /Podatne pakiety: 14/);
+  assert.doesNotMatch(card(device), /stary agent/);
+  assert.match(card({ ...device, agent_version: "0.12.0" }), /stary agent/);
+  assert.match(card(device, []), /Pusty profil.*Przypisz grupę/);
+
+  const offline = { ...device, connection: "offline" };
+  assert.equal(tone(offline, 3), "muted");
+  for (const html of [card(offline), render(Reports, { fleet: fleet(offline) }), render(DeviceSummary, { device: offline, fleet: fleet(offline) })]) {
+    assert.match(html, /Brak aktualnych danych/);
+    assert.doesNotMatch(html, /Bez braków/);
+  }
+  assert.match(render(DeviceSummary, { device, fleet: fleet(device, []), settings() {} }), /Pusty profil.*nie zawiera pakietów.*Uzupełnij profil/);
+
+  const canary = result => render(Operations, { operations: [{ id: 908, device: "box", actor: "server", action: "agent canary",
+    canary_version: "0.14.0", requested_at: "2026-12-23T10:00:00Z", started_at: null, finished_at: null, result }] });
+  for (const [result, color, label] of [["selected", "muted", "czeka na agenta"], ["offered", "muted", "Czeka na potwierdzenie"],
+    ["confirmed", "mint", "Potwierdzono"], ["failed", "danger", "Nie powiodło się"]]) {
+    assert.match(canary(result), new RegExp(`Próbna aktualizacja agenta 0\\.14\\.0.*pill ${color}">[^<]*${label}`));
+  }
+});

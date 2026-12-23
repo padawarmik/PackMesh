@@ -53,6 +53,11 @@ export const results = {
   get inventory_failed() { return t("Błąd odczytu pakietów", "Failed to read packages"); },
   get files_failed() { return t("Błąd plików", "File error"); },
   get report_failed() { return t("Błąd przesyłania raportu", "Failed to send report"); },
+  // Canary states. A canary is an audit record, so it always has a finish time.
+  get selected() { return t("Wybrano, czeka na agenta", "Selected, waiting for agent"); },
+  get offered() { return t("Czeka na potwierdzenie", "Awaiting confirmation"); },
+  get confirmed() { return t("Potwierdzono", "Confirmed"); },
+  get failed() { return t("Nie powiodło się", "Failed"); },
 };
 export type Operation = {
   id: number;
@@ -63,6 +68,7 @@ export type Operation = {
   started_at: string | null;
   finished_at: string | null;
   result: keyof typeof results;
+  canary_version?: string | null;
 };
 export type Device = {
   platform?: Platform | null;
@@ -382,6 +388,30 @@ export function agentReport({ agent_version, update_status, platform }: Pick<Dev
       )
       : t("brak wyniku aktualizacji", "no update result");
   return `${label}: ${result}`;
+}
+
+/** Whether the agent is older than the server. Unknown versions are not reported as old. */
+export function outdatedAgent(version: string | null | undefined, server: string) {
+  const parse = (v: string) => /^v?(\d+)\.(\d+)\.(\d+)/.exec(v)?.slice(1).map(Number);
+  const agent = parse(version ?? "");
+  const target = parse(server);
+  if (!agent || !target) return false;
+  const i = agent.findIndex((n, k) => n !== target[k]);
+  return i >= 0 && agent[i] < target[i];
+}
+
+/** How an outdated agent gets updated, or null when it is current. */
+export function outdatedAgentNote(d: Pick<Device, "agent_version" | "platform">, autoUpdate: boolean | undefined, server: string) {
+  if (!outdatedAgent(d.agent_version, server)) return null;
+  const note = t(`Agent jest starszy niż serwer (v${server}).`, `The agent is older than the server (v${server}).`);
+  // agentReport already explains the one-time reinstall of old Windows agents.
+  if (d.platform === "windows" && !followsChecks(d.agent_version)) return note;
+  return `${note} ${!supportsSelfUpdate(d.platform)
+    ? t("Zaktualizuj go ręcznie na urządzeniu.", "Update it manually on the device.")
+    : autoUpdate
+      ? t("Automatyczna aktualizacja agenta jest włączona.", "Automatic agent updates are on.")
+      : t("Automatyczna aktualizacja agenta jest wyłączona. Włącz ją w ustawieniach urządzenia.",
+        "Automatic agent updates are off. Turn them on in the device settings.")}`;
 }
 
 export const flatpakStatus = {

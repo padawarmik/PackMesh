@@ -41,6 +41,7 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
     const count = system?.vulnerable_packages;
     return paired && count ? [{ name, last_seen, count }] : [];
   });
+  const vulnerable = targets.reduce((sum, d) => sum + d.count, 0);
   // Unrelated fleet events must not trigger another inventory download.
   const snapshot = JSON.stringify(targets);
   useEffect(() => {
@@ -71,8 +72,9 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
     <div className="security-stats">
       <div><small>{t("Urządzenia z wynikiem skanu", "Devices with scan results")}</small><strong>{scanned.length} / {fleet.devices.length}</strong></div>
       <div><small>{t("Urządzenia z podatnościami Arch", "Devices with Arch vulnerabilities")}</small><strong>{targets.length}</strong></div>
-      <div><small>{t("Oczekujące poprawki bezpieczeństwa", "Pending security patches")}</small><strong>{patches.length}</strong></div>
-      <div><small>{t("Rozpoznane CVE", "Identified CVEs")}</small><strong>{result ? cves.size : "…"}</strong></div>
+      <div><small>{t("Podatne pakiety Arch", "Vulnerable Arch packages")}</small><strong>{vulnerable}</strong></div>
+      <div><small>{t("Oczekujące poprawki APT i Windows", "Pending APT and Windows patches")}</small><strong>{patches.length}</strong></div>
+      <div><small>{t("Różne CVE", "Distinct CVEs")}</small><strong>{result ? cves.size : "…"}</strong></div>
     </div>
     {!!unscanned.length && <div className="box flex security-warning">
       <TriangleAlert className="amber" />
@@ -102,7 +104,9 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
             : r.cves.join(", ")}</span></td>
           <td data-label={columns[2]}><span><strong>{r.name}</strong><small>{r.source}</small></span></td>
           <td data-label={columns[3]}>{deviceLink(r.device)}</td>
-          <td data-label={columns[4]}>{r.fixed ? <code>{r.fixed}</code> : <span className="muted">{t("Brak danych", "Unknown")}</span>}</td>
+          <td data-label={columns[4]}>{r.fixed ? <code>{r.fixed}</code> : <span className="muted">{!r.tracked
+            ? t("Dostępna w Windows Update", "Available in Windows Update")
+            : r.cves.length ? t("Brak poprawki w trackerze", "No fix in the tracker") : t("Brak danych", "Unknown")}</span>}</td>
         </tr>)}</tbody>
       </table></div>}
       {!result ? <p role="status">{t("Pobieranie raportów…", "Loading reports…")}</p> : !visible.length &&

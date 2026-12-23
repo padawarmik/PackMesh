@@ -21,7 +21,7 @@ const path = require("node:path");
     }}});
     devices.push({...devices[0], name: "BEAST", revision: 1, reported_mode: "read_only",
       system: {os: "CachyOS", security: {source: "arch_audit", status: "disabled", patches: []}}});
-    const fleet = { admin: false, user: "viewer", devices, revision: 1, history: [], operations: [],
+    const fleet = { admin: false, user: "viewer", server_version: "0.14.0", devices, revision: 1, history: [], operations: [],
       profiles: { groups: {}, devices: Object.fromEntries(devices.map(d => [d.name, {groups: []}])) } };
     const calls = [];
     await page.route("**/*", route => {
@@ -30,7 +30,8 @@ const path = require("node:path");
       if (url.endsWith("/inventory")) {
         const name = url.split("/").at(-2);
         calls.push(name);
-        const advisories = name === "lab" ? [{ cve: "CVE-2023-0433", severity: "High", fixed: "9.0.1225-1" }] : undefined;
+        const advisories = name === "lab" ? [{ cve: "CVE-2023-0433", severity: "High", fixed: "9.0.1225-1" },
+          { cve: "CVE-2022-0001", severity: "Low" }] : undefined;
         return route.fulfill({ json: { last_seen: 100, inventory: [{ name: "vim", source: "pacman", version: "9.0.1224-1", vulnerable: true, advisories }] } });
       }
       if (url === "/" || url.startsWith("/assets/"))
@@ -42,10 +43,16 @@ const path = require("node:path");
     assert.deepEqual(calls.sort(), ["lab", "old"]);
     await page.getByText("KB1234567").waitFor();
     await page.getByText("libexample").waitFor();
+    // The server omits an unset fix. That is an answer from the tracker, not missing data.
+    const cell = name => page.locator("tbody tr").filter({hasText: name}).locator("td").last().innerText();
+    assert.match(await cell("CVE-2022-0001"), /Brak poprawki w trackerze/);
+    assert.match(await cell("KB1234567"), /Dostępna w Windows Update/);
+    assert.match(await cell("old"), /Brak danych/);
     await page.locator(".security-warning").getByText("ubuntu · Błąd skanowania").waitFor();
-    assert.equal(await page.locator("tbody tr").count(), 4);
+    assert.equal(await page.locator("tbody tr").count(), 5);
     assert.deepEqual(await page.locator("tbody [data-level]").evaluateAll(all => all.map(e => e.dataset.level)),
-      ["Critical", "High", "Unknown", "Unknown"]);
+      ["Critical", "High", "Low", "Unknown", "Unknown"]);
+    if (process.env.SHOTS) await page.screenshot({path: `${process.env.SHOTS}/security.png`, fullPage: true});
     await page.getByRole("searchbox").fill("kb123");
     assert.equal(await page.locator("tbody tr").count(), 1);
     await page.locator("tbody").getByRole("link", {name: "windows"}).click();
@@ -68,7 +75,7 @@ const path = require("node:path");
     await page.goBack();
     await page.getByText("9.0.1225-1").waitFor();
     await page.goto("http://packmesh.test/#overview");
-    await page.locator(".attention li").filter({hasText: "windows"}).getByRole("link", {name: "Security issues: 1"}).click();
+    await page.locator(".attention li").filter({hasText: "windows"}).getByRole("link", {name: "Security patches: 1"}).click();
     await page.waitForURL("**/#security/windows");
     await page.getByText("KB1234567").waitFor();
     assert.equal(await page.locator("tbody tr").count(), 1);
@@ -78,7 +85,8 @@ const path = require("node:path");
     assert(!calls.includes("BEAST"));
     await card.click();
     const panel = page.locator(".agent-status");
-    await panel.getByText(/arch-audit/).waitFor();
+    await panel.getByText("sudo pacman -S --needed arch-audit pacman-contrib fakeroot", {exact: true}).waitFor();
+    if (process.env.SHOTS) await page.screenshot({path: `${process.env.SHOTS}/device.png`, fullPage: true});
     await page.getByLabel("Language").selectOption("pl");
     await panel.getByText(/\[3\] Stan aktualizacji/).waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
