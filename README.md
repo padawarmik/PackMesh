@@ -20,7 +20,7 @@ The command checks the pinned installer SHA-256 before execution. The default lo
 is empty; see the manual setup for package permissions or pairing an existing installation.
 
 ```powershell
-& { $ErrorActionPreference='Stop'; $id=[Security.Principal.WindowsIdentity]::GetCurrent(); if ([Security.Principal.WindowsPrincipal]::new($id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use a non-elevated terminal' }; $p=Start-Process 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList ('-NoProfile -Command "$ErrorActionPreference=''Stop''; $file=Join-Path ''C:\Program Files'' ([guid]::NewGuid().ToString() + ''.ps1''); try { Invoke-WebRequest -UseBasicParsing ''https://github.com/padawarmik/PackMesh/releases/download/v0.13.2/install.ps1'' -OutFile $file; if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne ''a69f18f890468d630058fa384e1611433807b25e425168d8553c70552d9dadb9'') { throw ''Invalid installer hash'' }; & $file -Server ''https://fleet.example.org'' -Device ''laptop'' -UserSid ' + $id.User.Value + ' } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }"'); if ($p.ExitCode -ne 0) { throw 'Machine setup failed' }; & 'C:\Program Files\PackMesh\packmesh-agent.exe' provision 'https://fleet.example.org' 'laptop'; if ($LASTEXITCODE) { throw 'Provisioning failed' } }
+& { $ErrorActionPreference='Stop'; $id=[Security.Principal.WindowsIdentity]::GetCurrent(); if ([Security.Principal.WindowsPrincipal]::new($id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use a non-elevated terminal' }; $p=Start-Process 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList ('-NoProfile -Command "$ErrorActionPreference=''Stop''; $file=Join-Path ''C:\Program Files'' ([guid]::NewGuid().ToString() + ''.ps1''); try { Invoke-WebRequest -UseBasicParsing ''https://github.com/padawarmik/PackMesh/releases/download/v0.14.0/install.ps1'' -OutFile $file; if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne ''40d0d2467e89473687042e765406c4fbc338dfbaab625d9681b36c715fa40a85'') { throw ''Invalid installer hash'' }; & $file -Server ''https://fleet.example.org'' -Device ''laptop'' -UserSid ' + $id.User.Value + ' } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }"'); if ($p.ExitCode -ne 0) { throw 'Machine setup failed' }; & 'C:\Program Files\PackMesh\packmesh-agent.exe' provision 'https://fleet.example.org' 'laptop'; if ($LASTEXITCODE) { throw 'Provisioning failed' } }
 ```
 
 Windows targets use exact package manager IDs. For example, add this property
@@ -185,8 +185,14 @@ sudo pacman -R packmesh-agent
 
 ## Shared package names (0.9.0+)
 
-In the dashboard profile JSON, define aliases once and use them in groups or
-`include`. For example, assign `common` to a Debian laptop and an Arch desktop:
+Edit a group in the dashboard to see its packages with their name on Arch, Debian,
+Ubuntu and Windows (0.14.0+). Click a name to change it or search the catalogs.
+Names are shared by all groups. Windows skips a package until you set its exact
+WinGet or Chocolatey ID, for example `winget:Git.Git` for `git`, and installs it
+only with [local permission](packaging/windows/README.md#managing-winget-packages-from-the-dashboard-0140).
+
+The same mappings are available in the profile JSON and also apply to `include`.
+For example, assign `common` to a Debian laptop and an Arch desktop:
 
 ```json
 {

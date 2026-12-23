@@ -16,15 +16,18 @@ const choices: Record<Platform | "all", Choice[]> = {
   all: ["", "arch", "flathub", "aur", "debian", "ubuntu", "winget", "choco"],
 };
 
-export function PackageSearch({ search, field, platform }: {
+export function PackageSearch({ search, add, platform, initial = "", native = false }: {
   search: ReturnType<typeof api>["catalog"];
-  field: "packages" | "include";
+  add: (id: string, form: HTMLFormElement) => void;
   platform?: Platform | null;
+  initial?: string;
+  // Only names that can stand in for a package on this platform. Flatpak IDs cannot.
+  native?: boolean;
 }) {
-  const options = choices[platform ?? "all"];
+  const options = choices[platform ?? "all"].filter(key => !native || (key && key !== "flathub"));
   const [choice, setChoice] = useState<Choice>(options[0]);
   const sources: CatalogSource[] = choice ? [choice] : ["flathub", "arch"];
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initial);
   const [results, setResults] = useState<Catalog>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
@@ -41,7 +44,7 @@ export function PackageSearch({ search, field, platform }: {
       setPending(false);
     }
   }
-  return <details>
+  return <details open={native}>
     <summary>{choice ? t(`Szukaj w ${labels[choice]}`, `Search ${labels[choice]}`) : t("Szukaj w Arch Linux i Flathub", "Search Arch Linux and Flathub")}</summary>
     <label>{t("Źródło pakietów", "Package source")}
       <select value={choice} disabled={pending} onChange={(e) => {
@@ -52,7 +55,7 @@ export function PackageSearch({ search, field, platform }: {
         {options.map(key => <option key={key} value={key}>{labels[key]}</option>)}
       </select>
     </label>
-    <p>{choice ? t("Zapytanie trafi tylko do wybranego katalogu.", "Only the selected catalog will receive your query.") : t("Zapytanie trafi do obu katalogów.", "Both catalogs will receive your query.")} {t("Kliknij wynik, aby dodać pakiet do formularza.", "Click a result to add the package to the form.")}</p>
+    <p>{choice ? t("Zapytanie trafi tylko do wybranego katalogu.", "Only the selected catalog will receive your query.") : t("Zapytanie trafi do obu katalogów.", "Both catalogs will receive your query.")} {native ? t("Kliknij wynik, aby go użyć.", "Click a result to use it.") : t("Kliknij wynik, aby dodać pakiet do formularza.", "Click a result to add the package to the form.")}</p>
     <div className="row">
       <input type="search" aria-label={t("Nazwa pakietu", "Package name")} value={query} disabled={pending} maxLength={100}
         onChange={(e) => { setQuery(e.target.value); setResults(undefined); setError(false); }}
@@ -67,9 +70,7 @@ export function PackageSearch({ search, field, platform }: {
         {!rows ? <p>{t("Katalog niedostępny.", "Catalog unavailable.")}</p> : !rows.length ? <p>{t("Brak wyników.", "No results.")}</p> : rows.map((pkg) => (
           <div key={`${pkg.source}:${pkg.id}`}>
             <button type="button" className="link" onClick={(e) => {
-              const area = e.currentTarget.form?.elements.namedItem(field) as HTMLTextAreaElement;
-              const ids = new Set(area.value.split(/[\s,]+/).filter(Boolean));
-              area.value = [...ids.add(pkg.id)].join("\n");
+              add(pkg.id, e.currentTarget.form!);
             }}>+ {pkg.id}</button> {pkg.source} · {pkg.version || t("brak wersji", "no version")}
             {source === "flathub" && (pkg.verified === true ? " · Verified" : pkg.verified === false ? t(" · Bez weryfikacji", " · Unverified") : t(" · Weryfikacja nieznana", " · Verification unknown"))}
           </div>

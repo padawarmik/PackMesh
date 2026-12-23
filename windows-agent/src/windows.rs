@@ -1,4 +1,4 @@
-use super::*;
+use super::{approval::Approval, *};
 use std::{
     env, fs,
     io::{self, IsTerminal, Write},
@@ -123,6 +123,12 @@ fn load(dir: &Path) -> Result<Credential> {
     Ok(serde_json::from_slice(&dpapi(&blob, false)?)?)
 }
 
+fn policy() -> Option<Vec<u8>> {
+    fs::read(r"C:\Program Files\PackMesh\policy.json")
+        .ok()
+        .filter(|bytes| bytes.len() <= 65536)
+}
+
 // Read-only JSON for the desktop app. Takes no lock, reserves no work and never prints the token.
 pub(super) fn status() -> Result<()> {
     let dir = directory("LOCALAPPDATA")?.join("PackMesh");
@@ -171,6 +177,7 @@ pub(super) fn status() -> Result<()> {
             "report_system": env::var("PACKMESH_REPORT_SYSTEM").as_deref() != Ok("0"),
             "report_health": true,
             "missing_tools": [],
+            "panel_winget": policy().and_then(|p| Approval::parse(&p)).map(|a| a.panel_winget),
             "last_run_ok": task.ok,
             "last_run": task.ran,
         })
@@ -429,6 +436,7 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
                 .is_none_or(|(rev, _)| *rev == plan.revision),
             "profile changed after removal claim"
         );
+        let approval = policy().and_then(|p| Approval::parse(&p));
         let mut outcome = reconcile(
             &plan,
             action,
@@ -438,15 +446,24 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
                 reason = "inventory_failed";
                 let mut inventory = scan()?;
                 if plan.removals
-                    && let Ok(policy) = fs::read(r"C:\Program Files\PackMesh\policy.json")
-                    && policy.len() <= 65536
+                    && let Some(policy) = policy()
                 {
                     inventory.mark_removable(&policy);
                 }
                 Ok(inventory)
             },
-            install,
+            |t, confirm| {
+                // Skip instead of failing, so one refused package does not stop the others.
+                if t.removal_version.is_none() && approval.as_ref().is_some_and(|a| !a.allows(t)) {
+                    eprintln!("Not approved on this computer: {}:{}", t.source, t.id);
+                    return Ok(false);
+                }
+                install(t, confirm)
+            },
         )?;
+        if let Some(approval) = &approval {
+            approval.attach(&mut outcome.body);
+        }
         // Last, so the updater only has to wait for this report.
         if !outcome.failed {
             let failed = fs::read_to_string(r"C:\Program Files\PackMesh\update-failed").ok();

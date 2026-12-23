@@ -348,6 +348,38 @@ impl App {
                     }
                 }
             }
+            if let Some(value) = s.panel_winget {
+                let mut on = value;
+                let toggle = egui::Checkbox::new(
+                    &mut on,
+                    t(
+                        "Pozwól panelowi instalować pakiety WinGet",
+                        "Let the dashboard install WinGet packages",
+                    ),
+                );
+                if ui.add_enabled(self.busy.is_none(), toggle).changed() {
+                    self.act(
+                        ui.ctx(),
+                        t(
+                            "Czekam na zgodę administratora…",
+                            "Waiting for administrator approval…",
+                        ),
+                        t(
+                            "Zapisano. Panel zobaczy zmianę po następnym raporcie.",
+                            "Saved. The dashboard updates after the next report.",
+                        ),
+                        move || agent::set_panel_winget(on),
+                    );
+                }
+                ui.label(
+                    RichText::new(t(
+                        "Osoby zarządzające panelem i programy na tym koncie będą mogły instalować dowolne pakiety WinGet z uprawnieniami systemu. Nie dotyczy Chocolatey ani odinstalowywania.",
+                        "Dashboard administrators and programs on this account will be able to install any WinGet package with system rights. Does not cover Chocolatey or uninstalling.",
+                    ))
+                    .color(MUTED)
+                    .size(12.0),
+                );
+            }
             let mut on = self.autostart;
             let label = t("Ikona w zasobniku po zalogowaniu", "Tray icon at sign-in");
             if ui.checkbox(&mut on, label).changed() {

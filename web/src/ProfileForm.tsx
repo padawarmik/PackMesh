@@ -1,5 +1,6 @@
 import { t } from "./i18n.ts";
 import { PackageSearch } from "./Catalog";
+import { PackageTable } from "./PackageTable";
 import type { api } from "./api";
 import { useState } from "react";
 import { checkPackages } from "./agent-status";
@@ -129,6 +130,7 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
   const command = applyCommand(window.location.origin, id.trim(), windows);
   const templates = availableTemplates(profiles.groups);
   const groups = device && name ? initialGroups(profiles, name, report) : [];
+  const [packages, setPackages] = useState(panel.kind === "group" && name ? profiles.groups[name] : []);
   const [preview, setPreview] = useState<Profiles>();
   const draft = preview ?? (device && name ? { ...profiles, devices: { [name]: { ...device, groups } } } : profiles);
   const plan = device && name ? [...managed(draft, name, report?.platform)].sort() : [];
@@ -244,18 +246,15 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                       const id = form.elements.namedItem(
                         "id",
                       ) as HTMLInputElement;
-                      const packages = form.elements.namedItem(
-                        "packages",
-                      ) as HTMLTextAreaElement;
                       if (
-                        (id.value || packages.value) &&
+                        (id.value || packages.length) &&
                         !confirm(t("Zastąpić wpisaną nazwę i pakiety?", "Replace the name and packages you entered?"))
                       ) {
                         event.currentTarget.value = "";
                         return;
                       }
                       id.value = value;
-                      packages.value = templates[value]?.join("\n") ?? "";
+                      setPackages(templates[value] ?? []);
                     }}
                   >
                     <option value="">{t("Pusta grupa", "Empty group")}</option>
@@ -289,16 +288,7 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
           {panel.kind === "group" ? (
             <>
               {name && <h2 id="title">{t("Edytuj:", "Edit:")} {name}</h2>}
-              <PackageSearch search={search} field="packages" />
-              <PackageHint />
-              <label>
-                {t("Pakiety", "Packages")}
-                <textarea
-                  name="packages"
-                  rows={6}
-                  defaultValue={name ? profiles.groups[name].join("\n") : ""}
-                />
-              </label>
+              <PackageTable group={name} profiles={profiles} packages={packages} setPackages={setPackages} search={search} />
               <label>
                 <input type="checkbox" name="security_checks" defaultChecked={!!name && !!profiles.security_checks?.includes(name)} />
                 {t("Kontrola bezpieczeństwa na urządzeniach tej grupy", "Security checks on devices in this group")}
@@ -400,16 +390,19 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
               <h3>{t("Pakiety tego urządzenia", "Packages for this device")}</h3>
               {apt && <p>{t("Wpisz nazwy APT bez prefiksu, np.", "Enter APT names without a prefix, for example")} <code>libc6:i386</code>.
                 {t(
-                  " Mapowania ustawisz w edytorze JSON.",
-                  " Set mappings in the JSON editor.",
+                  " Nazwy dla innych systemów ustawisz w tabeli grupy.",
+                  " Set names for other systems in the group table.",
                 )}</p>}
               {windows ? <p>
                 {t("Wpisz", "Enter")} <code>winget:Vendor.App</code> {t("lub", "or")} <code>choco:id</code>. {t(
-                  "Windows pomija pakiety linuksowe bez mapowania. Mapowania ustawisz w edytorze JSON.",
-                  "Windows skips unmapped Linux packages. Set mappings in the JSON editor.",
+                  "Windows pomija pakiety linuksowe bez odpowiednika. Odpowiedniki ustawisz w tabeli grupy.",
+                  "Windows skips Linux packages without an equivalent. Set equivalents in the group table.",
                 )}
               </p> : <PackageHint />}
-              <PackageSearch key={report?.platform} platform={report?.platform} search={search} field="include" />
+              <PackageSearch key={report?.platform} platform={report?.platform} search={search} add={(id, form) => {
+                const area = form.elements.namedItem("include") as HTMLTextAreaElement;
+                area.value = [...new Set([...formPackages(new FormData(form), "include"), id])].join("\n");
+              }} />
               <div className="extra-packages">
                 <label>
                   {t("Dodatkowe pakiety", "Additional packages")}

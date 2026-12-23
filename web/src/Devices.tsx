@@ -27,6 +27,7 @@ import {
   upgradeLabel,
   modeLabels,
   flatpakStatus,
+  blockedInstalls,
   legacyWarning,
   type Device,
   type Fleet,
@@ -109,6 +110,7 @@ export function DeviceSummary({
   const profile = fleet.profiles.devices[d.name];
   const system = d.system;
   const agent = agentStatus(d, fleet.revision);
+  const blocked = blockedInstalls(d);
   const reboot = system?.installed_kernel && system.kernel !== system.installed_kernel;
   return (
     <div className="device-summary">
@@ -144,6 +146,23 @@ export function DeviceSummary({
         )}
         {!!d.unmanaged && (
           <p>{t("Zainstalowane jawnie poza profilem", "Explicitly installed outside the profile")}: {d.unmanaged}</p>
+        )}
+        {d.installs && (
+          <p>{t("Pakiety WinGet z panelu:", "WinGet packages from the dashboard:")}{" "}
+            {d.installs.panel_winget ? t("dozwolone na tym komputerze", "allowed on this computer") : t("bez zgody na tym komputerze", "not allowed on this computer")}.</p>
+        )}
+        {!!blocked.length && (
+          <p className="amber">
+            {t("Komputer nie zainstaluje:", "This computer will not install:")} <code>{blocked.join(", ")}</code>.{" "}
+            {blocked.some(pkg => pkg.startsWith("winget:")) && t(
+              "W aplikacji PackMesh na tym komputerze włącz „Pozwól panelowi instalować pakiety WinGet”.",
+              "In the PackMesh app on this computer, turn on “Let the dashboard install WinGet packages”.",
+            )}{" "}
+            {blocked.some(pkg => pkg.startsWith("choco:")) && t(
+              "Pakiety Chocolatey administrator dodaje do pliku policy.json.",
+              "An administrator adds Chocolatey packages to policy.json.",
+            )}
+          </p>
         )}
         {d.flatpak_status && <p className="amber">{flatpakStatus[d.flatpak_status]}</p>}
         {!fleet.admin && <Groups groups={profile.groups} />}

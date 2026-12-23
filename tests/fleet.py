@@ -614,6 +614,12 @@ for invalid in [{'inventory': items}, {'inventory': win_items + [win_items[0] | 
                 {'update_status': 'other'}, {'missing': ['git']}, {'maintenance': maintenance}]:
     api(win + '/report', tokens[1], win_report | invalid, 400, platform='windows')
 api(win + '/report', tokens[1], win_report, 204, platform='windows')
+installs = {'panel_winget': False, 'blocked': ['choco:Git']}
+api(win + '/report', tokens[1], win_report | {'installs': installs | {'blocked': ['winget:Mozilla.Firefox']}}, 400, platform='windows')
+api(win + '/report', tokens[1], win_report | {'installs': installs}, 204, platform='windows')
+assert next(d for d in api(state, admin)['devices'] if d['name'] == 'pc4')['installs'] == installs
+api(win + '/report', tokens[1], win_report, 204, platform='windows')
+assert next(d for d in api(state, admin)['devices'] if d['name'] == 'pc4')['installs'] is None
 security = {'source': 'windows_update', 'status': 'partial', 'patches': [
     {'name': 'KB1234567', 'severity': 'High', 'cves': ['CVE-2025-1234']}]}
 for invalid in [security | {'status': 'error'}, security | {'source': 'apt'},

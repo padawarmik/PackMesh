@@ -1,6 +1,6 @@
 # PackMeshInstaller
 
-Standalone x64 Windows service (`packmesh-installer.exe`, SCM name `PackMeshInstaller`, own process, **LocalSystem**). Build with `cargo build --release --locked` in this directory on Windows. The executable has no console installation mode. Register its quoted absolute path under `C:\Program Files` with SCM; no arguments are needed.
+Standalone x64 Windows service (`packmesh-installer.exe`, SCM name `PackMeshInstaller`, own process, **LocalSystem**). Build with `cargo build --release --locked` in this directory on Windows. The executable has no console installation mode; its only command is `panel-winget on|off`. Register its quoted absolute path under `C:\Program Files` with SCM; no arguments are needed.
 
 ## Local approval
 
@@ -10,7 +10,9 @@ An administrator must provision `policy.json` **next to the executable** on each
 {"sid":"S-1-5-21-123456789-234567890-345678901-1001","packages":["winget:Vendor.App","choco:git.install"],"removals":["winget:Vendor.App","choco:vlc"]}
 ```
 
-Use the intended account's `whoami /user` SID, never a group SID. Local/domain (`S-1-5-21-…`) and Entra (`S-1-12-1-…`) account formats are supported. The service validates SID syntax, not directory object type. UTF-8, optional BOM, maximum 64 KiB. Unknown fields or a missing or invalid policy prevent startup. Restart the service after any change, including revocation.
+Use the intended account's `whoami /user` SID, never a group SID. Local/domain (`S-1-5-21-…`) and Entra (`S-1-12-1-…`) account formats are supported. The service validates SID syntax, not directory object type. UTF-8, optional BOM, maximum 64 KiB. Unknown fields or a missing or invalid policy prevent startup. The service reads the policy for every request, so changes and revocation apply at once. Restart it after changing `sid`.
+
+`panel_winget` (0.14.0+, default `false`) permits installing **any** valid ID from the `winget` source, for any process running as the approved SID. It never covers Chocolatey or removals. An administrator sets it with `packmesh-installer.exe panel-winget on|off`, which keeps the other fields and the file owner. Versions before 0.14.0 refuse to start with this field.
 
 `packages` is required and grants installation only. `removals` is independent and defaults to `[]`: existing policies cannot authorize removal. List the exact source and ID in both arrays to permit both actions. A removal grant lets **any process running as the approved SID** request removal of that ID at any matching installed version. The service does not verify a dashboard click. Removal policy rejects IDs beginning with `PackMesh` or `Chocolatey`, and the IDs `Microsoft.DesktopAppInstaller`, `winget`, `Unknown` and `all`, regardless of case.
 

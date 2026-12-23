@@ -591,3 +591,45 @@ fn pipe_access_is_minimal() {
     );
     assert_eq!(windows::PIPE_PATH, r"\\.\pipe\PackMeshInstaller");
 }
+
+#[test]
+fn unapproved_packages_are_reported_and_do_not_stop_the_others() {
+    let approval = |json: &str| approval::Approval::parse(json.as_bytes()).unwrap();
+    let local = approval(r#"{"sid":"S","packages":["choco:vlc"],"removals":[]}"#);
+    assert!(local.allows(target("choco:vlc").unwrap()));
+    assert!(!local.allows(target("winget:Git.Git").unwrap()));
+
+    let consent = approval("\u{feff}{\"packages\":[],\"panel_winget\":true}");
+    let mut requested = Vec::new();
+    let installed = std::cell::Cell::new(false);
+    // Ordered first, the refused Chocolatey package must not block WinGet.
+    let mut outcome = reconcile(
+        &plan("auto"),
+        Action::Poll,
+        Some(1),
+        None,
+        || {
+            let mut scan = Inventory::default();
+            if installed.get() {
+                scan.add("winget", "Git.Git", "2")?;
+            }
+            Ok(scan)
+        },
+        |t, _| {
+            if !consent.allows(t) {
+                return Ok(false);
+            }
+            requested.push(t.line());
+            installed.set(true);
+            Ok(true)
+        },
+    )
+    .unwrap();
+    assert_eq!(requested, ["winget:Git.Git\n"]);
+    assert!(!outcome.failed);
+    consent.attach(&mut outcome.body);
+    assert_eq!(
+        outcome.body["installs"],
+        json!({"panel_winget":true,"blocked":["choco:vlc"]})
+    );
+}

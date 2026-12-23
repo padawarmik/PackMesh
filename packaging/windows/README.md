@@ -1,9 +1,9 @@
-# Windows x64 setup (0.13.2)
+# Windows x64 setup (0.14.0)
 
-Use a Windows machine with Windows and Program Files on C:, and a PackMesh 0.13.2 HTTPS server. Review [the service requirements](../../windows-service/README.md) first, including WinGet for the user and Microsoft.WinGet.Client for LocalSystem, or optional Chocolatey 2.x. Never disable UAC or change execution policy for this installer.
+Use a Windows machine with Windows and Program Files on C:, and a PackMesh 0.14.0 HTTPS server. Review [the service requirements](../../windows-service/README.md) first, including WinGet for the user and Microsoft.WinGet.Client for LocalSystem, or optional Chocolatey 2.x. Never disable UAC or change execution policy for this installer.
 
 1. As the intended user, run `whoami /user` and note the local or domain user SID. Create and publish the device in the dashboard.
-2. Obtain `install.ps1` from release `v0.13.2` and compare it to [setup.ps1](setup.ps1) from a trusted checkout of that tag. The script is the trust anchor: do not pipe a download into PowerShell. Review it and keep the administrator's copy in an administrator-controlled directory. In elevated x64 Windows PowerShell, run the MSI installation once, substituting your actual values:
+2. Obtain `install.ps1` from release `v0.14.0` and compare it to [setup.ps1](setup.ps1) from a trusted checkout of that tag. The script is the trust anchor: do not pipe a download into PowerShell. Review it and keep the administrator's copy in an administrator-controlled directory. In elevated x64 Windows PowerShell, run the MSI installation once, substituting your actual values:
 
 ```powershell
 .\install.ps1 -Server https://fleet.example.org -Device laptop -UserSid 'S-1-5-21-1-2-3-1001'
@@ -11,7 +11,7 @@ Use a Windows machine with Windows and Program Files on C:, and a PackMesh 0.13.
 
 Setup uses .NET to verify the MSI before running Windows Installer. No GnuPG is required. The installer pins the RSA-3072 public modulus (exponent 65537). GitHub Actions signs the ASCII string `vX.Y.Z:<lowercase MSI SHA-256>` without a newline using RSA PKCS#1 v1.5 with SHA-256 and the `WINDOWS_SIGNING_KEY` PEM secret. The `.rsa` file is a raw signature, not Authenticode. Only exit 0 continues to policy, service and limited user task setup. Running the MSI alone skips verification and configuration.
 
-The default policy permits no installs. To allow reviewed packages, append e.g. `-Packages 'winget:Git.Git','choco:vlc'`. This grants the selected account direct local permission to request these installs even outside PackMesh. Approval covers future package code and dependencies. Change `policy.json` as administrator and restart PackMeshInstaller to apply edits.
+The default policy permits no installs. To allow reviewed packages, append e.g. `-Packages 'winget:Git.Git','choco:vlc'`. This grants the selected account direct local permission to request these installs even outside PackMesh. Approval covers future package code and dependencies. Change `policy.json` as administrator; the service reads it for every request (0.14.0+). To manage WinGet packages only in the dashboard, see [below](#managing-winget-packages-from-the-dashboard-0140).
 
 3. Generate a pairing code. In a **non-elevated** terminal as the selected user, run:
 
@@ -31,13 +31,33 @@ to the clock and drag PackMesh to the taskbar to keep it visible. Double-click
 the icon to open the app. Accounts that never paired get no icon. Pairing and task changes stay in the
 setup script and Task Scheduler.
 
+## Managing WinGet packages from the dashboard (0.14.0+)
+
+By default the computer installs only packages listed in `policy.json`. To skip
+that list for WinGet, open **PackMesh** on the computer, turn on *Let the
+dashboard install WinGet packages* and approve the administrator prompt. Without
+the app, run in an elevated terminal (`off` revokes it at once):
+
+```powershell
+& 'C:\Program Files\PackMesh\packmesh-installer.exe' panel-winget on
+```
+
+This is off by default and cannot be turned on remotely. It lets dashboard
+administrators, and **any process running as the paired account**, install any
+package from the WinGet source with system rights. It does not cover Chocolatey,
+whose packages still need an entry in `packages`, or removals. The device mode
+still applies: only Auto installs without asking.
+
+The device page shows whether consent is given and which missing packages the
+computer refuses. A refused package no longer stops the remaining ones.
+
 ## Allowing one-click removals
 
 Upgrade the server, Windows service and agent before opting in. As an administrator,
 add a separate `removals` array to `C:\Program Files\PackMesh\policy.json`, for
 example `"removals":["winget:Vendor.App","choco:vlc"]`. Preserve the existing
 `sid` and `packages`, file owner and ACLs. Use the exact casing in the inventory.
-Restart PackMeshInstaller after changes. An omitted or empty list permits no removals.
+An omitted or empty list permits no removals.
 This grants the configured account direct local permission to request these
 uninstalls even outside the dashboard. Review vendor scripts and dependencies
 before approval. WinGet and Chocolatey reports do not reliably identify dependencies.

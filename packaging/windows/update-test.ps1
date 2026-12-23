@@ -55,8 +55,8 @@ foreach ($bad in @('S-1-5-21-1-2-3-4', $target), @($sid, 'https://other.example 
 }
 Write-Host 'PASS existing installation checks'
 
-Stage $New 'v0.13.2'
-Update-Release $root $pin 'v0.13.2'
+Stage $New 'v0.14.0'
+Update-Release $root $pin 'v0.14.0'
 Check-Running 'upgrade'
 $after = Hashes
 Check ($after -ne $before) 'Binaries were not replaced'
@@ -87,3 +87,18 @@ $deadline = (Get-Date).AddMinutes(2)
 while ((Test-Path "$root\update") -and (Get-Date) -lt $deadline) { Start-Sleep 1 }
 Check-Running 'interrupted update'
 Write-Host 'PASS interrupted update'
+
+# The consent command keeps other permissions and an owner the service still trusts.
+foreach ($state in 'on', 'off') {
+    & "$root\packmesh-installer.exe" panel-winget $state
+    Check ($LASTEXITCODE -eq 0) "panel-winget $state failed"
+    $saved = Get-Content "$root\policy.json" -Raw | ConvertFrom-Json
+    Check ($saved.panel_winget -eq ($state -eq 'on') -and $saved.sid -ceq $sid) "Unexpected policy after $state"
+    Restart-Service PackMeshInstaller
+    Start-Sleep 2
+    Check ((Get-Service PackMeshInstaller).Status -eq 'Running') "Service rejects the policy after $state"
+}
+# Windows PowerShell turns redirected native stderr into a terminating error.
+$invalid = Start-Process "$root\packmesh-installer.exe" -ArgumentList 'panel-winget', 'maybe' -Wait -PassThru -WindowStyle Hidden
+Check ($invalid.ExitCode -ne 0) 'Invalid consent accepted'
+Write-Host 'PASS panel consent'
