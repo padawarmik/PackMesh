@@ -1,9 +1,9 @@
-# Windows x64 setup (0.13.1)
+# Windows x64 setup (0.13.2)
 
-Use a Windows machine with Windows and Program Files on C:, and a PackMesh 0.13.1 HTTPS server. Review [the service requirements](../../windows-service/README.md) first, including WinGet for the user and Microsoft.WinGet.Client for LocalSystem, or optional Chocolatey 2.x. Never disable UAC or change execution policy for this installer.
+Use a Windows machine with Windows and Program Files on C:, and a PackMesh 0.13.2 HTTPS server. Review [the service requirements](../../windows-service/README.md) first, including WinGet for the user and Microsoft.WinGet.Client for LocalSystem, or optional Chocolatey 2.x. Never disable UAC or change execution policy for this installer.
 
 1. As the intended user, run `whoami /user` and note the local or domain user SID. Create and publish the device in the dashboard.
-2. Obtain `install.ps1` from release `v0.13.1` and compare it to [setup.ps1](setup.ps1) from a trusted checkout of that tag. The script is the trust anchor: do not pipe a download into PowerShell. Review it and keep the administrator's copy in an administrator-controlled directory. In elevated x64 Windows PowerShell, run the MSI installation once, substituting your actual values:
+2. Obtain `install.ps1` from release `v0.13.2` and compare it to [setup.ps1](setup.ps1) from a trusted checkout of that tag. The script is the trust anchor: do not pipe a download into PowerShell. Review it and keep the administrator's copy in an administrator-controlled directory. In elevated x64 Windows PowerShell, run the MSI installation once, substituting your actual values:
 
 ```powershell
 .\install.ps1 -Server https://fleet.example.org -Device laptop -UserSid 'S-1-5-21-1-2-3-1001'
@@ -25,7 +25,10 @@ Enter the code at the private prompt. The first report installs nothing. PackMes
 
 Open **PackMesh** from the Start menu to see pairing, server access, the state of
 the PackMeshPoll task and its last result. *Sync now* sends a report and installs
-nothing. The tray icon is opt-in per user. Pairing and task changes stay in the
+nothing. The tray icon appears after pairing and at every sign-in (0.13.2+); turn it off
+under *Settings*. Windows 11 puts new icons in the overflow menu: click `^` next
+to the clock and drag PackMesh to the taskbar to keep it visible. Double-click
+the icon to open the app. Accounts that never paired get no icon. Pairing and task changes stay in the
 setup script and Task Scheduler.
 
 ## Allowing one-click removals
@@ -58,7 +61,7 @@ Versions before 0.13.1 cannot update themselves. Run the install command from th
 
 Elevated setup updates an existing MSI installation of the same user, server and device. It refuses pre-MSI and incomplete installations. Do not delete the directory to force an upgrade. For a legacy installation, plan a supervised migration: save the reviewed policy and task settings, unregister the task, stop and delete the service, and move the old directory to protected backup storage before repeating machine setup. Keep the same SID, device and server. Existing per-user DPAPI pairing is separate; do not pair again if still valid.
 
-For a manual MSI upgrade, disable and stop PackMeshPoll, close the agent and the PackMesh app, including its tray icon, and stop PackMeshInstaller. Back up policy and retain the prior verified MSI. Use a protected administrator directory and independently verify the new detached MSI signature against the pinned fingerprint before installing. The MSI owns only the four binaries and the Start menu shortcut. Major upgrades reject downgrades and remove older MSI versions inside the install transaction; never reuse a release version for changed binaries. Check the result, handle required reboots, verify ACLs, policy and versions, then start the service and re-enable polling. Do not resume work after a failed upgrade until the installed state has been checked.
+For a manual MSI upgrade, disable and stop PackMeshPoll, close the agent and the PackMesh app, including its tray icon, and stop PackMeshInstaller. Back up policy and retain the prior verified MSI. Use a protected administrator directory and independently verify the new detached MSI signature against the pinned fingerprint before installing. The MSI owns only the four binaries, the Start menu shortcut and the tray autostart entry. Major upgrades reject downgrades and remove older MSI versions inside the install transaction; never reuse a release version for changed binaries. Check the result, handle required reboots, verify ACLs, policy and versions, then start the service and re-enable polling. Do not resume work after a failed upgrade until the installed state has been checked.
 
 For removal or interrupted initial setup, unregister the task and stop/delete the service if present, uninstall PackMesh Agent via Installed Apps if registered, then remove the reviewed residual directory as administrator. Revoke pairing when retiring the device.
 

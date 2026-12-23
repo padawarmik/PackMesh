@@ -506,7 +506,15 @@ fn main() -> Result<(), String> {
             println!("packmesh-gui {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
-        ["--tray"] => {
+        [mode @ ("--tray" | "--tray-auto")] => {
+            // Started by the system for every user: respect an opt-out and
+            // stay away from accounts that never paired.
+            if mode == "--tray-auto"
+                && (!autostart::enabled()
+                    || agent::status().is_ok_and(|s| s.problem.as_deref() == Some("unconfigured")))
+            {
+                return Ok(());
+            }
             // Resolve now: after a package upgrade the running file is gone.
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             let Some(_lock) = single_tray() else {
@@ -516,6 +524,10 @@ fn main() -> Result<(), String> {
         }
         [] => {}
         _ => return Err("usage: packmesh-gui [--tray | --version]".into()),
+    }
+    // Show the icon right after installation, not only at the next sign-in.
+    if cfg!(windows) && autostart::enabled() {
+        start_tray();
     }
     let icon = eframe::icon_data::from_png_bytes(ICON).map_err(|e| e.to_string())?;
     let options = eframe::NativeOptions {

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <!-- Change Product Id with Version. Keep UpgradeCode and component GUIDs stable. -->
-  <Product Id="2534ECDD-25F6-4F39-ADE5-5EAFC883F1F0" Name="PackMesh Agent" Manufacturer="PackMesh"
-           Version="0.13.1" Language="1033" UpgradeCode="20FBDF7C-7BF6-4B37-9060-6EF09ED74E11">
+  <Product Id="3839B1FD-0797-46E8-8D06-AE89F9948058" Name="PackMesh Agent" Manufacturer="PackMesh"
+           Version="0.13.2" Language="1033" UpgradeCode="20FBDF7C-7BF6-4B37-9060-6EF09ED74E11">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"/>
     <MajorUpgrade DowngradeErrorMessage="A newer PackMesh Agent is already installed."/>
     <InstallExecuteSequence>
@@ -24,6 +24,7 @@
           <Component Id="Gui" Guid="7D1D9443-C130-4F61-9A60-1C666FF66FA8" Win64="yes">
             <File Id="GuiExe" Source="packmesh-gui.exe" KeyPath="yes"/>
             <Shortcut Id="GuiShortcut" Directory="ProgramMenuFolder" Name="PackMesh" Target="[PackMeshDir]packmesh-gui.exe" WorkingDirectory="PackMeshDir"/>
+            <RegistryValue Id="GuiTray" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="PackMesh" Type="string" Value="&quot;[PackMeshDir]packmesh-gui.exe&quot; --tray-auto"/>
           </Component>
         </Directory>
       </Directory>

@@ -8,11 +8,12 @@ done
 bash packaging/windows/build-msi.sh "$work"
 msi="$work/packmesh-agent-x64.msi"
 msiinfo suminfo "$msi" | grep 'Template: x64;'
-msiinfo export "$msi" Property | tr -d '\r' | grep -Fx $'ProductVersion\t0.13.1'
+msiinfo export "$msi" Property | tr -d '\r' | grep -Fx $'ProductVersion\t0.13.2'
 msiinfo export "$msi" Property | tr -d '\r' | grep -Fx $'ALLUSERS\t1'
 msiinfo export "$msi" Directory | tr -d '\r' | grep -Fx $'PackMeshDir\tProgramFiles64Folder\tPackMesh'
 msiinfo export "$msi" InstallExecuteSequence | tr -d '\r' | grep -Fx $'RemoveExistingProducts\t\t1501'
 msiinfo export "$msi" Shortcut | grep -F 'packmesh-gui.exe'
+msiinfo export "$msi" Registry | grep -F 'CurrentVersion\Run' | grep -F '"[PackMeshDir]packmesh-gui.exe" --tray-auto'
 msiinfo export "$msi" LaunchCondition | grep 'DOWNGRADE'
 msiextract -C "$work/out" "$msi"
 [[ $(find "$work/out" -type f | wc -l) == 4 ]]

@@ -2,6 +2,8 @@ use super::{Client, Result, StatusCode, files::Dir, origin, remote, token_name, 
 use std::{
     collections::BTreeMap,
     io::{self, IsTerminal, Write},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
     process::Command,
 };
 
@@ -159,10 +161,10 @@ impl Settings {
         )
     }
 
-    async fn status(&self, client: &Client, dir: &Dir) -> (&'static str, bool) {
+    async fn status(&self, client: &Client, dir: &Dir) -> (&'static str, bool, bool) {
         match self.check(client, dir).await {
-            Ok(panel) => ("Połączono · dostęp potwierdzony", panel),
-            Err(problem) => (problem.label(), false),
+            Ok(panel) => ("Połączono · dostęp potwierdzony", true, panel),
+            Err(problem) => (problem.label(), false, false),
         }
     }
 }
@@ -205,16 +207,50 @@ pub(super) fn report_options(
     Ok((system, health))
 }
 
+fn uid() -> io::Result<u32> {
+    Ok(std::fs::metadata("/proc/self")?.uid())
+}
+
+/// The runtime directory to use instead of `current`, which `su` keeps from the
+/// previous user. None leaves the environment alone.
+fn runtime_dir(current: Option<&Path>, own: PathBuf, uid: u32) -> Option<PathBuf> {
+    let owned = |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.uid() == uid);
+    (!current.is_some_and(owned) && owned(&own)).then_some(own)
+}
+
+fn systemctl() -> Command {
+    let mut cmd = Command::new("systemctl");
+    cmd.arg("--user");
+    let current = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    if let Ok(uid) = uid()
+        && let Some(dir) = runtime_dir(current.as_deref(), format!("/run/user/{uid}").into(), uid)
+    {
+        cmd.env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            format!("unix:path={}/bus", dir.display()),
+        )
+        .env("XDG_RUNTIME_DIR", dir);
+    }
+    cmd
+}
+
+/// Whether the timer survives sign-out. None without systemd-logind.
+fn linger() -> Option<bool> {
+    let out = Command::new("loginctl")
+        .args(["show-user", &uid().ok()?.to_string()])
+        .args(["--property=Linger", "--value"])
+        .output()
+        .ok()?;
+    // Fails for a user who is neither signed in nor lingering.
+    Some(out.status.success() && out.stdout.trim_ascii() == b"yes")
+}
+
 pub(super) fn enable_timer() -> Result<()> {
-    let run = |args: &[&str]| {
-        Command::new("systemctl")
-            .arg("--user")
-            .args(args)
-            .arg(TIMER)
-            .output()
-    };
+    let run = |args: &[&str]| systemctl().args(args).arg(TIMER).output();
     if !run(&["enable", "--now"])?.status.success() {
-        return Err("could not enable and start packmesh-agent.timer".into());
+        return Err("could not enable and start packmesh-agent.timer. \
+            Sign in directly as this user or run packmesh-setup again"
+            .into());
     }
     for (check, expected) in [("is-enabled", "enabled"), ("is-active", "active")] {
         let out = run(&[check])?;
@@ -226,10 +262,7 @@ pub(super) fn enable_timer() -> Result<()> {
 }
 
 fn timer() -> &'static str {
-    match Command::new("systemctl")
-        .args(["--user", "is-active", TIMER])
-        .output()
-    {
+    match systemctl().args(["is-active", TIMER]).output() {
         Ok(out) => match out.stdout.trim_ascii() {
             b"active" => "aktywny",
             b"inactive" => "nieaktywny",
@@ -240,8 +273,142 @@ fn timer() -> &'static str {
     }
 }
 
+const GREEN: &str = "32";
+const YELLOW: &str = "33";
+const RED: &str = "31";
+const DIM: &str = "2";
+const TITLE: &str = "1;36";
+
+fn paint(color: bool, style: &str, text: &str) -> String {
+    if color && !text.is_empty() {
+        format!("\x1b[{style}m{text}\x1b[0m")
+    } else {
+        text.to_owned()
+    }
+}
+
+/// A titled frame. Each row is a label, a colour for its status dot and a value.
+/// Every character used here is one column wide.
+fn frame(color: bool, title: &str, rows: &[(String, Option<&str>, String)]) -> String {
+    const INNER: usize = 68;
+    const LABEL: usize = 24;
+    let line = |text: &str| paint(color, DIM, text);
+    let mut out = format!(
+        "  {} {} {}\n",
+        line("╭─"),
+        paint(color, "1", title),
+        line(&format!(
+            "{}╮",
+            "─".repeat(INNER - title.chars().count() - 3)
+        ))
+    );
+    for (label, dot, value) in rows {
+        let mark = match dot {
+            Some(DIM) => "○",
+            Some(_) => "●",
+            None => " ",
+        };
+        // Long server addresses must not break the frame.
+        let room = INNER - LABEL - 5;
+        let mut text: String = value.chars().take(room).collect();
+        if value.chars().count() > room {
+            text.pop();
+            text.push('…');
+        }
+        out += &format!(
+            "  {}  {label:<LABEL$}{} {text:<room$} {}\n",
+            line("│"),
+            paint(color, dot.unwrap_or(DIM), mark),
+            line("│")
+        );
+    }
+    out + &format!("  {}\n", line(&format!("╰{}╯", "─".repeat(INNER))))
+}
+
+struct Screen<'a> {
+    platform: &'a str,
+    cfg: &'a Settings,
+    status: &'a str,
+    connected: bool,
+    panel: bool,
+    timer: &'a str,
+    linger: Option<bool>,
+    notice: std::result::Result<&'a str, &'a str>,
+}
+
+impl Screen<'_> {
+    fn render(&self, color: bool) -> String {
+        let cfg = self.cfg;
+        let row = |label: &str, dot, value: &str| (label.to_owned(), dot, value.to_owned());
+        let state = |on| Some(if on { GREEN } else { RED });
+        let mut rows = vec![
+            row("Połączenie", state(self.connected), self.status),
+            row("Timer", state(self.timer == "aktywny"), self.timer),
+        ];
+        if let Some(on) = self.linger {
+            rows.push(row(
+                "Po wylogowaniu",
+                Some(if on { GREEN } else { YELLOW }),
+                if on {
+                    "działa dalej"
+                } else {
+                    "zatrzymuje się"
+                },
+            ));
+        }
+        rows.push(row("Platforma", None, self.platform));
+        if !cfg.device.is_empty() {
+            rows.push(row("Serwer", None, &cfg.base));
+            rows.push(row("Urządzenie", None, &cfg.device));
+        }
+        let mut out = format!(
+            "\n  {} {}\n\n",
+            paint(color, TITLE, "PackMesh Agent"),
+            paint(color, DIM, env!("CARGO_PKG_VERSION"))
+        );
+        out += &frame(color, "Stan", &rows);
+
+        let choice = |on| Some(if on { GREEN } else { DIM });
+        let yes = |on| if on { "tak" } else { "nie" };
+        let mut rows = vec![row("[1] Serwer i parowanie", None, "")];
+        if !cfg.device.is_empty() {
+            let checks = cfg.checks(self.panel);
+            let source = if cfg.health.is_none() {
+                "ustawienie z panelu"
+            } else {
+                "ustawienie lokalne"
+            };
+            rows.extend([
+                row("[2] Raport systemu", choice(cfg.system), yes(cfg.system)),
+                row(
+                    "[3] Stan aktualizacji",
+                    choice(checks),
+                    &format!("{} · {source}", yes(checks)),
+                ),
+                row("[4] Włącz timer", None, ""),
+                row("[5] Wyłącz timer", None, ""),
+                row(
+                    "[6] Zaufaj serwerowi",
+                    None,
+                    "centralne aktualizacje systemu",
+                ),
+            ]);
+        }
+        if let Some(on) = self.linger {
+            rows.push(row("[7] Po wylogowaniu", choice(on), yes(on)));
+        }
+        out += &frame(color, "Ustawienia", &rows);
+        out += &format!("\n  {}\n\n", paint(color, DIM, "[r] Odśwież   [q] Wyjdź"));
+        match self.notice {
+            Ok("") => {}
+            Ok(text) => out += &format!("  {}\n\n", paint(color, GREEN, &format!("✓ {text}"))),
+            Err(text) => out += &format!("  {}\n\n", paint(color, YELLOW, &format!("! {text}"))),
+        }
+        out
+    }
+}
+
 pub async fn session(client: &Client) -> Result<()> {
-    use std::os::unix::fs::MetadataExt;
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() || !io::stderr().is_terminal() {
         return Err(super::USAGE.into());
     }
@@ -252,37 +419,24 @@ pub async fn session(client: &Client) -> Result<()> {
     let mut saved = dir.settings()?;
     let mut cfg = Settings::parse(saved.as_deref())?;
     println!("Sprawdzam połączenie z serwerem…");
-    let (mut status, mut panel) = cfg.status(client, &dir).await;
-    let mut notice = "";
+    let (mut status, mut connected, mut panel) = cfg.status(client, &dir).await;
+    let mut notice = Ok("");
+    let color = std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
+        && std::env::var_os("TERM").is_none_or(|v| v != "dumb");
     loop {
-        let yes = |v| if v { "tak" } else { "nie" };
-        print!(
-            "\x1b[2J\x1b[H\x1b[1;36mPackMesh  {}  /  Agent\x1b[0m\n\n",
-            env!("CARGO_PKG_VERSION")
-        );
-        println!(
-            "  Platforma    {}\n  Połączenie   {status}\n  Timer        {}",
-            super::platform()?.as_str(),
-            timer()
-        );
-        println!("  Serwer       {}\n  Urządzenie   {}", cfg.base, cfg.device);
-        println!("\n  [1] Serwer i urządzenie / parowanie");
-        if !cfg.device.is_empty() {
-            println!(
-                "  [2] Raport systemu       {}\n  [3] Stan aktualizacji    {}{}",
-                yes(cfg.system),
-                yes(cfg.checks(panel)),
-                if cfg.health.is_none() {
-                    " · ustawienie z panelu"
-                } else {
-                    " · ustawienie lokalne"
-                }
-            );
-            println!("  [4] Włącz timer   [5] Wyłącz timer\n  [6] Zaufaj serwerowi aktualizacji");
-        }
-        println!("\n  [r] Odśwież   [q] Wyjdź\n\n{notice}");
+        let screen = Screen {
+            platform: super::platform()?.as_str(),
+            cfg: &cfg,
+            status,
+            connected,
+            panel,
+            timer: timer(),
+            linger: linger(),
+            notice,
+        };
+        print!("\x1b[2J\x1b[H{}", screen.render(color));
         let choice = ask("Wybór ›")?;
-        notice = "";
+        notice = Ok("");
         match choice.as_str() {
             "q" | "Q" => return Ok(()),
             "r" | "R" => {}
@@ -292,12 +446,12 @@ pub async fn session(client: &Client) -> Result<()> {
                     continue;
                 }
                 let Ok(base) = origin(&url) else {
-                    notice = "Nieprawidłowy adres serwera.";
+                    notice = Err("Nieprawidłowy adres serwera.");
                     continue;
                 };
                 let device = ask("Identyfikator urządzenia:")?;
                 if !valid_device(&device) {
-                    notice = "Nieprawidłowy identyfikator.";
+                    notice = Err("Nieprawidłowy identyfikator.");
                     continue;
                 }
                 println!(
@@ -327,14 +481,14 @@ pub async fn session(client: &Client) -> Result<()> {
                     .await
                     .is_err()
                     {
-                        notice = "Parowanie nie powiodło się. Sprawdź adres i kod.";
+                        notice = Err("Parowanie nie powiodło się. Sprawdź adres i kod.");
                         continue;
                     }
                 }
                 cfg.base = candidate.base;
                 cfg.device = candidate.device;
             }
-            _ if cfg.device.is_empty() => continue,
+            _ if cfg.device.is_empty() && choice != "7" => continue,
             "2" => {
                 if !confirm(
                     "Zmienić raport systemu? Bez niego kontrola aktualizacji nie działa. Lista pakietów jest zawsze wysyłana.",
@@ -345,7 +499,7 @@ pub async fn session(client: &Client) -> Result<()> {
             }
             "3" => {
                 if !cfg.system {
-                    notice = "Najpierw włącz raport systemu.";
+                    notice = Err("Najpierw włącz raport systemu.");
                     continue;
                 }
                 println!(
@@ -375,19 +529,14 @@ pub async fn session(client: &Client) -> Result<()> {
                 if writer.settings()? != saved {
                     return Err("Konfiguracja uległa zmianie. Odśwież panel.".into());
                 }
-                let ok = Command::new("systemctl")
-                    .args([
-                        "--user",
-                        if enable { "enable" } else { "disable" },
-                        "--now",
-                        TIMER,
-                    ])
+                let ok = systemctl()
+                    .args([if enable { "enable" } else { "disable" }, "--now", TIMER])
                     .status()
                     .is_ok_and(|s| s.success());
                 notice = if ok {
-                    "Zmieniono ustawienie timera."
+                    Ok("Zmieniono ustawienie timera.")
                 } else {
-                    "Nie udało się zmienić timera."
+                    Err("Nie udało się zmienić timera.")
                 };
                 continue;
             }
@@ -403,9 +552,34 @@ pub async fn session(client: &Client) -> Result<()> {
                 .await
                 .is_ok()
                 {
-                    "Potwierdzono klucz serwera."
+                    Ok("Potwierdzono klucz serwera.")
                 } else {
-                    "Nie zmieniono zaufania. Sprawdź HTTPS, parowanie i lokalne zasady."
+                    Err("Nie zmieniono zaufania. Sprawdź HTTPS, parowanie i lokalne zasady.")
+                };
+                continue;
+            }
+            "7" => {
+                let Some(on) = linger() else { continue };
+                if !confirm(if on {
+                    "Zatrzymywać timer po wylogowaniu?"
+                } else {
+                    "Raportować także po wylogowaniu? Zalecane na serwerach."
+                })? {
+                    continue;
+                }
+                let ok = Command::new("loginctl")
+                    .arg(if on {
+                        "disable-linger"
+                    } else {
+                        "enable-linger"
+                    })
+                    .arg(uid()?.to_string())
+                    .status()
+                    .is_ok_and(|s| s.success());
+                notice = if ok {
+                    Ok("Zmieniono działanie po wylogowaniu.")
+                } else {
+                    Err("Nie udało się zmienić działania po wylogowaniu.")
                 };
                 continue;
             }
@@ -418,11 +592,11 @@ pub async fn session(client: &Client) -> Result<()> {
                 return Err("Plik zmienił się w trakcie sesji. Uruchom panel ponownie.".into());
             }
             writer.replace("agent.env", cfg.render().as_bytes())?;
-            notice = "Zapisano. Zmiany obowiązują od następnego uruchomienia usługi.";
+            notice = Ok("Zapisano. Zmiany obowiązują od następnego uruchomienia usługi.");
         }
         saved = dir.settings()?;
         cfg = Settings::parse(saved.as_deref())?;
-        (status, panel) = cfg.status(client, &dir).await;
+        (status, connected, panel) = cfg.status(client, &dir).await;
     }
 }
 
@@ -466,24 +640,20 @@ pub async fn status_json(client: &Client) -> Result<()> {
         // A missing directory is a fresh install; unsafe permissions must stay an error.
         Err(e) => {
             let home = std::env::var_os("HOME").ok_or("HOME required")?;
-            if std::path::Path::new(&home)
-                .join(".config/packmesh")
-                .try_exists()?
-            {
+            if Path::new(&home).join(".config/packmesh").try_exists()? {
                 return Err(e);
             }
             (Settings::parse(None)?, Err(Problem::Unconfigured))
         }
     };
-    let systemctl = |args: &[&str]| {
-        Command::new("systemctl")
-            .arg("--user")
+    let query = |args: &[&str]| {
+        systemctl()
             .args(args)
             .output()
             .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
             .unwrap_or_default()
     };
-    let run = last_run(&systemctl(&[
+    let run = last_run(&query(&[
         "show",
         "packmesh-agent.service",
         "--timestamp=unix",
@@ -497,12 +667,12 @@ pub async fn status_json(client: &Client) -> Result<()> {
             "server": cfg.base,
             "device": cfg.device,
             "problem": access.err(),
-            "polling": systemctl(&["is-active", TIMER]) == "active",
+            "polling": query(&["is-active", TIMER]) == "active",
             "configurable": true,
             "report_system": cfg.system,
             "report_health": cfg.checks(access.unwrap_or(false)),
             "health_local": cfg.health,
-            "missing_tools": missing_tools(platform.is_apt(), |p| std::path::Path::new(p).exists()),
+            "missing_tools": missing_tools(platform.is_apt(), |p| Path::new(p).exists()),
             "last_run_ok": run.map(|r| r.0),
             "last_run": run.map(|r| r.1),
         })
@@ -513,7 +683,6 @@ pub async fn status_json(client: &Client) -> Result<()> {
 /// Change one local setting without a terminal: `configure system|health|timer on|off`.
 /// `configure health panel` drops the local choice and follows the dashboard.
 pub async fn configure(key: &str, value: &str) -> Result<()> {
-    use std::os::unix::fs::MetadataExt;
     if std::fs::metadata("/proc/self")?.uid() == 0 {
         return Err("run without sudo".into());
     }
@@ -534,8 +703,8 @@ pub async fn configure(key: &str, value: &str) -> Result<()> {
             return enable_timer();
         }
         "timer" => {
-            let ok = Command::new("systemctl")
-                .args(["--user", "disable", "--now", TIMER])
+            let ok = systemctl()
+                .args(["disable", "--now", TIMER])
                 .output()?
                 .status
                 .success();
@@ -556,6 +725,57 @@ pub async fn configure(key: &str, value: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frames_stay_aligned_and_plain_without_color() {
+        let cfg = Settings {
+            base: format!("https://{}.example.org", "a".repeat(80)),
+            device: "docker".into(),
+            system: true,
+            ..Settings::default()
+        };
+        let screen = Screen {
+            platform: "ubuntu",
+            cfg: &cfg,
+            status: "Połączono · dostęp potwierdzony",
+            connected: true,
+            panel: false,
+            timer: "nieaktywny",
+            linger: Some(false),
+            notice: Err("Nie udało się zmienić timera."),
+        };
+        let plain = screen.render(false);
+        assert!(!plain.contains('\x1b'));
+        let framed: Vec<_> = plain
+            .lines()
+            .filter(|l| l.trim_start().starts_with(['╭', '│', '╰']))
+            .collect();
+        assert_eq!(framed.len(), 6 + 7 + 4);
+        assert!(framed.iter().all(|l| l.chars().count() == 72), "{plain}");
+        assert!(plain.contains('…') && plain.contains("zatrzymuje się"));
+
+        // Colours must not change the text.
+        let mut colored = screen.render(true);
+        while let Some(start) = colored.find('\x1b') {
+            let end = start + colored[start..].find('m').unwrap();
+            colored.replace_range(start..=end, "");
+        }
+        assert_eq!(colored, plain);
+    }
+
+    #[test]
+    fn a_runtime_directory_kept_by_su_is_replaced() {
+        let own = tempfile::tempdir().unwrap();
+        let uid = uid().unwrap();
+        let find = |current: Option<&str>, uid| {
+            runtime_dir(current.map(Path::new), own.path().into(), uid)
+        };
+        assert_eq!(find(Some("/nonexistent"), uid).as_deref(), Some(own.path()));
+        assert_eq!(find(None, uid).as_deref(), Some(own.path()));
+        assert_eq!(find(own.path().to_str(), uid), None);
+        // Another user's directory is never adopted.
+        assert_eq!(find(None, uid + 1), None);
+    }
 
     #[test]
     fn last_run_needs_a_finished_service() {

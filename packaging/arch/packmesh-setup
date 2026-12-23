@@ -22,4 +22,39 @@ if [[ ! $device =~ ^[a-zA-Z0-9_-]+$ ]]; then
 fi
 printf 'Scheduled and on-demand syncs report system details and all installed package names, versions, sources and dependency flags to server admins and viewers.\n'
 printf 'Pair only with a trusted server. Its admins can enable automatic Arch package installation through the local installer for wheel users.\n'
+
+# `su` keeps the previous user's session variables. Use this account's own.
+use_own_session() {
+    if [[ ! -O ${XDG_RUNTIME_DIR:-} && -O /run/user/$EUID ]]; then
+        export XDG_RUNTIME_DIR=/run/user/$EUID
+        export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+    fi
+}
+session_ready() { systemctl --user show-environment >/dev/null 2>&1; }
+
+use_own_session
+if [[ $(loginctl show-user "$EUID" --property=Linger --value 2>/dev/null) != yes ]]; then
+    printf 'The agent timer stops when you sign out. On servers it should keep running.\n'
+    reply=
+    # Without a terminal the next input line may be the pairing code.
+    if [[ -t 0 ]]; then
+        read -r -p 'Keep reporting while signed out? [y/N] ' reply
+    else
+        printf 'To keep it running: sudo loginctl enable-linger %s\n' "$(id -un)"
+    fi
+    if [[ $reply == [yYtT]* ]]; then
+        loginctl enable-linger "$EUID" || sudo loginctl enable-linger "$EUID" ||
+            printf 'Could not change this. The timer will stop when you sign out.\n' >&2
+        for _ in {1..20}; do
+            use_own_session
+            if session_ready; then break; fi
+            sleep 0.5
+        done
+    fi
+fi
+# Check before the one-time pairing code is used.
+if ! session_ready; then
+    printf 'No systemd session for %s. Sign in directly instead of using su, or run:\n  sudo loginctl enable-linger %s\nThen run packmesh-setup again.\n' "$(id -un)" "$(id -un)" >&2
+    exit 1
+fi
 packmesh-agent provision "$url" "$device"

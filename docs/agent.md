@@ -8,7 +8,7 @@ last run, reporting settings and missing check tools. It can pair a new device,
 switch the timer and reports, and send a report. *Sync now* never installs or
 removes packages. Missing tools are shown as a command to run yourself.
 
-The tray icon is opt-in under *Settings* and starts at sign-in. Its dot is green
+The tray icon is opt-in on Linux under *Settings* and starts at sign-in. Its dot is green
 when nothing needs attention, amber for missing configuration and red for
 problems. The status is checked every two minutes with the same read-only
 request as the interactive terminal. GNOME needs an AppIndicator extension.
@@ -43,6 +43,18 @@ separate. No package changes or reports are triggered by opening the menu.
   allows scheduled actions under the published profile. Stopping the timer does
   not interrupt work already in progress.
 - **6** requests optional central upgrade trust with separate confirmation.
+- **7** (0.13.2+) keeps the timer running after you sign out, see below.
+
+Set `NO_COLOR=1` for output without colors.
+
+### Servers and `su`
+
+systemd stops user timers when the user signs out. On a server keep them running
+with `sudo loginctl enable-linger USER`; `packmesh-setup` offers this since
+0.13.2. A shell opened with `su` has no systemd session of its own. The agent
+then uses `/run/user/UID` if it exists, which lingering also guarantees. For
+your own `systemctl --user` calls sign in directly, or first run
+`export XDG_RUNTIME_DIR=/run/user/$(id -u)`.
 
 Settings use `~/.config/packmesh/agent.env`. The editor understands plain
 `KEY=value` lines as written by the wizard, not shell scripts, quoted strings
