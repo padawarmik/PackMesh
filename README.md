@@ -11,7 +11,7 @@ Choose [Windows](#windows-x64) or [Linux](#linux). Publish the device and genera
 
 ### Windows x64
 
-For a **new installation**, review [Windows prerequisites](packaging/windows/) first.
+The command installs PackMesh or updates an existing MSI installation. First review [Windows prerequisites](packaging/windows/).
 Use a migrated HTTPS server. Windows verifies the MSI with .NET; no GnuPG is needed. Run in **non-elevated x64 Windows PowerShell**
 as the target user. Replace `https://fleet.example.org` and `laptop` throughout, or copy the
 prefilled command from the pairing dialog. Approve UAC for the service and scheduled task,
@@ -20,7 +20,7 @@ The command checks the pinned installer SHA-256 before execution. The default lo
 is empty; see the manual setup for package permissions or pairing an existing installation.
 
 ```powershell
-& { $ErrorActionPreference='Stop'; $id=[Security.Principal.WindowsIdentity]::GetCurrent(); if ([Security.Principal.WindowsPrincipal]::new($id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use a non-elevated terminal' }; $p=Start-Process 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList ('-NoProfile -Command "$ErrorActionPreference=''Stop''; $file=Join-Path ''C:\Program Files'' ([guid]::NewGuid().ToString() + ''.ps1''); try { Invoke-WebRequest -UseBasicParsing ''https://github.com/padawarmik/PackMesh/releases/download/v0.13.0/install.ps1'' -OutFile $file; if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne ''dc5c018c182b08aab987e02aadfee7106d5a6f9b377969a4e75a2cadf6795a96'') { throw ''Invalid installer hash'' }; & $file -Server ''https://fleet.example.org'' -Device ''laptop'' -UserSid ' + $id.User.Value + ' } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }"'); if ($p.ExitCode -ne 0) { throw 'Machine setup failed' }; & 'C:\Program Files\PackMesh\packmesh-agent.exe' provision 'https://fleet.example.org' 'laptop'; if ($LASTEXITCODE) { throw 'Provisioning failed' } }
+& { $ErrorActionPreference='Stop'; $id=[Security.Principal.WindowsIdentity]::GetCurrent(); if ([Security.Principal.WindowsPrincipal]::new($id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use a non-elevated terminal' }; $p=Start-Process 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList ('-NoProfile -Command "$ErrorActionPreference=''Stop''; $file=Join-Path ''C:\Program Files'' ([guid]::NewGuid().ToString() + ''.ps1''); try { Invoke-WebRequest -UseBasicParsing ''https://github.com/padawarmik/PackMesh/releases/download/v0.13.1/install.ps1'' -OutFile $file; if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne ''64e4ffef27778b2588d6d4b879587c686e12e8895d75ba951f2592af38e65af3'') { throw ''Invalid installer hash'' }; & $file -Server ''https://fleet.example.org'' -Device ''laptop'' -UserSid ' + $id.User.Value + ' } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }"'); if ($p.ExitCode -ne 0) { throw 'Machine setup failed' }; & 'C:\Program Files\PackMesh\packmesh-agent.exe' provision 'https://fleet.example.org' 'laptop'; if ($LASTEXITCODE) { throw 'Provisioning failed' } }
 ```
 
 Windows targets use exact package manager IDs. For example, add this property
@@ -41,8 +41,8 @@ can have different names across sources. Machine installation requires both
 profile authorization and an exact match in the local administrator's package
 allowlist. Only approve trusted software: Chocolatey packages can run scripts
 as SYSTEM. Silent installation depends on the vendor installer; it does not
-turn off UAC. PackMesh does not install Windows updates or self-update the
-Windows agent. With system reporting enabled and a compatible server, the
+turn off UAC. PackMesh does not install Windows updates. From 0.13.1 the Windows
+agent can [update itself](packaging/windows/README.md#agent-updates-0131). With system reporting enabled and a compatible server, the
 agent reads the local Windows Update cache in offline mode. The Security tab
 shows pending software security updates, KB numbers, severity and CVEs when
 provided. This is not a scan of all WinGet, Chocolatey or registry entries.
@@ -360,6 +360,22 @@ Set weekly windows for full system upgrades in the group editor or in JSON:
 See [how windows affect rollouts](docs/rollouts.md#group-maintenance-windows).
 Servers without this feature cannot read a profile with `maintenance`. Clear
 all group windows and publish before rolling the server back.
+
+### Security checks (0.13.1+)
+
+Turn on update and vulnerability checks for a group or a single device in the
+dashboard, or in JSON:
+
+```json
+"security_checks": ["production"],
+"devices": { "lab": { "groups": ["production"], "security_checks": false } }
+```
+
+A device value overrides its groups. A choice saved on the device overrides the
+dashboard. Agents before 0.13.1 ignore the setting. See
+[what the checks do](docs/agent.md#security-checks-from-the-dashboard-0131).
+Servers before 0.13.1 cannot read a profile with `security_checks`. Clear it in
+all groups and devices and publish before rolling the server back.
 
 For new machines, see [provisioning and group matching](docs/agent.md#provision-a-new-machine).
 Use [local-only dotfiles](docs/agent.md#local-only-dotfiles) to keep file contents out of revision history.

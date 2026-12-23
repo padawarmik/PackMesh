@@ -2,17 +2,19 @@ import { t } from "./i18n.ts";
 import { PackageSearch } from "./Catalog";
 import type { api } from "./api";
 import { useState } from "react";
+import { checkPackages } from "./agent-status";
 import {
   initialAutoUpdate, initialGroups, managed, type Device,
   deviceFromForm,
   updateGuide,
-  bulkEdit, dayLabels, removeGroup, setGroup,
+  bulkEdit, checksEnabled, dayLabels, followsChecks, formPackages, removeGroup, setGroup,
   applyCommand,
   autoScope, aptScope, isApt, windowsScope,
   availableTemplates,
   modeLabels,
   type GroupWindow,
   type Mode,
+  type Profile,
   type Profiles,
 } from "./profiles";
 
@@ -34,6 +36,56 @@ function PackageHint() {
       {t("Oddziel spacją lub nowym wierszem:", "Separate with spaces or newlines:")} <code>git</code>, <code>aur:nazwa</code>{" "}
       <code>flatpak:org.app.Example</code>, <code>winget:Vendor.App</code> {t("lub", "or")} <code>choco:id</code>.
     </p>
+  );
+}
+function DeviceChecks({ device, profiles, name, report, mode, plan, changed }: {
+  device?: Profile; profiles: Profiles; name?: string; report?: Device; mode: Mode; plan: string[];
+  changed: (form: HTMLFormElement) => void;
+}) {
+  const on = !!name && Object.hasOwn(profiles.devices, name) && checksEnabled(profiles, name);
+  const tools = on && report ? checkPackages(report).filter(pkg => !plan.includes(pkg)) : [];
+  const saved = device?.security_checks;
+  return (
+    <>
+      <h3>{t("Kontrola bezpieczeństwa", "Security checks")}</h3>
+      <label>
+        {t("Sprawdzanie aktualizacji i podatności", "Update and vulnerability checks")}
+        <select name="security_checks" defaultValue={saved === undefined ? "" : saved ? "on" : "off"}>
+          <option value="">{t("Według grup", "Follow groups")}</option>
+          <option value="on">{t("Włączone", "On")}</option>
+          <option value="off">{t("Wyłączone", "Off")}</option>
+        </select>
+      </label>
+      <p>
+        {device && <><strong>{on ? t("Po publikacji: włączone.", "After publishing: on.") : t("Po publikacji: wyłączone.", "After publishing: off.")}</strong>{" "}</>}
+        {t(
+          "Agent tylko odczytuje dane i niczego nie instaluje w ramach kontroli. Na Arch łączy się przy każdej synchronizacji z repozytoriami i Arch Security Tracker. Wybór zapisany na urządzeniu ma pierwszeństwo.",
+          "Checks only read data and install nothing. On Arch they contact the repositories and the Arch Security Tracker on every sync. A choice saved on the device takes precedence.",
+        )}
+      </p>
+      {on && report?.system?.security?.status === "disabled_locally" && (
+        <p className="amber">{t("Na tym urządzeniu kontrolę wyłączono lokalnie. Szczegóły są w zakładce Stan.", "Checks are turned off locally on this device. See the Status tab.")}</p>
+      )}
+      {on && report?.agent_version && !followsChecks(report.agent_version) && (
+        <p className="amber">{t("To ustawienie zadziała po aktualizacji agenta do wersji 0.13.1 lub nowszej.", "This setting takes effect once the agent is updated to 0.13.1 or later.")}</p>
+      )}
+      {!!tools.length && (
+        <div>
+          <p>
+            {t("Kontrola wymaga pakietów:", "The checks need these packages:")} <code>{tools.join(", ")}</code>.{" "}
+            {mode === "auto"
+              ? t("Po dodaniu do profilu agent doinstaluje brakujące.", "Once they are in the profile, the agent installs the missing ones.")
+              : t("W tym trybie brakujące zainstaluj na urządzeniu.", "In this mode, install the missing ones on the device.")}
+          </p>
+          <button type="button" className="outline" onClick={(e) => {
+            const form = e.currentTarget.form!;
+            const area = form.elements.namedItem("include") as HTMLTextAreaElement;
+            area.value = [...new Set([...formPackages(new FormData(form), "include"), ...tools])].join("\n");
+            changed(form);
+          }}>{t("Dodaj do profilu", "Add to profile")}</button>
+        </div>
+      )}
+    </>
   );
 }
 function GroupMaintenance({ window }: { window?: GroupWindow }) {
@@ -78,9 +130,8 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
   const templates = availableTemplates(profiles.groups);
   const groups = device && name ? initialGroups(profiles, name, report) : [];
   const [preview, setPreview] = useState<Profiles>();
-  const plan = device && name ? [...managed(preview ?? {
-    ...profiles, devices: { [name]: { ...device, groups } },
-  }, name, report?.platform)].sort() : [];
+  const draft = preview ?? (device && name ? { ...profiles, devices: { [name]: { ...device, groups } } } : profiles);
+  const plan = device && name ? [...managed(draft, name, report?.platform)].sort() : [];
   function save(data: FormData): Profiles {
     const text = (key: string) => String(data.get(key) ?? "");
     if (panel.kind === "json") {
@@ -248,6 +299,14 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                   defaultValue={name ? profiles.groups[name].join("\n") : ""}
                 />
               </label>
+              <label>
+                <input type="checkbox" name="security_checks" defaultChecked={!!name && !!profiles.security_checks?.includes(name)} />
+                {t("Kontrola bezpieczeństwa na urządzeniach tej grupy", "Security checks on devices in this group")}
+              </label>
+              <p>{t(
+                "Sprawdza aktualizacje i podatności na Linuksie, niczego nie instalując. Na Arch korzysta z sieci. Ustawienie urządzenia ma pierwszeństwo. Windows sprawdza poprawki zawsze.",
+                "Checks Linux devices for updates and vulnerabilities without installing anything. Uses the network on Arch. A device setting takes precedence. Windows always checks for patches.",
+              )}</p>
               <GroupMaintenance window={name ? profiles.maintenance?.[name] : undefined} />
             </>
           ) : (
@@ -292,9 +351,7 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                 ) : (
                   <p>{t("Wpisz identyfikator urządzenia, aby zobaczyć polecenie.", "Enter a device ID to see the command.")}</p>
                 ))}
-              {windows ? (
-                <p>{t("W systemie Windows aktualizuj agenta PackMesh ręcznie.", "On Windows, update the PackMesh agent manually.")}</p>
-              ) : apt ? (
+              {apt ? (
                 <p>{t("Na Debianie i Ubuntu agenta PackMesh aktualizuj ręcznie.", "On Debian and Ubuntu, update the PackMesh agent manually.")}</p>
               ) : <>
                 <label>
@@ -311,6 +368,10 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                     "This also applies in read-only mode. It does not change package installation permissions.",
                   )}
                 </p>
+                {windows && <p>{t(
+                  "Wymaga agenta 0.13.1 lub nowszego. Aktualizacja zamyka okno i ikonę PackMesh. Ikona wróci po ponownym zalogowaniu.",
+                  "Requires agent 0.13.1 or later. An update closes the PackMesh window and tray icon. The icon returns at the next sign-in.",
+                )}</p>}
                 <details>
                   <summary>{t("Jak przebiega aktualizacja agenta?", "How do agent updates work?")}</summary>
                   <p>{updateGuide()}</p>
@@ -334,6 +395,8 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                 ))}
                 {Object.keys(profiles.groups).length === 0 && t("Brak grup", "No groups")}
               </div>
+              {!windows && <DeviceChecks device={device} profiles={draft} name={name} report={report} mode={mode} plan={plan}
+                changed={form => setPreview(save(new FormData(form)))} />}
               <h3>{t("Pakiety tego urządzenia", "Packages for this device")}</h3>
               {apt && <p>{t("Wpisz nazwy APT bez prefiksu, np.", "Enter APT names without a prefix, for example")} <code>libc6:i386</code>.
                 {t(

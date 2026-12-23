@@ -436,16 +436,24 @@ print('enabled' if sys.argv[2] == 'is-enabled' else 'active')
                 first = screen()
                 assert 'Połączono' in first and 'aktywny' in first
                 assert settings.read_text() == original_env
-                os.write(master, b'3\nn\n')
+                assert 'nie · ustawienie z panelu' in first
+                os.write(master, b'3\n\n')
                 screen()
                 assert settings.read_text() == original_env
                 os.write(master, b'3\nt\n')
                 assert 'Zapisano' in screen()
                 assert 'PACKMESH_REPORT_HEALTH=1' in settings.read_text()
+                os.write(master, b'3\nn\n')
+                assert 'nie · ustawienie lokalne' in screen() and 'PACKMESH_REPORT_HEALTH=0' in settings.read_text()
+                os.write(master, b'3\np\n')
+                screen()
+                assert 'PACKMESH_REPORT_HEALTH' not in settings.read_text()
+                os.write(master, b'3\nt\n')
+                screen()
                 os.write(master, b'2\nt\n')
                 screen()
                 saved = settings.read_text()
-                assert 'PACKMESH_REPORT_HEALTH=0' in saved and 'PACKMESH_REPORT_SYSTEM=0' in saved
+                assert 'PACKMESH_REPORT_HEALTH' not in saved and 'PACKMESH_REPORT_SYSTEM=0' in saved
                 assert '# keep\nOTHER=hidden-value\n' in saved and settings.stat().st_mode & 0o777 == 0o600
                 os.write(master, b'1\nhttps://bad.example/path\n')
                 assert 'Nieprawidłowy adres' in screen() and settings.read_text() == saved
@@ -596,14 +604,14 @@ win = '/v1/devices/pc4'
 win_plan = api(win + '/plan', tokens[1], platform='windows')
 assert win_plan['platform'] == 'windows' and win_plan['packages'] == ['choco:Git', 'winget:Mozilla.Firefox']
 assert win_plan['security_reports'] is True
-assert win_plan['auto_update'] is None and not any(win_plan[k] for k in ('rollouts', 'central_rollouts', 'flatpak_auto'))
+assert win_plan['auto_update'] is False and not any(win_plan[k] for k in ('rollouts', 'central_rollouts', 'flatpak_auto'))
 win_items = [entry | {'source': source, 'name': name} for source, name in
              [('winget', 'Microsoft.VCRedist.2015+.x64'), ('winget', 'Microsoft.VCRedist.2015+.x86'),
               ('winget', 'mozilla.FIREFOX'), ('choco', 'vim'), ('registry', 'Example App (x64)'), ('registry', 'VLC')]]
 win_report = {'revision': 6, 'inventory': win_items, 'missing': ['choco:git']}
 api(win + '/report', tokens[1], win_report, 400)
 for invalid in [{'inventory': items}, {'inventory': win_items + [win_items[0] | {'name': 'Mozilla.Firefox'}]},
-                {'update_status': 'waiting'}, {'missing': ['git']}, {'maintenance': maintenance}]:
+                {'update_status': 'other'}, {'missing': ['git']}, {'maintenance': maintenance}]:
     api(win + '/report', tokens[1], win_report | invalid, 400, platform='windows')
 api(win + '/report', tokens[1], win_report, 204, platform='windows')
 security = {'source': 'windows_update', 'status': 'partial', 'patches': [
@@ -809,7 +817,33 @@ assert offered('pc2') and not offered('pc0') and not offered('pc3') and not offe
 after = generation_poll(before)
 assert after['update_generation'] != before['update_generation'] and after['operation_id']
 assert generation_poll(before)['operation_id'] is None
-print('Agent updates: sticky canary, failure gate and release confirmation passed')
+
+
+def win_update(name, installed='0.0.1', **status):
+    api(f'/v1/devices/{name}/report', keys[name],
+        {'revision': 7, 'missing': [], 'agent_version': installed} | status, 204, platform='windows')
+
+
+def win_offer(name):
+    return api(f'/v1/devices/{name}/plan', keys[name], platform='windows')['auto_update']
+
+
+# The confirmed Arch canary must not release an untested Windows package.
+win_update('pc3')  # Agents without updater support never receive an offer.
+win_update('pc4', update_status='waiting')
+assert not win_offer('pc3') and win_offer('pc4')
+win_update('pc3', update_status='waiting')
+assert not win_offer('pc3')
+win_update('pc4', update_status='updated')
+assert not win_offer('pc3')
+win_update('pc4', version, update_status='current')
+assert win_offer('pc3') and not win_offer('pc4')
+sql("UPDATE operations SET canary_version='0.0.3/windows' WHERE canary_version LIKE '%/windows' AND result='confirmed'")
+win_update('pc4', update_status='waiting')
+assert win_offer('pc3') and not win_offer('pc4')
+win_update('pc3', update_status='failed')
+assert not win_offer('pc4')
+print('Agent updates: sticky canary, failure gate, separate Windows canary and release confirmation passed')
 api(profiles, admin, {'revision': 7, 'profiles': json.loads(Path('profiles.example.json').read_text())}, method='PUT')
 if os.environ.get("BROWSER_TEST") == "1":
     key = enroll("laptop")
@@ -940,6 +974,31 @@ policy['groups']['lab'] = [f'bulk-{n}' for n in range(149)]
 publish_policy()
 assert laptop_state()['projected'] and laptop_state()['unmanaged'] == 1
 print('Drift and history: baseline, changes, rejected reports, re-pairing and paging passed')
+
+
+def checks_header():
+    request = Request(origin + device + '/packages', headers={'Authorization': 'Bearer ' + key})
+    with http.open(request, timeout=10) as reply:
+        return reply.headers['X-PackMesh-Security-Checks']
+
+
+# The dashboard setting reaches the plan and the read-only status check alike.
+assert api(device + '/plan', key)['security_checks'] is False and checks_header() == '0'
+policy['security_checks'] = ['prod']
+publish_policy()
+assert api(device + '/plan', key)['security_checks'] is True and checks_header() == '1'
+policy['devices']['laptop']['security_checks'] = False
+publish_policy()
+assert api(device + '/plan', key)['security_checks'] is False and checks_header() == '0'
+del policy['devices']['laptop']['security_checks']
+publish_policy()
+bad = policy | {'security_checks': ['typo']}
+api(profiles, admin, {'revision': api(state, admin)['revision'], 'profiles': bad}, 400, 'PUT')
+summary = {'os': 'Arch Linux', 'kernel': '7.0', 'kind': 'desktop', 'packages': 1}
+refused = {'source': 'arch_audit', 'status': 'disabled_locally', 'patches': []}
+send(installed('git'), system=summary | {'security': refused})
+assert laptop_state()['system']['security'] == refused
+print('Security checks: group setting, device override, validation and local opt-out passed')
 
 
 def hhmm(offset):

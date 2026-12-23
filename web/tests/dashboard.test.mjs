@@ -48,7 +48,8 @@ test("platform-specific profile previews, JSON help and rollout controls", async
     } });
     assert.match(manual, /Program Files\\PackMesh\\packmesh-agent\.exe.*sync .*box.* --apply/);
     assert.match(manual, /<code>y<\/code>/);
-    assert.doesNotMatch(editor, /auto_update|Arch Linux|Flatpak/);
+    assert.match(editor, /name="auto_update"/);
+    assert.doesNotMatch(editor, /Arch Linux|Flatpak/);
     const disabled = render(Rollouts, { fleet: { admin: true, devices: [windows], profiles, rollout_key: "key" } });
     assert.match(disabled, /checkbox[^>]*disabled/);
     assert.match(disabled, /Windows/);

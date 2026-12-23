@@ -69,9 +69,14 @@ done
 read -r address <"$work/address"
 python3 tests/fleet.py "$address" "$db"
 # The partial index must keep matching the dashboard query as actions are added.
+# This table is tiny, so fresh statistics favor the primary key. Hide it: the
+# check is whether the index is usable, not which one the planner prefers here.
 actions=$(grep -o "action IN ([^)]*)" src/bin/fleet/mod.rs)
-docker exec "$db" psql -U postgres -c "SET enable_seqscan=off" -c "EXPLAIN SELECT id FROM operations
-    WHERE device='laptop' AND $actions ORDER BY id DESC LIMIT 1" | grep 'using latest_sync'
+docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -c 'ANALYZE operations' -c BEGIN \
+    -c 'ALTER TABLE operations DROP CONSTRAINT operations_pkey CASCADE' \
+    -c 'SET LOCAL enable_seqscan=off' -c 'SET LOCAL enable_bitmapscan=off' \
+    -c "EXPLAIN SELECT id FROM operations
+    WHERE device='laptop' AND $actions ORDER BY id DESC LIMIT 1" -c ROLLBACK | grep 'using latest_sync'
 # Exercise the starter migration twice against an existing fleet, then roll back.
 {
     printf 'BEGIN; CREATE TEMP TABLE baseline AS SELECT count(*) AS n FROM profile_revisions;\n'

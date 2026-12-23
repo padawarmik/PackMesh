@@ -83,23 +83,20 @@ pub fn status() -> Result<Status> {
     })
 }
 
-pub fn set(key: &str, on: bool) -> Result<()> {
-    run(
-        &["configure", key, if on { "on" } else { "off" }],
-        &[],
-        None,
-    )
-    .map(drop)
+/// `value` is `on`, `off` or, for health checks, `panel`.
+pub fn set(key: &str, value: &str) -> Result<()> {
+    run(&["configure", key, value], &[], None).map(drop)
 }
 
 /// Report now. Without `--apply` the agent installs and removes nothing.
 pub fn sync(s: &Status) -> Result<()> {
     let flag = |on| if on { "1" } else { "0" };
     // Manual syncs take the report settings from the environment, as the service does.
-    let envs = [
-        ("PACKMESH_REPORT_SYSTEM", flag(s.report_system)),
-        ("PACKMESH_REPORT_HEALTH", flag(s.report_health)),
-    ];
+    let mut envs = vec![("PACKMESH_REPORT_SYSTEM", flag(s.report_system))];
+    // Without a local choice the agent follows the dashboard.
+    if let Some(on) = s.health_local {
+        envs.push(("PACKMESH_REPORT_HEALTH", flag(on)));
+    }
     run(&["sync", &s.server, &s.device], &envs, None).map(drop)
 }
 

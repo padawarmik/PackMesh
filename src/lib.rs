@@ -63,6 +63,9 @@ pub struct PollReply {
 
 pub type Packages = BTreeSet<String>;
 
+/// Whether the published profile turns on security checks, sent with `/packages`.
+pub const SECURITY_CHECKS_HEADER: &str = "x-packmesh-security-checks";
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
@@ -80,6 +83,9 @@ pub struct Profiles {
     groups: BTreeMap<String, Packages>,
     #[serde(default)]
     maintenance: BTreeMap<String, GroupWindow>,
+    /// Groups that turn on update and vulnerability checks for their devices.
+    #[serde(default)]
+    security_checks: BTreeSet<String>,
     devices: BTreeMap<String, Device>,
 }
 
@@ -127,6 +133,8 @@ impl GroupWindow {
 struct Device {
     #[serde(default)]
     auto_update: bool,
+    /// Overrides the groups when set.
+    security_checks: Option<bool>,
     #[serde(default)]
     mode: Mode,
     groups: BTreeSet<String>,
@@ -180,6 +188,11 @@ impl Profiles {
                 return Err(format!("invalid maintenance for {group:?}"));
             }
         }
+        for group in &profiles.security_checks {
+            if !profiles.groups.contains_key(group) {
+                return Err(format!("unknown group {group:?} in security_checks"));
+            }
+        }
         for (alias, targets) in &profiles.mappings {
             if alias.contains(':')
                 || targets.is_empty()
@@ -220,6 +233,13 @@ impl Profiles {
 
     pub fn auto_update(&self, name: &str) -> bool {
         self.devices.get(name).is_some_and(|d| d.auto_update)
+    }
+
+    pub fn security_checks(&self, name: &str) -> bool {
+        self.devices.get(name).is_some_and(|d| {
+            d.security_checks
+                .unwrap_or_else(|| !d.groups.is_disjoint(&self.security_checks))
+        })
     }
 
     pub fn flatpak_auto(&self, name: &str) -> bool {

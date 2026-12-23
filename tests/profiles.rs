@@ -148,3 +148,22 @@ fn group_maintenance_is_validated_and_follows_membership() {
         assert!(Profiles::parse(&input.replace(from, to)).is_err(), "{to}");
     }
 }
+
+#[test]
+fn security_checks_follow_groups_unless_the_device_decides() {
+    let input = r#"{"groups":{"prod":[],"lab":[]},"security_checks":["prod"],
+        "devices":{"a":{"groups":["prod","lab"]},"b":{"groups":["lab"]},
+        "off":{"groups":["prod"],"security_checks":false},"on":{"groups":[],"security_checks":true}}}"#;
+    let profiles = Profiles::parse(input).unwrap();
+    for (name, expected) in [
+        ("a", true),
+        ("b", false),
+        ("off", false),
+        ("on", true),
+        ("unknown", false),
+    ] {
+        assert_eq!(profiles.security_checks(name), expected, "{name}");
+    }
+    assert!(Profiles::parse(&input.replace(r#"["prod"],"#, r#"["typo"],"#)).is_err());
+    assert!(Profiles::parse(&input.replace(":true", ":1")).is_err());
+}

@@ -1,8 +1,9 @@
 import { t } from "./i18n.ts";
-import { isApt, type Device } from "./profiles.ts";
+import { followsChecks, isApt, type Device } from "./profiles.ts";
 import type { Report } from "./inventory.ts";
 
-function tools(d: Device) {
+/** Packages the checks need while their results are missing. */
+export function checkPackages(d: Device) {
   const system = d.system;
   if (!d.paired || d.last_seen == null || !system || system.security?.status === "partial") return [];
   if (isApt(d.platform)) return ["python3-apt"];
@@ -19,12 +20,12 @@ export function missingTools(d: Device, report: Report) {
     if (isApt(d.platform)) return p.source === "apt" ? [p.name.split(":")[0]] : [];
     return p.source === "pacman" || p.source === "foreign" ? [p.name] : [];
   }));
-  return tools(d).filter(name => !packages.has(name));
+  return checkPackages(d).filter(name => !packages.has(name));
 }
 
 export function agentStatus(d: Device, revision: number) {
   const notes: string[] = [];
-  const checkTools = tools(d).length > 0;
+  const checkTools = checkPackages(d).length > 0;
   const result = (label: string, tone = "amber") => ({ label, tone, notes, checkTools });
   if (!d.paired) return result(t("Sparuj urządzenie", "Pair device"));
   if (d.last_seen == null) {
@@ -45,9 +46,16 @@ export function agentStatus(d: Device, revision: number) {
     notes.push(windows ? t("Brak raportu systemu. Sprawdź wersję agenta.", "No system report. Check the agent version.")
       : t("Brak raportu systemu. Sprawdź w packmesh-agent: [2] Raport systemu.", "No system report. Check packmesh-agent: [2] System report."));
   } else if (scan === "disabled" && !windows) {
-    notes.push(t("Aby otrzymywać raporty bezpieczeństwa, włącz w packmesh-agent opcję [3] Stan aktualizacji.",
-      "For security reports, enable [3] Update status in packmesh-agent."));
+    notes.push(followsChecks(d.agent_version)
+      ? t("Włącz kontrolę bezpieczeństwa w ustawieniach urządzenia albo jego grupy.",
+        "Turn on security checks in the settings of the device or its group.")
+      : t("Zaktualizuj agenta do wersji 0.13.1, aby włączać kontrolę bezpieczeństwa z panelu. Na urządzeniu włączysz ją w packmesh-agent: [3] Stan aktualizacji.",
+        "Update the agent to 0.13.1 to turn on security checks from the dashboard. On the device, use packmesh-agent: [3] Update status."));
     if (d.platform === "arch") notes.push(t("Kontrola korzysta z sieci przy każdej synchronizacji.", "Checks use the network on every sync."));
+  } else if (scan === "disabled_locally") {
+    notes.push(t("Panel włącza kontrolę, ale wyłączono ją na urządzeniu i ten wybór ma pierwszeństwo. Aby go cofnąć, wybierz tam w aplikacji PackMesh „Kontrola według ustawień panelu”.",
+      "The dashboard turns on checks, but they are off on the device and that choice takes precedence. To undo it, choose “Use the dashboard setting for checks” in the PackMesh app there."));
+    notes.push(t("Bez pulpitu: packmesh-agent configure health panel", "Without a desktop: packmesh-agent configure health panel"));
   } else if (scan === "error" || scan === "unsupported") {
     notes.push(windows ? t("Sprawdź dostęp do lokalnych danych Windows Update.", "Check access to local Windows Update data.")
       : isApt(d.platform) ? t("Sprawdź python3-apt i lokalny indeks APT.", "Check python3-apt and the local APT index.")
@@ -56,12 +64,13 @@ export function agentStatus(d: Device, revision: number) {
     notes.push(t("Brak danych o bezpieczeństwie. Sprawdź wersję agenta i ustawienia raportowania.",
       "No security data. Check agent version and reporting settings."));
   }
-  if (d.platform === "arch" && system && system.pending_updates == null && scan !== "disabled") {
+  if (d.platform === "arch" && system && system.pending_updates == null && scan !== "disabled" && scan !== "disabled_locally") {
     notes.push(t("Brak liczby aktualizacji. Sprawdź checkupdates.", "Update count unavailable. Check checkupdates."));
   }
   if (offline) return result(t("Brak kontaktu", "No contact"));
   if (failed) return result(t("Problem z aktualizacją", "Update issue"));
   if (scan === "disabled") return result(t("Kontrole wyłączone", "Checks disabled"));
+  if (scan === "disabled_locally") return result(t("Kontrole wyłączone na urządzeniu", "Checks off on the device"));
   if (scan === "error") return result(t("Błąd kontroli", "Check failed"));
   if (scan === "unsupported") return result(t("Kontrola niedostępna", "Check unavailable"));
   if (notes.length) return result(t("Sprawdź raport", "Review report"));

@@ -63,6 +63,11 @@ try {
     Remove-Item -LiteralPath "$work/$asset.rsa"
     Reject { Install-Release $work $pin 'v1' }
     Check ($script:calls -eq 2) 'Unverified MSI reached msiexec'
+    Check ((Get-Pin).Length -eq 768 -and (Get-Version) -cmatch '\Av\d+\.\d+\.\d+\z') 'Release constants'
+    # An update in progress must not be overwritten.
+    $null = New-Item -ItemType Directory -Path "$work\update"
+    function Invoke-WebRequest { throw 'Unexpected download' }
+    try { Save-Release $work 'v1'; throw 'accepted' } catch { Check ("$_" -match 'Another PackMesh update') "$_" }
 } finally {
     $key.Dispose()
     Remove-Item -LiteralPath $work -Recurse -Force

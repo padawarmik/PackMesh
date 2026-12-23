@@ -3,7 +3,7 @@ resolver = "3"
 
 [package]
 name = "packmesh-gui"
-version = "0.13.0"
+version = "0.13.1"
 edition = "2024"
 publish = false
 

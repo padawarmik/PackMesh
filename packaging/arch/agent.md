@@ -194,7 +194,9 @@ Stop with `systemctl --user disable --now packmesh-agent.timer`.
 
 ## Optional Arch package health
 
-Upgrade the server first. Set `PACKMESH_REPORT_HEALTH=1` in the agent environment
+Upgrade the server first. Turn on security checks in the dashboard (0.13.1+)
+or set `PACKMESH_REPORT_HEALTH=1` in the agent environment. A local `0` wins
+over the dashboard
 and leave system reporting enabled. This adds external requests on each sync:
 
 - `checkupdates --nocolor` (pacman-contrib and fakeroot) refreshes a private,

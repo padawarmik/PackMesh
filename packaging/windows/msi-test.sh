@@ -8,7 +8,7 @@ done
 bash packaging/windows/build-msi.sh "$work"
 msi="$work/packmesh-agent-x64.msi"
 msiinfo suminfo "$msi" | grep 'Template: x64;'
-msiinfo export "$msi" Property | tr -d '\r' | grep -Fx $'ProductVersion\t0.13.0'
+msiinfo export "$msi" Property | tr -d '\r' | grep -Fx $'ProductVersion\t0.13.1'
 msiinfo export "$msi" Property | tr -d '\r' | grep -Fx $'ALLUSERS\t1'
 msiinfo export "$msi" Directory | tr -d '\r' | grep -Fx $'PackMeshDir\tProgramFiles64Folder\tPackMesh'
 msiinfo export "$msi" InstallExecuteSequence | tr -d '\r' | grep -Fx $'RemoveExistingProducts\t\t1501'

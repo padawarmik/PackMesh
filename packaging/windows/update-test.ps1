@@ -1,0 +1,87 @@
+# Upgrades a real installation. Disposable administrator machines only (CI).
+param([Parameter(Mandatory)][string]$Old, [Parameter(Mandatory)][string]$New)
+$ErrorActionPreference = 'Stop'
+if (!$env:CI) { throw 'This test installs a service. Run it only on a disposable machine.' }
+function Check($condition, $message) { if (!$condition) { throw $message } }
+$ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'setup.ps1'), [ref]$null, [ref]$null)
+foreach ($node in $ast.EndBlock.Statements) {
+    if ($node -is [System.Management.Automation.Language.FunctionDefinitionAst]) { . ([scriptblock]::Create($node.Extent.Text)) }
+}
+$root = 'C:\Program Files\PackMesh'
+Check (!(Test-Path -LiteralPath $root)) 'PackMesh is already installed'
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$target = 'https://127.0.0.1:9 ci'
+$key = [Security.Cryptography.RSACryptoServiceProvider]::new(3072)
+$pin = [BitConverter]::ToString($key.ExportParameters($false).Modulus).Replace('-', '')
+
+function Stage($Msi, $Version) {
+    $null = New-Item -ItemType Directory -Path "$root\update"
+    Copy-Item -LiteralPath $Msi -Destination "$root\update\packmesh-agent-x64.msi"
+    $hash = (Get-FileHash -LiteralPath $Msi).Hash.ToLowerInvariant()
+    $signature = $key.SignData([Text.Encoding]::ASCII.GetBytes("${Version}:$hash"), [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    [IO.File]::WriteAllBytes("$root\update\packmesh-agent-x64.msi.rsa", $signature)
+}
+function Hashes { (Get-ChildItem "$root\*.exe" | Sort-Object Name | ForEach-Object { (Get-FileHash $_).Hash }) -join ',' }
+function Check-Running($Case) {
+    Check ((Get-Service PackMeshInstaller).Status -eq 'Running') "${Case}: service is not running"
+    Check ("$((Get-ScheduledTask PackMeshPoll).State)" -ne 'Disabled') "${Case}: polling stayed disabled"
+    Check (!(Test-Path "$root\update")) "${Case}: staging directory left behind"
+    Check ((Get-FileHash "$root\policy.json").Hash -eq $policy) "${Case}: policy changed"
+}
+
+# Same layout, permissions and service as setup.ps1, but with a local older MSI.
+$null = New-Item -ItemType Directory -Path $root
+$acl = Get-Acl -LiteralPath $root
+$acl.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FRFX;;;BU)')
+Set-Acl -LiteralPath $root -AclObject $acl
+Stage $Old 'v0.0.1'
+Install-Release "$root\update" $pin 'v0.0.1'
+Remove-Item "$root\update" -Recurse -Force
+Set-Content "$root\policy.json" (New-Policy $sid @()) -Encoding UTF8
+& 'C:\Windows\System32\icacls.exe' "$root\*" /setowner '*S-1-5-32-544'
+$policy = (Get-FileHash "$root\policy.json").Hash
+$null = New-Service -Name PackMeshInstaller -BinaryPathName ('"' + $root + '\packmesh-installer.exe"') -StartupType Automatic
+Start-Service PackMeshInstaller
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
+$action = New-ScheduledTaskAction -Execute "$root\packmesh-poll.exe" -Argument $target -WorkingDirectory $root
+$null = Register-ScheduledTask -TaskName PackMeshPoll -Trigger $trigger -Action $action -Principal (New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited)
+$before = Hashes
+
+Confirm-Existing $root $sid $target
+foreach ($bad in @('S-1-5-21-1-2-3-4', $target), @($sid, 'https://other.example ci')) {
+    $rejected = $false
+    try { Confirm-Existing $root $bad[0] $bad[1] } catch { $rejected = $true }
+    Check $rejected 'Accepted an installation for another user or server'
+}
+Write-Host 'PASS existing installation checks'
+
+Stage $New 'v0.13.1'
+Update-Release $root $pin 'v0.13.1'
+Check-Running 'upgrade'
+$after = Hashes
+Check ($after -ne $before) 'Binaries were not replaced'
+Check (!(Test-Path "$root\update-failed")) 'Successful update marked as failed'
+Check ((& "$root\packmesh-agent.exe" --version) -match '\d+\.\d+\.\d+') 'Updated agent does not start'
+Write-Host 'PASS upgrade'
+
+$broken = Join-Path $env:RUNNER_TEMP 'broken.msi'
+Set-Content $broken 'not an installer'
+Stage $broken 'v9999.0.0'
+$rejected = $false
+try { Update-Release $root $pin 'v9999.0.0' } catch { $rejected = $true }
+Check $rejected 'Broken MSI accepted'
+Check-Running 'failed update'
+Check ((Hashes) -eq $after) 'Failed update changed binaries'
+Check ((Get-Content "$root\update-failed") -ceq '9999.0.0') 'Failed version not recorded'
+Write-Host 'PASS failed update'
+
+# Interrupted update: the service itself, running as SYSTEM, restores polling.
+Stop-Service PackMeshInstaller
+$null = New-Item -ItemType Directory "$root\update"
+$null = New-Item -ItemType File "$root\update\resume"
+$null = Disable-ScheduledTask PackMeshPoll
+Start-Service PackMeshInstaller
+$deadline = (Get-Date).AddMinutes(2)
+while ((Test-Path "$root\update") -and (Get-Date) -lt $deadline) { Start-Sleep 1 }
+Check-Running 'interrupted update'
+Write-Host 'PASS interrupted update'

@@ -19,6 +19,7 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
   const statuses = {
     partial: t("Niepełne pokrycie", "Partial coverage"),
     disabled: t("Skanowanie wyłączone", "Scanning disabled"),
+    disabled_locally: t("Skanowanie wyłączone na urządzeniu", "Scanning turned off on the device"),
     unsupported: t("Skanowanie nieobsługiwane", "Scanning unsupported"),
     error: t("Błąd skanowania", "Scan failed"),
     absent: t("Brak raportu bezpieczeństwa", "No security report"),
