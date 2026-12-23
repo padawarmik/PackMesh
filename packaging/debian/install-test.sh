@@ -43,7 +43,9 @@ cat > "$work/packmesh-agent" <<'EOF'
 mkdir -p "$HOME/.config/packmesh"
 echo setup >> "$HOME/calls"
 EOF
-chmod +x "$work/"{sudo,curl,packmesh-agent}
+printf '#!/bin/bash\n' > "$work/systemctl"
+printf '#!/bin/bash\necho yes\n' > "$work/loginctl"
+chmod +x "$work/"{sudo,curl,packmesh-agent,systemctl,loginctl}
 # Substitute fixtures only in a private copy. Production has no pin/OS override.
 sed 's|/etc/os-release|"$HOME/os-release"|' packaging/install.sh > "$work/install"
 printf 'ID=linuxmint\nID_LIKE="ubuntu debian"\n' > "$work/os-release"

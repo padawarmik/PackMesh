@@ -472,6 +472,13 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
                 .and_then(|v| v.to_str().ok());
             bail!("report failed: {status}{}", report_hint(code));
         }
+        if action == Action::Provision {
+            eprintln!("Open PackMesh from the Start menu or its icon near the clock.");
+            // Optional: a missing desktop app must not fail the pairing.
+            let _ = command(&env::current_exe()?.with_file_name("packmesh-gui.exe"))?
+                .arg("--tray-auto")
+                .spawn();
+        }
         Ok(outcome.failed)
     })();
     if result.is_err()

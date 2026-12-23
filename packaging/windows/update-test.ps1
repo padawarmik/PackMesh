@@ -55,13 +55,15 @@ foreach ($bad in @('S-1-5-21-1-2-3-4', $target), @($sid, 'https://other.example 
 }
 Write-Host 'PASS existing installation checks'
 
-Stage $New 'v0.13.1'
-Update-Release $root $pin 'v0.13.1'
+Stage $New 'v0.13.2'
+Update-Release $root $pin 'v0.13.2'
 Check-Running 'upgrade'
 $after = Hashes
 Check ($after -ne $before) 'Binaries were not replaced'
 Check (!(Test-Path "$root\update-failed")) 'Successful update marked as failed'
 Check ((& "$root\packmesh-agent.exe" --version) -match '\d+\.\d+\.\d+') 'Updated agent does not start'
+$run = (Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run').PackMesh
+Check ($run -ceq "`"$root\packmesh-gui.exe`" --tray-auto") "Unexpected tray autostart: $run"
 Write-Host 'PASS upgrade'
 
 $broken = Join-Path $env:RUNNER_TEMP 'broken.msi'

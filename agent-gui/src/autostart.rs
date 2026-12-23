@@ -34,24 +34,40 @@ mod imp {
     use std::io;
     use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
-    const NAME: &str = "PackMesh";
+    const PREFERENCES: &str = r"Software\PackMesh";
+    const OFF: &str = "TrayOff";
 
-    fn key() -> io::Result<RegKey> {
-        Ok(RegKey::predef(HKEY_CURRENT_USER)
-            .create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run")?
-            .0)
-    }
-
+    /// The MSI starts the icon for everyone, so only an opt-out is stored.
     pub fn enabled() -> bool {
-        key().is_ok_and(|k| k.get_raw_value(NAME).is_ok())
+        RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey(PREFERENCES)
+            .and_then(|key| key.get_value::<u32, _>(OFF))
+            .map_or(true, |off| off == 0)
     }
 
     pub fn set(on: bool) -> io::Result<()> {
-        if !on {
-            return key()?.delete_value(NAME);
+        let user = RegKey::predef(HKEY_CURRENT_USER);
+        let (key, _) = user.create_subkey(PREFERENCES)?;
+        key.set_value(OFF, &u32::from(!on))?;
+        // Versions before 0.13.2 stored an opt-in here instead.
+        let (run, _) = user.create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run")?;
+        match run.delete_value("PackMesh") {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
         }
-        let exe = std::env::current_exe()?;
-        key()?.set_value(NAME, &format!("\"{}\" --tray", exe.display()))
+    }
+
+    #[test]
+    fn the_icon_is_on_until_the_user_opts_out() {
+        // Changes the current user's registry, so only on disposable CI machines.
+        if std::env::var_os("CI").is_none() {
+            return;
+        }
+        assert!(enabled());
+        set(false).unwrap();
+        assert!(!enabled());
+        set(true).unwrap();
+        assert!(enabled());
     }
 }
 
