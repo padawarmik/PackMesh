@@ -13,7 +13,7 @@ const path = require("node:path");
     const device = { name: "lab", platform: "arch", paired: true, connection: "online", last_seen: 100,
       revision: 3, missing: [], operation: null, unmanaged: 1, agent_version: "0.13.1",
       system: { os: "Arch Linux", kernel: "7.0", kind: "desktop", packages: 2, security: { source: "arch_audit", status: "disabled", patches: [] } }, next_window: [4102444800, 4102452000] };
-    const fleet = { admin: true, user: "user", devices: [device], revision: 3, history: [], operations: [],
+    const fleet = { admin: true, user: "user", server_version: "0.14.0", devices: [device], revision: 3, history: [], operations: [],
       profiles: { groups: { prod: ["git"] }, devices: { lab: { groups: ["prod"], mode: "auto" } } } };
     const row = (id) => ({ id, at: "2026-01-02T03:04:05Z", source: "pacman", name: `pkg-${id}`, old: "1", new: "2" });
     const published = [];

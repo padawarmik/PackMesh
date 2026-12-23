@@ -29,14 +29,22 @@ import {
   flatpakStatus,
   blockedInstalls,
   legacyWarning,
+  outdatedAgent,
+  outdatedAgentNote,
   type Device,
   type Fleet,
+  type Mode,
   type PackageState,
 } from "./profiles";
 
+/** Whether the package state describes the device now, not when it was last online. */
+function fresh(d: Device, revision: number) {
+  return current(d, revision) && d.connection !== "offline";
+}
 export function status(d: Device, rev: number) {
   if (!d.paired) return t("Niesparowane", "Unpaired");
   if (d.revision === null) return t("Brak raportu", "No report");
+  if (d.connection === "offline") return t("Brak aktualnych danych", "No current data");
   if (!current(d, rev)) return t("Nieaktualny raport", "Outdated report");
   return d.missing.length ? t("Braki", "Missing packages") : t("Bez braków", "No missing packages");
 }
@@ -67,7 +75,7 @@ export function DeviceIcon({ device }: { device: Device }) {
   return <Icon />;
 }
 export function tone(d: Device, revision: number) {
-  return !current(d, revision) ? "muted" : d.missing.length ? "amber" : "mint";
+  return !fresh(d, revision) ? "muted" : d.missing.length ? "amber" : "mint";
 }
 function source(d: Device) {
   return d.projected ? t("Według ostatniego spisu", "Based on the last inventory") : t("Raport", "Report");
@@ -85,7 +93,9 @@ function Groups({ groups }: { groups: string[] }) {
 }
 type InventoryLoader = (name: string) => Promise<Report>;
 
-function ToolCheck({ device, load }: { device: Device; load: InventoryLoader }) {
+function ToolCheck({ device, mode, load, settings }: {
+  device: Device; mode: Mode; load: InventoryLoader; settings?: () => void;
+}) {
   const [report, setReport] = useState<Report | null>();
   useEffect(() => {
     let active = true;
@@ -95,19 +105,37 @@ function ToolCheck({ device, load }: { device: Device; load: InventoryLoader }) 
   if (report === undefined) return <div>{t("Sprawdzam spis…", "Checking inventory…")}</div>;
   const missing = report && missingTools(device, report);
   if (!missing) return <div>{t("Nie udało się potwierdzić pakietów w spisie.", "Could not verify packages in inventory.")}</div>;
-  return missing.length ? <div>{t("W spisie brakuje pakietów do kontroli", "Check packages missing from inventory")}: <code>{missing.join(", ")}</code></div> : null;
+  if (!missing.length) return null;
+  const names = missing.join(" ");
+  return (
+    <div>
+      {t("W spisie brakuje pakietów do kontroli", "Check packages missing from inventory")}: <code>{missing.join(", ")}</code>.{" "}
+      {mode === "auto"
+        ? t("Dodaj je do profilu w ustawieniach, a agent je zainstaluje.", "Add them to the profile in the settings and the agent will install them.")
+        : <>
+          {t(`Tryb „${modeLabels[mode]}” nie pozwala panelowi ich zainstalować. Uruchom na urządzeniu:`,
+            `The dashboard cannot install them in “${modeLabels[mode]}” mode. Run on the device:`)}
+          <code className="apply-command">{isApt(device.platform) ? `sudo apt install ${names}` : `sudo pacman -S --needed ${names}`}</code>
+        </>}
+      {settings && <button className="link" onClick={settings}>{t("Otwórz ustawienia", "Open settings")}</button>}
+    </div>
+  );
 }
 
 export function DeviceSummary({
   device: d,
   fleet,
   load,
+  settings,
 }: {
   device: Device;
   fleet: Fleet;
   load: InventoryLoader;
+  settings?: () => void;
 }) {
   const profile = fleet.profiles.devices[d.name];
+  const empty = !managed(fleet.profiles, d.name, d.platform).size;
+  const outdated = outdatedAgentNote(d, profile.auto_update, fleet.server_version);
   const system = d.system;
   const agent = agentStatus(d, fleet.revision);
   const blocked = blockedInstalls(d);
@@ -117,9 +145,10 @@ export function DeviceSummary({
       <section className="box pad agent-status">
         <h2>{t("Stan agenta", "Agent status")} <span className={`pill ${agent.tone}`}>{agent.label}</span></h2>
         {agent.notes.map(note => <p key={note}>{note}</p>)}
-        {agent.checkTools && <ToolCheck key={`${d.name}:${d.last_seen}`} device={d} load={load} />}
+        {agent.checkTools && <ToolCheck key={`${d.name}:${d.last_seen}`} device={d} mode={profile.mode ?? "read_only"} load={load} settings={settings} />}
         {d.paired && !d.reported_mode && <p className="amber">{legacyWarning()}</p>}
         <p className={d.update_status === "blocked" || d.update_status === "failed" ? "amber" : ""}>{agentReport(d)}</p>
+        {outdated && <p className="amber">{outdated}</p>}
         <dl>
           <div><dt>{t("Ostatni raport", "Last report")}</dt><dd>{d.revision === null ? t("Brak raportu", "No report") : t(`Rewizja #${d.revision}`, `Revision #${d.revision}`)}</dd></div>
           <div><dt>{t("Tryb w profilu", "Profile mode")}</dt><dd>{modeLabels[profile.mode ?? "read_only"]}</dd></div>
@@ -128,8 +157,17 @@ export function DeviceSummary({
         {d.paired && <a href="#security">{t("Zobacz raporty bezpieczeństwa", "View security reports")} <ArrowRight /></a>}
       </section>
       <section className="box pad">
-        <h2>{t("Pakiety", "Packages")} <span className={`pill ${tone(d, fleet.revision)}`}>{status(d, fleet.revision)}</span></h2>
+        <h2>{t("Pakiety", "Packages")} {empty && fresh(d, fleet.revision)
+          ? <span className="pill muted">{t("Pusty profil", "Empty profile")}</span>
+          : <span className={`pill ${tone(d, fleet.revision)}`}>{status(d, fleet.revision)}</span>}</h2>
         {(isApt(d.platform) || d.platform === "windows") && <p>{upgradeLabel(d.platform)}</p>}
+        {empty && (
+          <p>
+            {t("Profil nie zawiera pakietów dla tego systemu. Przypisz grupę lub dodaj pakiety.",
+              "The profile has no packages for this system. Assign a group or add packages.")}{" "}
+            {settings && <button className="link" onClick={settings}>{t("Uzupełnij profil", "Set up the profile")}</button>}
+          </p>
+        )}
         {d.projected && (
           <p>
             {t(`Według ostatniego spisu · profil #${fleet.revision} bez potwierdzenia agenta`,
@@ -138,7 +176,7 @@ export function DeviceSummary({
         )}
         {!!d.missing.length && (
           <>
-            <p>{!current(d, fleet.revision)
+            <p>{!fresh(d, fleet.revision)
               ? t("Braki w starym raporcie", "Missing in the previous report")
               : t("Brakujące", "Missing")}:</p>
             <div className="chips">{d.missing.map(pkg => <code key={pkg} className="amber">{pkg}</code>)}</div>
@@ -194,12 +232,18 @@ function risks(d: Device) {
   if (vendorPatches(d)) return d.system.security?.status === "partial" ? d.system.security.patches.length : null;
   return d.system.vulnerable_packages ?? null;
 }
+/** Vendors report patches, Arch reports packages. Neither is a number of CVEs. */
+function riskLabel(d: Device, count: number) {
+  return vendorPatches(d)
+    ? t(`Poprawki bezpieczeństwa: ${count}`, `Security patches: ${count}`)
+    : t(`Podatne pakiety: ${count}`, `Vulnerable packages: ${count}`);
+}
 /** What needs action on a device, most serious first, with a link to where it is handled. */
 export function issues(d: Device, revision: number) {
   const id = encodeURIComponent(d.name);
   const found: { text: string; tone: string; href: string }[] = [];
   const risk = risks(d);
-  if (risk) found.push({ text: t(`Problemy bezpieczeństwa: ${risk}`, `Security issues: ${risk}`), tone: "danger", href: `#security/${id}` });
+  if (risk) found.push({ text: riskLabel(d, risk), tone: "danger", href: `#security/${id}` });
   const agent = agentStatus(d, revision);
   const href = `#device/${id}`;
   if (agent.tone !== "mint") {
@@ -207,7 +251,7 @@ export function issues(d: Device, revision: number) {
     found.push({ text: offline ? `${agent.label} · ${relative(d)}` : agent.label, tone: agent.tone,
       href: !offline && d.system?.security?.status === "disabled" ? `${href}/settings` : href });
   }
-  if (current(d, revision) && d.missing.length)
+  if (fresh(d, revision) && d.missing.length)
     found.push({ text: t(`Brakujące pakiety: ${d.missing.length}`, `Missing packages: ${d.missing.length}`), tone: "amber", href });
   else if (agent.tone === "mint" && tone(d, revision) !== "mint")
     found.push({ text: status(d, revision), tone: "muted", href });
@@ -268,10 +312,10 @@ export function Card({
   const { revision, profiles } = fleet;
   const profile = profiles.devices[d.name];
   const wanted = managed(profiles, d.name, d.platform);
-  const fresh = current(d, revision);
+  const known = fresh(d, revision);
   const reportedMissing = new Set(d.missing.map(packageKey));
   const missing = [...wanted].filter(name => reportedMissing.has(packageKey(name))).length;
-  const Badge = !fresh ? CircleHelp : missing ? CircleAlert : CircleCheck;
+  const Badge = !known ? CircleHelp : missing ? CircleAlert : CircleCheck;
   const agent = agentStatus(d, revision);
   const risk = risks(d);
   return (
@@ -286,6 +330,9 @@ export function Card({
           <small>
             {d.system?.os || (vendorPatches(d) ? upgradeLabel(d.platform) : "—")}
             {d.agent_version && ` · v${d.agent_version.replace(/^v/, "")}`}
+            {outdatedAgent(d.agent_version, fleet.server_version) && (
+              <span className="amber"> · {t("stary agent", "outdated agent")}</span>
+            )}
           </small>
         </span>
       </span>
@@ -300,7 +347,7 @@ export function Card({
       <span className="compliance">
         <span className={"flex " + tone(d, revision)}>
           <Badge />
-          {fresh
+          {known
             ? missing
               ? t(`Brakujące: ${missing} z ${wanted.size}`, `Missing: ${missing} of ${wanted.size}`)
               : wanted.size
@@ -308,10 +355,11 @@ export function Card({
                 : t("Pusty profil", "Empty profile")
             : status(d, revision)}
         </span>
-        {fresh && !!wanted.size && (
+        {!wanted.size && <small>{t("Przypisz grupę lub pakiety", "Assign a group or packages")}</small>}
+        {known && !!wanted.size && (
           <progress className={tone(d, revision)} aria-hidden="true" max={wanted.size} value={wanted.size - missing} />
         )}
-        {d.revision !== null && (d.projected || !fresh) && (
+        {d.revision !== null && (d.projected || !known) && (
           <small>
             {source(d)} #{d.revision}
           </small>
@@ -323,7 +371,7 @@ export function Card({
         {d.system?.pending_updates != null && <span>{t("Dostępne", "Available")}: {d.system.pending_updates}</span>}
         {risk !== null && (
           <small className={risk ? "danger" : ""}>
-            {vendorPatches(d) ? t("Bezpieczeństwa", "Security") : t("Podatne pakiety", "Vulnerable")}: {risk}
+            {riskLabel(d, risk)}
           </small>
         )}
       </span>
@@ -342,8 +390,8 @@ export function Reports({ fleet }: { fleet: Fleet }) {
       </div>
       <div className="events">
         {reports.map((d) => {
-          const fresh = current(d, fleet.revision);
-          const Icon = !fresh
+          const known = fresh(d, fleet.revision);
+          const Icon = !known
             ? CircleHelp
             : d.missing.length
               ? TriangleAlert
@@ -356,7 +404,7 @@ export function Reports({ fleet }: { fleet: Fleet }) {
               <div>
                 <strong>{d.name}</strong> ·{" "}
                 {d.projected && t("Według ostatniego spisu · ", "Based on the last inventory · ")}
-                {fresh && d.missing.length
+                {known && d.missing.length
                   ? t(`brakuje: ${d.missing.join(", ")}`, `missing: ${d.missing.join(", ")}`)
                   : status(d, fleet.revision)}
                 {d.revision !== null && t(` · Raport #${d.revision}`, ` · Report #${d.revision}`)}
@@ -463,9 +511,9 @@ export function Comparison({
           </div>
         </div>
         {selected.map((d) =>
-          d.projected || !current(d, revision) ? (
+          d.projected || !fresh(d, revision) ? (
             <p key={d.name} className="basis">
-              {d.name} · {d.projected ? source(d) : status(d, revision)}
+              {d.name} · {d.projected && fresh(d, revision) ? source(d) : status(d, revision)}
               {d.revision !== null && ` #${d.revision}`}
             </p>
           ) : null,
