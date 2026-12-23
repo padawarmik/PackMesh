@@ -111,6 +111,8 @@ export type Fleet = {
   server_version: string;
   rollout_key?: string | null;
   user: string;
+  // Display name from the identity provider, if it sends one.
+  user_name?: string | null;
   admin: boolean;
   operations: Operation[];
   revision: number;

@@ -134,13 +134,13 @@ session = cookie.split(";")[0]
 auth(url, flow, 401)
 auth(origin + pair, session, 403, "POST", {"Origin": origin})
 auth(origin + pair, session, 403, "POST", {"Origin": "https://other.invalid", "X-PackMesh": "1"})
-assert api(state, admin)["user"] == "test-admin"
+assert api(state, admin)["user"] == "test-admin" and api(state, admin)["user_name"] == "Test Admin"
 assert api(state, admin)["admin"]
 sync_request = pair.removesuffix("pair") + "sync"
 admin_session = session
 url, flow = begin("viewer")
 session = auth(url, flow)["Set-Cookie"].split(";")[0]
-assert not api(state, admin)["admin"]
+assert not api(state, admin)["admin"] and api(state, admin)["user_name"] is None
 with subscribe():
     for path, verb in [(profiles, "PUT"), (pair, "POST"), (pair.removesuffix("/pair"), "DELETE"),
                        (sync_request, "POST"), (pair.removesuffix("pair") + "remove", "POST")]:

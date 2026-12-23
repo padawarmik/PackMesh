@@ -271,7 +271,7 @@ async fn state(
         summaries.push(device);
     }
     Ok(Json(
-        json!({"server_version":env!("CARGO_PKG_VERSION"),"revision":revision,"profiles":profiles,"devices":summaries,"history":history,"operations":operations,"user":user.subject,"admin":user.admin,"rollout_key":f.rollout_public_key()}),
+        json!({"server_version":env!("CARGO_PKG_VERSION"),"revision":revision,"profiles":profiles,"devices":summaries,"history":history,"operations":operations,"user":user.subject,"user_name":user.name,"admin":user.admin,"rollout_key":f.rollout_public_key()}),
     ))
 }
 

@@ -290,7 +290,7 @@ Do not commit credentials. There is no automatic `.env` loading.
 All database commands require `DATABASE_URL`. `serve` also requires the public
 URL, OIDC client settings and one access policy, even without the frontend. Register the exact
 redirect URI `https://fleet.example.org/auth/callback` (substitute your origin).
-Enable authorization code flow with S256 PKCE, `openid` scope and RS256-signed
+Enable authorization code flow with S256 PKCE, `openid` and `profile` scopes and RS256-signed
 ID tokens. See [provider setup](docs/deployment.md#configure-openid-connect).
 
 Use a dedicated database. Run migrations with schema privileges. The runtime
