@@ -38,6 +38,7 @@ import {
 import { Attention, Card, Comparison, Reports, DeviceMeta, DeviceSummary, needsAttention, status } from "./Devices";
 import { Groups } from "./Groups";
 import { Operations } from "./Operations";
+import { Revisions } from "./Revisions";
 const brand = (
   <div className="brand">
     <img src="/favicon.svg" alt="" />
@@ -884,46 +885,13 @@ function Dashboard({
         )}
         {page === "history" && (
           <div className="history-grid">
-            <Operations operations={fleet.operations} />
-            <section className="box">
-              <div className="boxhead">
-                <h2>{t("Rewizje profili", "Profile revisions")}</h2>
-              </div>
-              {revision === 0 ? (
-                <p className="empty">
-                  {t("Brak opublikowanych rewizji.", "No published revisions.")}
-                </p>
-              ) : (
-                [...new Set([revision, ...history])]
-                  .sort((a, b) => b - a)
-                  .map((id) => (
-                    <div key={id} className="row group">
-                      <strong className="grow">
-                        {t("Rewizja #", "Revision #")}
-                        {id}
-                      </strong>
-                      {id === revision && (
-                        <span className="pill mint">{t("Aktualna", "Current")}</span>
-                      )}
-                      <button
-                        disabled={busy}
-                        onClick={() =>
-                          run(async () =>
-                            open({
-                              kind: "revision",
-                              id,
-                              profiles: await client.revision(id),
-                            }),
-                          )
-                        }
-                      >
-                        {t("Zobacz #", "View #")}
-                        {id}
-                      </button>
-                    </div>
-                  ))
-              )}
-            </section>
+            <Operations load={client.operations} devices={devices.map(d => d.name)} changed={fleet} />
+            <Revisions
+              revision={revision}
+              history={history}
+              busy={busy}
+              open={id => run(async () => open({ kind: "revision", id, profiles: await client.revision(id) }))}
+            />
             <Reports fleet={fleet} />
           </div>
         )}

@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
-import { TriangleAlert } from "lucide-react";
+import { Fragment, useEffect, useState } from "react";
+import { ChevronDown, ChevronRight, Download, TriangleAlert } from "lucide-react";
 import type { api } from "./api";
 import type { Fleet } from "./profiles";
-import { findings, levels } from "./findings";
+import { findings, groupRows, levels, toCsv, type Row } from "./findings";
 import { t } from "./i18n";
 import "./Security.css";
 
@@ -10,11 +10,24 @@ function deviceLink(name: string) {
   return <a key={name} href={`#device/${encodeURIComponent(name)}`}>{name}</a>;
 }
 
+function download(rows: Row[]) {
+  // The byte order mark lets Excel recognize UTF-8.
+  const url = URL.createObjectURL(new Blob(["\ufeff", toCsv(rows)], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `packmesh-security-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function Security({ fleet, client, device = "" }: { fleet: Fleet; client: ReturnType<typeof api>; device?: string }) {
   const [query, setQuery] = useState(device);
   const [level, setLevel] = useState("");
   const [result, setResult] = useState<Awaited<ReturnType<typeof findings>>>();
   const [retry, setRetry] = useState(0);
+  // Groups switched from their default state.
+  const [toggled, setToggled] = useState<string[]>([]);
+  const [showMinor, setShowMinor] = useState(false);
   const labels = [t("Krytyczny", "Critical"), t("Wysoki", "High"), t("Średni", "Medium"), t("Niski", "Low"), t("Nieznany", "Unknown")];
   const statuses = {
     partial: t("Niepełne pokrycie", "Partial coverage"),
@@ -57,14 +70,25 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
   const cves = new Set(rows.flatMap(r => r.cve ? [r.cve] : []));
   for (const patch of patches) for (const id of patch.cves ?? []) cves.add(id);
   const needle = query.trim().toLowerCase();
-  const all = [
+  const all: Row[] = [
     ...rows.map(r => ({ severity: r.severity, name: r.name, device: r.device, fixed: r.fixed,
-      cves: r.cve ? [r.cve] : [], tracked: true, source: `Arch · ${r.version}` })),
+      cves: r.cve ? [r.cve] : [], tracked: true, source: "Arch", version: r.version })),
     ...patches.map(p => ({ severity: p.severity, name: p.name, device: p.device, fixed: p.fixed,
       cves: p.cves ?? [], tracked: false, source: p.source })),
   ].sort((a, b) => levels.indexOf(a.severity) - levels.indexOf(b.severity));
   const visible = all.filter(r => (!level || r.severity === level) &&
     [r.name, r.device, r.source, ...r.cves].some(value => value.toLowerCase().includes(needle)));
+  const groups = groupRows(visible);
+  // Fold minor findings only while there is something more important to show.
+  const minor = level || groups.every(g => g.minor) ? [] : groups.filter(g => g.minor);
+  const shown = showMinor ? groups : groups.filter(g => !minor.includes(g));
+  // A search for a CVE must not leave its match hidden inside a group.
+  const isOpen = (key: string, rows: Row[]) =>
+    toggled.includes(key) !== (!!needle && rows.some(r => r.cves.some(id => id.toLowerCase().includes(needle))));
+  const fix = (r: Row) => r.fixed ? <code>{r.fixed}</code> : <span className="muted">{!r.tracked
+    ? t("Dostępna w Windows Update", "Available in Windows Update")
+    : r.cves.length ? t("Brak poprawki w trackerze", "No fix in the tracker") : t("Brak danych", "Unknown")}</span>;
+  const pill = (name: string) => <span className="pill" data-level={name}>{labels[levels.indexOf(name)]}</span>;
   const columns = [t("Poziom zagrożenia", "Severity"), "CVE", t("Pakiet / poprawka", "Package / patch"), t("Urządzenie", "Device"), t("Wersja z poprawką", "Fixed version")];
   const search = t("Szukaj CVE, KB, pakietu lub urządzenia", "Search CVE, KB, package or device");
   const severity = t("Poziom zagrożenia", "Severity");
@@ -89,26 +113,54 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
     <div className="box">
       <div className="boxhead">
         <h2>{t("Podatności i poprawki", "Vulnerabilities and patches")}</h2>
-        <input type="search" aria-label={search} placeholder={search} value={query} onChange={e => setQuery(e.target.value)} />
+        <input type="search" aria-label={search} placeholder={search} value={query} onChange={e => { setQuery(e.target.value); setToggled([]); }} />
         <select aria-label={severity} value={level} onChange={e => setLevel(e.target.value)}>
           <option value="">{t("Wszystkie poziomy", "All levels")}</option>
           {levels.map((s, i) => <option key={s} value={s}>{labels[i]}</option>)}
         </select>
+        <button className="outline" disabled={!result || !visible.length} onClick={() => download(visible)}>
+          <Download /> {t("Eksport CSV", "Export CSV")}
+        </button>
       </div>
       {!!visible.length && <div className="security-table"><table>
-        <thead><tr>{columns.map(name => <th key={name}>{name}</th>)}</tr></thead>
-        <tbody>{visible.map((r, i) => <tr key={i}>
-          <td data-label={columns[0]}><span className="pill" data-level={r.severity}>{labels[levels.indexOf(r.severity)]}</span></td>
-          <td data-label={columns[1]}><span>{!r.cves.length ? "—" : r.tracked
-            ? <a href={`https://security.archlinux.org/${encodeURIComponent(r.cves[0])}`} target="_blank" rel="noreferrer">{r.cves[0]}</a>
-            : r.cves.join(", ")}</span></td>
-          <td data-label={columns[2]}><span><strong>{r.name}</strong><small>{r.source}</small></span></td>
-          <td data-label={columns[3]}>{deviceLink(r.device)}</td>
-          <td data-label={columns[4]}>{r.fixed ? <code>{r.fixed}</code> : <span className="muted">{!r.tracked
-            ? t("Dostępna w Windows Update", "Available in Windows Update")
-            : r.cves.length ? t("Brak poprawki w trackerze", "No fix in the tracker") : t("Brak danych", "Unknown")}</span>}</td>
-        </tr>)}</tbody>
+        <thead><tr>{columns.map(name => <th key={name} scope="col">{name}</th>)}</tr></thead>
+        <tbody>{shown.map(g => {
+          const single = g.rows.length === 1;
+          const open = !single && isOpen(g.key, g.rows);
+          const fixes = g.rows.filter(r => r.fixed).length;
+          const versions = [...new Set(g.rows.flatMap(r => r.version ?? []))];
+          return <Fragment key={g.key}>
+            {!single && <tr className="security-group">
+              <td data-label={columns[0]}>{pill(g.severity)}</td>
+              <td data-label={columns[1]}>{g.cves} CVE</td>
+              <td data-label={columns[2]}><span>
+                <button className="link" aria-expanded={open}
+                  onClick={() => setToggled(toggled.includes(g.key) ? toggled.filter(k => k !== g.key) : [...toggled, g.key])}>
+                  {open ? <ChevronDown /> : <ChevronRight />}<strong>{g.name}</strong>
+                </button>
+                <small>{[g.source, versions.length === 1 && versions[0]].filter(Boolean).join(" · ")}</small>
+              </span></td>
+              <td data-label={columns[3]}><span>{g.devices.map((name, i) => <Fragment key={name}>{i > 0 && ", "}{deviceLink(name)}</Fragment>)}</span></td>
+              <td data-label={columns[4]}>{fixes || !g.rows.every(r => r.tracked && r.cves.length)
+                ? <span className="muted">{t(`Z podaną wersją: ${fixes} z ${g.rows.length}`, `With a version: ${fixes} of ${g.rows.length}`)}</span>
+                : fix(g.rows[0])}</td>
+            </tr>}
+            {(single || open) && g.rows.map((r, i) => <tr key={i} className={single ? undefined : "security-detail"}>
+              <td data-label={columns[0]}>{pill(r.severity)}</td>
+              <td data-label={columns[1]}><span>{!r.cves.length ? "—" : r.tracked
+                ? <a href={`https://security.archlinux.org/${encodeURIComponent(r.cves[0])}`} target="_blank" rel="noreferrer">{r.cves[0]}</a>
+                : r.cves.join(", ")}</span></td>
+              <td data-label={columns[2]}><span><strong>{r.name}</strong><small>{[r.source, r.version].filter(Boolean).join(" · ")}</small></span></td>
+              <td data-label={columns[3]}>{deviceLink(r.device)}</td>
+              <td data-label={columns[4]}>{fix(r)}</td>
+            </tr>)}
+          </Fragment>;
+        })}</tbody>
       </table></div>}
+      {!!minor.length && <button className="link security-minor" aria-expanded={showMinor} onClick={() => setShowMinor(!showMinor)}>
+        {showMinor ? <ChevronDown /> : <ChevronRight />}
+        {t(`Pakiety o niskim lub nieznanym poziomie bez poprawki: ${minor.length}`, `Low or unknown severity packages without a fix: ${minor.length}`)}
+      </button>}
       {!result ? <p role="status">{t("Pobieranie raportów…", "Loading reports…")}</p> : !visible.length &&
         <p role="status">{targets.length || patches.length ? t("Brak pasujących szczegółów.", "No matching details.") :
           !scanned.length ? t("Brak wyników skanowania.", "No scan results.") : t("Brak zgłoszonych problemów w sprawdzonym zakresie.", "No issues reported within the checked scope.")}</p>}

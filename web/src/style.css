@@ -326,6 +326,9 @@ dialog .actions { margin: 24px -24px -24px; bottom: -24px; padding-inline: 24px;
 /* History ────────────────────────────────────────────── */
 .history-grid { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: 18px; align-items: start; }
 .history-grid > :first-child { grid-row: span 2; }
+.operation-filters { padding: 0 20px 16px; }
+.operation-filters label { font-size: 13px; }
+section > .operation ~ .link { margin: 12px 20px; }
 .operation { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 13px 20px; border-top: 1px solid var(--line); font-size: 13px; }
 .operation small { display: block; margin-top: 2px; }
 .operation time { white-space: nowrap; }

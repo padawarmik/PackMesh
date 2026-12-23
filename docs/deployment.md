@@ -78,7 +78,8 @@ identity sequence.
 
 Upgrade the server before agents. Run migration 0009; if runtime and migration
 roles differ, grant the runtime role SELECT, INSERT and UPDATE on `operations`
-and USAGE on its identity sequence. History shows the latest 100 operations.
+and USAGE on its identity sequence. History loads 50
+operations at a time and leaves out successful scheduled syncs by default.
 The server keeps operation rows for audit and failure counts. Use one replica
 for session storage and SSE. Disable proxy buffering on `/v1/admin/events`.
 
