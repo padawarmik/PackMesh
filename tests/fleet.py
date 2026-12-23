@@ -1203,7 +1203,8 @@ assert published == private | {'groups': groups | {'agents': ['jq']}}, 'only the
 assert 'has changed' in tool(writer, 'update_profiles', revision=revision, patch={'groups': {'late': []}})
 revision = update['revision']
 assert tool(writer, 'update_profiles', revision=revision, patch={}) == {'revision': revision, 'changed': False}
-for patch, reason in [({'devices': {'laptop': None}}, 'revoke'), ({'devices': {'laptop': {'files': {'rc': 'x'}}}}, 'Managed files'),
+for patch, reason in [({'devices': {'laptop': None}}, 'revoke'), ({'devices': {'laptop': {'files': {'rc': 'private text'}}}}, 'Managed files'),
+                      ({'devices': {'laptop': {'local_files': ['other']}}}, 'Managed files'),
                       ({'devices': {'laptop': {'groups': ['ghost']}}}, 'unknown group'), ({'groups': {'agents': ['bad name']}}, 'invalid package'),
                       ({'maintenance': {'agents': group_window('02:00', '04:00', tz='Mars/Olympus')}}, 'Invalid')]:
     assert reason in tool(writer, 'update_profiles', revision=revision, patch=patch), patch
@@ -1215,12 +1216,15 @@ assert history[queued]['actor'] == 'mcp:writer'
 assert ('mcp:writer', f'publish #{revision}') in {(op['actor'], op['action']) for op in history.values()}
 assert {'issue token'} <= actions('kind=access')
 assert tool(writer, 'sync_device', device='ghost').startswith('Not found')
+assert tool(reader, 'list_operations', device='a\0') == 'Invalid device name.'
 
 listed = {row['name']: row for row in api(tokens, admin)}
 assert listed['writer']['last_used']
 api(f"{tokens}/{listed['writer']['id']}", admin, status=204, method='DELETE')
 api(f"{tokens}/{listed['writer']['id']}", admin, status=404, method='DELETE')
 rpc(writer, 'ping', 401)
+audited = {op['action'] for op in api(operations + '?kind=access', admin)}
+assert {f"{verb} token #{listed['writer']['id']} writer (write)" for verb in ['issue', 'revoke']} <= audited
 sql("UPDATE mcp_tokens SET expires_at=now() WHERE name='reader'")
 rpc(reader, 'ping', 401)
 print('MCP: token roles, isolation, expiry, hidden files, guarded updates and audit passed')

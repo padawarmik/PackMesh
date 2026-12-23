@@ -34,6 +34,12 @@ pub(super) struct NewToken {
     days: i32,
 }
 
+// Names can be reused after revocation, so history needs both the id and the name.
+fn audit(verb: &str, id: i64, name: &str, write: bool) -> String {
+    let access = if write { "write" } else { "read" };
+    format!("{verb} token #{id} {name} ({access})")
+}
+
 pub(super) async fn create(
     State(f): State<Fleet>,
     Extension(user): Extension<User>,
@@ -49,7 +55,7 @@ pub(super) async fn create(
          VALUES($1,$2,$3,$4,now()+make_interval(days=>$5))
          ON CONFLICT(name) DO NOTHING RETURNING id",
     )
-    .bind(new.name)
+    .bind(&new.name)
     .bind(digest(&token).as_slice())
     .bind(new.write)
     .bind(&user.subject)
@@ -58,7 +64,8 @@ pub(super) async fn create(
     .await
     .map_err(|e| db(e))?
     .ok_or(Status::CONFLICT)?;
-    operations::record(&mut tx, &user.subject, &format!("issue token #{id}"), None).await?;
+    let action = audit("issue", id, &new.name, new.write);
+    operations::record(&mut tx, &user.subject, &action, None).await?;
     tx.commit().await.map_err(|e| db(e))?;
     f.changes.send_replace(());
     Ok(Json(json!({"token":token})))
@@ -70,15 +77,15 @@ pub(super) async fn revoke(
     Path(id): Path<i64>,
 ) -> Api<Status> {
     let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
-    let deleted = sqlx::query("DELETE FROM mcp_tokens WHERE id=$1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| db(e))?;
-    if deleted.rows_affected() == 0 {
-        return Err(Status::NOT_FOUND);
-    }
-    operations::record(&mut tx, &user.subject, &format!("revoke token #{id}"), None).await?;
+    let (name, write): (String, bool) =
+        sqlx::query_as("DELETE FROM mcp_tokens WHERE id=$1 RETURNING name,write")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| db(e))?
+            .ok_or(Status::NOT_FOUND)?;
+    let action = audit("revoke", id, &name, write);
+    operations::record(&mut tx, &user.subject, &action, None).await?;
     tx.commit().await.map_err(|e| db(e))?;
     f.changes.send_replace(());
     Ok(Status::NO_CONTENT)
@@ -246,19 +253,14 @@ fn patched(before: &Value, patch: &Value) -> Result<Value, String> {
             "Removing {name:?} would revoke its access. Only an administrator can do that, in the dashboard."
         ));
     }
-    let files = |device: Option<&Value>| {
-        device
-            .and_then(|d| d.get("files"))
-            .filter(|files| *files != &json!({}))
-            .cloned()
-    };
-    if let Some(name) = new
+    // Refuse any mention: accepting an unchanged value would confirm a guessed text.
+    let edits = patch["devices"].as_object().unwrap_or(&empty);
+    if let Some((name, _)) = edits
         .iter()
-        .find(|(name, device)| files(Some(device)) != files(old.get(*name)))
-        .map(|(name, _)| name)
+        .find(|(_, d)| d.get("files").is_some() || d.get("local_files").is_some())
     {
         return Err(format!(
-            "Managed files of {name:?} can only be changed in the dashboard. Leave \"files\" out of the patch."
+            "Managed files of {name:?} can only be changed in the dashboard. Leave \"files\" and \"local_files\" out of the patch."
         ));
     }
     Profiles::parse(&after.to_string())?;
@@ -460,6 +462,13 @@ pub(super) async fn serve(State(f): State<Fleet>, h: HeaderMap, body: Bytes) -> 
             let outcome = match unknown {
                 None => Err("Arguments must be an object.".into()),
                 Some(Some(key)) => Err(format!("Unknown argument: {key}")),
+                Some(None)
+                    if args["device"]
+                        .as_str()
+                        .is_some_and(|name| !packmesh::valid_device(name)) =>
+                {
+                    Err("Invalid device name.".into())
+                }
                 Some(None) => call(&f, user, name, &args).await,
             };
             let (text, failed) = match outcome {
@@ -495,6 +504,8 @@ fn patches_merge_but_never_drop_devices_or_touch_files() {
         json!({"devices":{"laptop":null}}),
         json!({"devices":{"laptop":{"files":null}}}),
         json!({"devices":{"laptop":{"files":{"rc":"[hidden]"}}}}),
+        json!({"devices":{"laptop":{"files":{"rc":"private"}}}}),
+        json!({"devices":{"laptop":{"local_files":["other"]}}}),
         json!({"devices":{"lab":{"files":{"rc":"x"}}}}),
         json!({"devices":{"new":{"groups":[],"files":{"rc":"x"}}}}),
         json!({"groups":{"base":null}}),

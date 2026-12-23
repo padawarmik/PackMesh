@@ -78,7 +78,8 @@ the internal ClusterIP and the proxy-to-pod hop use HTTP on port 8080.
 
 Package history needs migration 0020. If runtime and migration roles differ,
 grant the runtime role SELECT and INSERT on `package_changes` and USAGE on its
-identity sequence.
+identity sequence. AI agent access needs migration 0022 and its
+[grants](mcp.md#security); `/healthz` fails without them.
 
 Upgrade the server before agents. Run migration 0009; if runtime and migration
 roles differ, grant the runtime role SELECT, INSERT and UPDATE on `operations`
