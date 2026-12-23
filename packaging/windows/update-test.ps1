@@ -98,6 +98,7 @@ foreach ($state in 'on', 'off') {
     Start-Sleep 2
     Check ((Get-Service PackMeshInstaller).Status -eq 'Running') "Service rejects the policy after $state"
 }
-& "$root\packmesh-installer.exe" panel-winget maybe 2>$null
-Check ($LASTEXITCODE -ne 0) 'Invalid consent accepted'
+# Windows PowerShell turns redirected native stderr into a terminating error.
+$invalid = Start-Process "$root\packmesh-installer.exe" -ArgumentList 'panel-winget', 'maybe' -Wait -PassThru -WindowStyle Hidden
+Check ($invalid.ExitCode -ne 0) 'Invalid consent accepted'
 Write-Host 'PASS panel consent'
