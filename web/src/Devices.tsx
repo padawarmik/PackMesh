@@ -175,8 +175,55 @@ function risks(d: Device) {
   if (vendorPatches(d)) return d.system.security?.status === "partial" ? d.system.security.patches.length : null;
   return d.system.vulnerable_packages ?? null;
 }
+/** What needs action on a device, most serious first, with a link to where it is handled. */
+export function issues(d: Device, revision: number) {
+  const id = encodeURIComponent(d.name);
+  const found: { text: string; tone: string; href: string }[] = [];
+  const risk = risks(d);
+  if (risk) found.push({ text: t(`Problemy bezpieczeństwa: ${risk}`, `Security issues: ${risk}`), tone: "danger", href: `#security/${id}` });
+  const agent = agentStatus(d, revision);
+  const href = `#device/${id}`;
+  if (agent.tone !== "mint") {
+    const offline = d.paired && d.connection === "offline";
+    found.push({ text: offline ? `${agent.label} · ${relative(d)}` : agent.label, tone: agent.tone, href });
+  }
+  if (current(d, revision) && d.missing.length)
+    found.push({ text: t(`Brakujące pakiety: ${d.missing.length}`, `Missing packages: ${d.missing.length}`), tone: "amber", href });
+  else if (agent.tone === "mint" && tone(d, revision) !== "mint")
+    found.push({ text: status(d, revision), tone: "muted", href });
+  return found;
+}
 export function needsAttention(d: Device, revision: number) {
-  return agentStatus(d, revision).tone !== "mint" || tone(d, revision) !== "mint" || !!risks(d);
+  return issues(d, revision).length > 0;
+}
+export function Attention({ fleet, showAll }: { fleet: Fleet; showAll: () => void }) {
+  const limit = 5;
+  const rank = ["danger", "amber", "muted"];
+  const list = fleet.devices
+    .map(d => ({ name: d.name, found: issues(d, fleet.revision) }))
+    .filter(d => d.found.length)
+    .sort((a, b) => rank.indexOf(a.found[0].tone) - rank.indexOf(b.found[0].tone));
+  if (!list.length) return null;
+  return (
+    <section className="box attention">
+      <div className="boxhead">
+        <h2>{t("Do zrobienia", "Needs action")}</h2>
+        {list.length > limit && (
+          <button className="link" onClick={showAll}>{t("Pokaż wszystkie", "Show all")} ({list.length})</button>
+        )}
+      </div>
+      <ul>
+        {list.slice(0, limit).map(({ name, found }) => (
+          <li key={name}>
+            <strong>{name}</strong>
+            <span>
+              {found.map(issue => <a key={issue.text} className={`pill ${issue.tone}`} href={issue.href}>{issue.text}</a>)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 export function DeviceMeta({ device: d }: { device: Device }) {
   return (
@@ -321,21 +368,21 @@ function Cell({ state }: { state: PackageState }) {
   );
 }
 export function Comparison({
+  device: first,
   fleet,
   edit,
 }: {
+  device: Device;
   fleet: Fleet;
   edit: (d: Device) => void;
 }) {
   const filters = [t("Różnice", "Differences"), t("Braki", "Missing packages"), t("Wszystkie", "All")];
   const { devices, revision, profiles } = fleet;
-  const [pair, setPair] = useState<string[]>([]);
+  const [peer, setPeer] = useState("");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState(0);
-  const first = devices.find((d) => d.name === pair[0]) ?? devices[0];
-  const second =
-    devices.find((d) => d.name === pair[1] && d !== first) ??
-    devices.find((d) => d !== first);
+  const others = devices.filter((d) => d.name !== first.name);
+  const second = others.find((d) => d.name === peer) ?? others[0];
   const selected = useMemo(
     () => (second ? [first, second] : [first]),
     [first, second],
@@ -372,34 +419,15 @@ export function Comparison({
         </div>
       </div>
       <section className="box">
-        {devices.length > 2 && (
-          <div className="row group">
-            {selected.map((d, i) => (
-              <select
-                key={i}
-                aria-label={t(`Urządzenie ${i + 1}`, `Device ${i + 1}`)}
-                value={d.name}
-                onChange={(e) =>
-                  setPair(
-                    selected.map((item, index) =>
-                      index === i ? e.target.value : item.name,
-                    ),
-                  )
-                }
-              >
-                {devices.map((item) => (
-                  <option disabled={selected[1 - i] === item} key={item.name}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            ))}
-          </div>
-        )}
         <div className="boxhead">
-          <h2>
-            {!second ? t("Pakiety w profilu", "Profile packages") : `${first.name} ↔ ${second.name}`}
-          </h2>
+          {second ? (
+            <label className="flex">
+              <h2>{t("Porównaj z", "Compare with")}</h2>
+              <select value={second.name} onChange={(e) => setPeer(e.target.value)}>
+                {others.map((d) => <option key={d.name}>{d.name}</option>)}
+              </select>
+            </label>
+          ) : <h2>{t("Pakiety w profilu", "Profile packages")}</h2>}
           <div className="tabs">
             {filters.map((label, i) => (
               <button

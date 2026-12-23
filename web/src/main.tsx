@@ -24,6 +24,7 @@ import {
   ShieldCheck,
   LayoutDashboard,
   Columns2,
+  Ellipsis,
   Layers,
   History,
   Download,
@@ -34,7 +35,7 @@ import {
   Plus,
   ListChecks,
 } from "lucide-react";
-import { Card, Comparison, Reports, DeviceMeta, DeviceSummary, needsAttention, status } from "./Devices";
+import { Attention, Card, Comparison, Reports, DeviceMeta, DeviceSummary, needsAttention, status } from "./Devices";
 import { Groups } from "./Groups";
 import { Operations } from "./Operations";
 const brand = (
@@ -236,9 +237,37 @@ function Modal({
     </dialog>
   );
 }
+/** Close on an outside click, on Escape, or once an item is chosen. */
+function Menu({ label, children }: { label: string; children: ReactNode }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    function close(event: Event) {
+      const menu = ref.current!;
+      if (!menu.open) return;
+      if (event instanceof KeyboardEvent) {
+        if (event.key !== "Escape") return;
+        menu.querySelector("summary")!.focus();
+      } else if (menu.querySelector("summary")!.contains(event.target as Node)) return;
+      menu.open = false;
+    }
+    document.addEventListener("click", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("click", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, []);
+  return (
+    <details className="menu" ref={ref}>
+      <summary><Ellipsis /> {label}</summary>
+      <div>{children}</div>
+    </details>
+  );
+}
+/** Second hash segment: "#device/NAME/TAB" or "#security/NAME". */
 function deviceName(hash: string) {
   try {
-    return decodeURIComponent(hash.slice("#device/".length));
+    return decodeURIComponent(hash.split("/")[1] ?? "");
   } catch {
     return undefined;
   }
@@ -257,7 +286,6 @@ function Dashboard({
 }) {
   const pages = [
     ["overview", t("Przegląd", "Overview"), LayoutDashboard, t("Urządzenia", "Devices")],
-    ["compare", t("Porównanie", "Compare"), Columns2, t("Porównanie pakietów", "Package comparison")],
     ["groups", t("Grupy", "Groups"), Layers, t("Grupy pakietów", "Package groups")],
     ["updates", t("Aktualizacje", "Updates"), Download],
     ["security", t("Bezpieczeństwo", "Security"), ShieldCheck],
@@ -265,7 +293,7 @@ function Dashboard({
   ] as const;
   const [fleet, setFleet] = useState(initial);
   const [hash, setHash] = useState(location.hash);
-  const current = pages.find(([id]) => hash === `#${id}`) ?? pages[0];
+  const current = pages.find(([id]) => hash.split("/")[0] === `#${id}`) ?? pages[0];
   const page = hash.startsWith("#device/") ? "device" : current[0];
   const from = window.history.state?.from;
   const device = page === "device" ? deviceName(hash) : undefined;
@@ -274,8 +302,6 @@ function Dashboard({
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
-  const [tab, setTab] = useState<"profile" | "inventory" | "changes">("profile");
-  const inventory = tab === "inventory";
   const [removal, setRemoval] = useState<{ id: number; pkg: string }>();
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState("All");
@@ -286,6 +312,22 @@ function Dashboard({
     setError("");
   }, [lang]);
   const { revision, devices, history, admin } = fleet;
+  const tabs = [
+    ["status", t("Stan", "Status")],
+    ["packages", t("Pakiety", "Packages")],
+    ["changes", t("Zmiany", "Changes")],
+    ...(admin ? [["settings", t("Ustawienia", "Settings")] as const] : []),
+  ] as const;
+  const view = hash.split("/")[2];
+  const tab = view === "compare" ? view : tabs.find(([id]) => id === view)?.[0] ?? "status";
+  function setTab(id: typeof tab) {
+    if (!selected) return;
+    setError("");
+    const next = `#device/${encodeURIComponent(selected.name)}${id === "status" ? "" : `/${id}`}`;
+    // Switching tabs keeps the history entry, so Back still leaves the device.
+    window.history.replaceState(window.history.state, "", next);
+    setHash(next);
+  }
   const [deferred, setDeferred] = useState(false);
   const [stale, setStale] = useState(false);
   useEffect(() => {
@@ -363,7 +405,6 @@ function Dashboard({
       ),
   );
   function open(next?: Panel) {
-    setTab("profile");
     setRemoval(undefined);
     setPanel(next);
     setDeferred(false);
@@ -552,10 +593,10 @@ function Dashboard({
                 onClick={() => from ? window.history.back() : location.replace("#overview")}
               >
                 <ArrowLeft />
-                {from === "#security"
+                {from?.startsWith("#security")
                   ? t("Wróć do bezpieczeństwa", "Back to security")
-                  : from === "#compare"
-                    ? t("Wróć do porównania", "Back to comparison")
+                  : from?.startsWith("#device/")
+                    ? `${t("Wróć do", "Back to")} ${deviceName(from)}`
                     : t("Wróć do przeglądu", "Back to overview")}
               </button>
             )}
@@ -563,12 +604,10 @@ function Dashboard({
               ? selected?.name ?? t("Nie znaleziono urządzenia", "Device not found")
               : current[3] ?? current[1]}</h1>
             {selected && <DeviceMeta device={selected} />}
-            {page === "compare" && (
-              <p>
-                {t(
-                  "Tylko pakiety zarządzane. Stan nieznany oznacza brak aktualnych danych.",
-                  "Managed packages only. Unknown means there is no current data.",
-                )}
+            {selected?.operation && selected.operation.action !== "remove" && (
+              <p aria-live="polite" className={selected.operation.finished_at && selected.operation.result !== "ok" ? "amber" : ""}>
+                {t("Synchronizacja #", "Sync #")}
+                {selected.operation.id} · {results[selected.operation.result]}
               </p>
             )}
           </div>
@@ -592,6 +631,98 @@ function Dashboard({
               </button>
             </div>
           )}
+          {selected && (
+            <div className="row device-actions">
+              {devices.length > 1 && (
+                <button className="outline" aria-pressed={tab === "compare"} onClick={() => setTab(tab === "compare" ? "status" : "compare")}>
+                  <Columns2 /> {t("Porównaj profil", "Compare profile")}
+                </button>
+              )}
+              {admin && (
+                <>
+                  <Menu label={t("Więcej", "More")}>
+                  {selected.paired && (
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      run(async () =>
+                        open({
+                          kind: "code",
+                          name: selected.name,
+                          ...(await client.pair(selected.name)),
+                        }),
+                      )
+                    }
+                  >
+                    {t("Wygeneruj kod", "Generate code")}
+                  </button>
+                  )}
+                  <button
+                    className="danger"
+                    disabled={busy}
+                    onClick={() => {
+                      if (
+                        confirm(
+                          t(
+                            `Cofnąć dostęp dla ${selected.name}? Profil pozostanie.`,
+                            `Revoke access for ${selected.name}? The profile will be kept.`,
+                          ),
+                        )
+                      )
+                        run(async () => {
+                          await client.revoke(selected.name);
+                          await finish(
+                            t(
+                              `Cofnięto dostęp dla ${selected.name}.`,
+                              `Access revoked for ${selected.name}.`,
+                            ),
+                          );
+                        });
+                    }}
+                  >
+                    {t("Cofnij dostęp", "Revoke access")}
+                  </button>
+                  </Menu>
+                  {selected.paired && (
+                    <button
+                      className="primary"
+                      disabled={
+                        busy || !!selected.operation &&
+                        !selected.operation.finished_at
+                      }
+                      onClick={() =>
+                        run(async () => {
+                          const id = await client.sync(selected.name);
+                          setNotice(
+                            t(`Synchronizacja #${id}.`, `Sync #${id}.`),
+                          );
+                        })
+                      }
+                    >
+                      {t("Synchronizuj teraz", "Sync now")}
+                    </button>
+                  )}
+                  {!selected.paired && (
+                  <button
+                    className="primary"
+                    disabled={busy}
+                    onClick={() =>
+                      run(async () =>
+                        open({
+                          kind: "code",
+                          name: selected.name,
+                          ...(await client.pair(selected.name)),
+                        }),
+                      )
+                    }
+                  >
+                    {t("Wygeneruj kod", "Generate code")}
+                  </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
           {admin && page === "groups" && (
             <button
               className="primary"
@@ -607,19 +738,12 @@ function Dashboard({
         {selected && (
           <fieldset className="device-page" disabled={busy} key={selected.name}>
             <div className="tabs device-tabs">
-              {([
-                ["profile", t("Profil", "Profile")],
-                ["inventory", t("Zainstalowane pakiety", "Installed packages")],
-                ["changes", t("Historia pakietów", "Package history")],
-              ] as const).map(([id, label]) => (
+              {tabs.map(([id, label]) => (
                 <button
                   key={id}
                   aria-pressed={tab === id}
                   className={tab === id ? "on" : ""}
-                  onClick={() => {
-                    setError("");
-                    setTab(id);
-                  }}
+                  onClick={() => setTab(id)}
                 >
                   {label}
                 </button>
@@ -630,16 +754,11 @@ function Dashboard({
                 {t("Odinstalowanie #", "Uninstall #")}{selected.operation.id} · {results[selected.operation.result]}
               </p>
             )}
-            {tab !== "profile" && <div className="box pad">
-            {inventory && !selected.paired && (
-              <p>
-                {t(
-                  "Najpierw sparuj urządzenie w zakładce Profil.",
-                  "Pair the device in the Profile tab first.",
-                )}
-              </p>
+            {(tab === "packages" || tab === "changes") && <div className="box pad">
+            {tab === "packages" && !selected.paired && (
+              <p>{t("Lista pojawi się po sparowaniu urządzenia.", "The list appears once the device is paired.")}</p>
             )}
-            {inventory && selected.paired && (
+            {tab === "packages" && selected.paired && (
               <Inventory
                 name={selected.name}
                 fleet={fleet}
@@ -665,94 +784,28 @@ function Dashboard({
               <Changes name={selected.name} seen={selected.last_seen} load={client.changes} />
             )}
             </div>}
-            <div className={admin ? "device-grid" : "device-grid viewer"} hidden={tab !== "profile"}>
-              <div className="device-side">
-              {admin && (
-                <div className="row device-actions">
-                  {selected.paired && (
-                    <button
-                      className="primary"
-                      disabled={
-                        !!selected.operation &&
-                        !selected.operation.finished_at
-                      }
-                      onClick={() =>
-                        run(async () => {
-                          const id = await client.sync(selected.name);
-                          setNotice(
-                            t(`Synchronizacja #${id}.`, `Sync #${id}.`),
-                          );
-                        })
-                      }
-                    >
-                      {t("Synchronizuj teraz", "Sync now")}
-                    </button>
-                  )}
-                  <button
-                    onClick={() =>
-                      run(async () =>
-                        open({
-                          kind: "code",
-                          name: selected.name,
-                          ...(await client.pair(selected.name)),
-                        }),
-                      )
-                    }
-                  >
-                    {t("Wygeneruj kod", "Generate code")}
-                  </button>
-                  <button
-                    className="danger"
-                    onClick={() => {
-                      if (
-                        confirm(
-                          t(
-                            `Cofnąć dostęp dla ${selected.name}? Profil pozostanie.`,
-                            `Revoke access for ${selected.name}? The profile will be kept.`,
-                          ),
-                        )
-                      )
-                        run(async () => {
-                          await client.revoke(selected.name);
-                          await finish(
-                            t(
-                              `Cofnięto dostęp dla ${selected.name}.`,
-                              `Access revoked for ${selected.name}.`,
-                            ),
-                          );
-                        });
-                    }}
-                  >
-                    {t("Cofnij dostęp", "Revoke access")}
-                  </button>
-                </div>
-              )}
-              <DeviceSummary device={selected} fleet={fleet} load={client.inventory} />
-              {selected.operation && selected.operation.action !== "remove" && (
-                <p role="status">
-                  {t("Synchronizacja #", "Sync #")}
-                  {selected.operation.id} ·{" "}
-                  {results[selected.operation.result]}
-                </p>
-              )}
-              </div>
-              {admin && (
-                <section className="box pad device-form">
-                  <ProfileForm
-                    key={revision}
-                    report={selected}
-                    search={client.catalog}
-                    panel={{ kind: "device", name: selected.name }}
-                    profiles={profiles}
-                    publish={publish}
-                  />
-                </section>
-              )}
-            </div>
+            {tab === "status" && <DeviceSummary device={selected} fleet={fleet} load={client.inventory} />}
+            {tab === "compare" && <Comparison device={selected} fleet={fleet} edit={edit} />}
+            {/* Stays mounted, so switching tabs never discards a draft. */}
+            {admin && (
+              <section className="box pad device-form" hidden={tab !== "settings"}>
+                <ProfileForm
+                  key={revision}
+                  report={selected}
+                  search={client.catalog}
+                  panel={{ kind: "device", name: selected.name }}
+                  profiles={profiles}
+                  publish={publish}
+                />
+              </section>
+            )}
           </fieldset>
         )}
-        {page === "security" && <Security fleet={fleet} client={client} />}
+        {page === "security" && <Security key={hash} device={deviceName(hash)} fleet={fleet} client={client} />}
         {page === "updates" && <Rollouts client={client} fleet={fleet} />}
+        {page === "overview" && filter === "All" && !search && (
+          <Attention fleet={fleet} showAll={() => setFilter("attention")} />
+        )}
         {page === "overview" && !!devices.length && (
           <div className="row controls">
             <div className="tabs" role="group" aria-label={t("Szybki filtr", "Quick filter")}>
@@ -795,7 +848,7 @@ function Dashboard({
             </select>
           </div>
         )}
-        {(page === "overview" || page === "compare") && !devices.length && (
+        {page === "overview" && !devices.length && (
           <section className="box empty">
             {t("Brak urządzeń.", "No devices.")}
           </section>
@@ -824,9 +877,6 @@ function Dashboard({
               </button>
             )}
           </div>
-        )}
-        {page === "compare" && !!devices.length && (
-          <Comparison fleet={fleet} edit={edit} />
         )}
         {page === "groups" && (
           <Groups profiles={profiles} admin={admin} busy={busy} edit={(name) => open({ kind: "group", name })} />

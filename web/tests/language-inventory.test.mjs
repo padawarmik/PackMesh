@@ -25,7 +25,7 @@ test("device comparison, inventory and catalog follow language changes without t
   for (const en of [true, false]) {
     setLanguage(en ? "en" : "pl");
     assert.deepEqual(preview.changes, [`Pakiet: aur:local → ${en ? "skipped" : "pominięto"}`]);
-    const comparison = render(Comparison, { fleet });
+    const comparison = render(Comparison, { fleet, device });
     assert.match(comparison, en ? /Differences/ : /Różnice/);
     assert.match(comparison, en ? />Missing</ : />Brak</);
     assert.match(comparison, />Pakiet</);

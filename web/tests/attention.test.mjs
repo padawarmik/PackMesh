@@ -9,7 +9,7 @@ test("the attention filter flags problems and leaves healthy devices out", async
     optimizeDeps: { noDiscovery: true },
   });
   t.after(() => server.close());
-  const { needsAttention } = await server.ssrLoadModule("/src/Devices.tsx");
+  const { issues, needsAttention } = await server.ssrLoadModule("/src/Devices.tsx");
   const system = { os: "Arch Linux", kernel: "7.3", kind: "desktop", packages: 10, pending_updates: 0, vulnerable_packages: 0 };
   const healthy = {
     name: "box", platform: "arch", paired: true, connection: "online", last_seen: 100, revision: 3,
@@ -25,4 +25,6 @@ test("the attention filter flags problems and leaves healthy devices out", async
   const apt = patches => ({ platform: "debian", system: { ...system, security: { source: "apt", status: "partial", patches } } });
   assert.equal(flagged(apt([])), false);
   assert.equal(flagged(apt([{ name: "libssl3t64", fixed: "3.5.4" }])), true);
+  const found = issues({ ...healthy, name: "a/b", missing: ["vim"], system: { ...system, vulnerable_packages: 2 } }, 3);
+  assert.deepEqual(found.map(i => [i.tone, i.href]), [["danger", "#security/a%2Fb"], ["amber", "#device/a%2Fb"]]);
 });

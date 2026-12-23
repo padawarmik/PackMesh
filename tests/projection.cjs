@@ -12,6 +12,7 @@ const assert = require("node:assert/strict");
     await page.locator('a[href="/auth/login"]').click();
     const laptop = page.locator(".card").filter({hasText: "laptop"});
     await laptop.click();
+    await page.getByRole("button", { name: "Ustawienia", exact: true }).click();
     await page.locator('[name=groups][value=media]').check();
     await page.getByRole("button", {name: "Opublikuj", exact: true}).click();
     await page.getByRole("button", {name: "Wróć do przeglądu"}).click();
