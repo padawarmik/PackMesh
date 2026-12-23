@@ -23,6 +23,11 @@ type Props = {
   report?: Device;
   publish: (draft: () => Profiles) => void;
 };
+const modeHints = {
+  get read_only() { return t("Tylko raporty", "Reports only"); },
+  get manual() { return t("Zmiany z terminala", "Changes from the terminal"); },
+  get auto() { return t("Zmiany bez pytania", "Unattended changes"); },
+};
 function PackageHint() {
   return (
     <p>
@@ -247,20 +252,24 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
             </>
           ) : (
             <>
-              <label className="mode">
-                {t("Tryb pracy", "Operating mode")}
-                <select
-                  name="mode"
-                  value={mode}
-                  onChange={(e) => setMode(e.target.value as Mode)}
-                >
-                  {Object.entries(modeLabels).map(([id, label]) => (
-                    <option key={id} value={id}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <h3>{t("Tryb pracy", "Operating mode")}</h3>
+              <div className="modes" role="radiogroup" aria-label={t("Tryb pracy", "Operating mode")}>
+                {Object.entries(modeLabels).map(([id, label]) => (
+                  <label key={id}>
+                    <input
+                      type="radio"
+                      name="mode"
+                      value={id}
+                      checked={mode === id}
+                      onChange={() => setMode(id as Mode)}
+                    />
+                    <span>
+                      <strong>{label}</strong>
+                      <small>{modeHints[id as Mode]}</small>
+                    </span>
+                  </label>
+                ))}
+              </div>
               {mode === "read_only" && (
                 <p>{t("Agent tylko raportuje stan pakietów i plików.", "The agent only reports package and file status.")}</p>
               )}
@@ -307,7 +316,7 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                   <p>{updateGuide()}</p>
                 </details>
               </>}
-              <strong>{t("Przypisane grupy", "Assigned groups")}</strong>
+              <h3>{t("Przypisane grupy", "Assigned groups")}</h3>
               {device && !device.groups.length && groups.length > 0 && (
                 <p>{t("Dopasowano z raportu:", "Matched from the report:")} {groups.join(", ")}. {t("Sprawdź wybór przed publikacją.", "Check the selection before publishing.")}</p>
               )}
@@ -325,6 +334,7 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                 ))}
                 {Object.keys(profiles.groups).length === 0 && t("Brak grup", "No groups")}
               </div>
+              <h3>{t("Pakiety tego urządzenia", "Packages for this device")}</h3>
               {apt && <p>{t("Wpisz nazwy APT bez prefiksu, np.", "Enter APT names without a prefix, for example")} <code>libc6:i386</code>.
                 {t(
                   " Mapowania ustawisz w edytorze JSON.",
@@ -353,7 +363,10 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                   />
                 </label>
               </div>
-              {device && <p>{t("Plan pakietów", "Package plan")} ({plan.length}): {plan.join(", ") || t("brak", "none")}</p>}
+              {device && <div className="plan">
+                <p>{t("Plan pakietów", "Package plan")} ({plan.length})</p>
+                <div className="chips">{plan.length ? plan.map(pkg => <code key={pkg}>{pkg}</code>) : <small>{t("brak", "none")}</small>}</div>
+              </div>}
               {device?.local_files?.length ? <p>{t("Lokalne pliki:", "Local files:")} {device.local_files.join(", ")}</p> : null}
               {device?.files && Object.keys(device.files).length > 0 && (
                 <p>

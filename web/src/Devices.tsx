@@ -8,7 +8,6 @@ import {
   Laptop,
   MonitorSmartphone,
   ChevronRight,
-  Layers,
   CircleCheck,
   CircleAlert,
   CircleHelp,
@@ -110,105 +109,82 @@ export function DeviceSummary({
   const profile = fleet.profiles.devices[d.name];
   const system = d.system;
   const agent = agentStatus(d, fleet.revision);
+  const reboot = system?.installed_kernel && system.kernel !== system.installed_kernel;
   return (
-    <>
-      <div className="summary">
-        <div>
-          <small>{t("Połączenie", "Connection")}</small>
-          {connectionLabels[d.connection]} · {seen(d)}
-        </div>
-        <div>
-          <small>{t("Ostatni raport", "Last report")}</small>
-          {d.revision === null ? t("Brak raportu", "No report") : t(`Rewizja #${d.revision}`, `Revision #${d.revision}`)}
-        </div>
-        <div>
-          <small>{t("Tryb w profilu", "Profile mode")}</small>
-          {modeLabels[profile.mode ?? "read_only"]}
-        </div>
-        <div>
-          <small>{t("Tryb zgłoszony", "Reported mode")}</small>
-          {d.reported_mode ? modeLabels[d.reported_mode] : t("Brak potwierdzenia", "Not confirmed")}
-        </div>
-      </div>
-      <section className="package-state agent-status">
-        <strong className={agent.tone}>{t("Stan agenta", "Agent status")} · {agent.label}</strong>
-        {agent.notes.map(note => <div key={note}>{note}</div>)}
+    <div className="device-summary">
+      <section className="box pad agent-status">
+        <h2>{t("Stan agenta", "Agent status")} <span className={`pill ${agent.tone}`}>{agent.label}</span></h2>
+        {agent.notes.map(note => <p key={note}>{note}</p>)}
         {agent.checkTools && <ToolCheck key={`${d.name}:${d.last_seen}`} device={d} load={load} />}
-        {d.paired && <a href="#security">{t("Zobacz raporty bezpieczeństwa", "View security reports")} →</a>}
+        {d.paired && !d.reported_mode && <p className="amber">{legacyWarning()}</p>}
+        <p className={d.update_status === "blocked" || d.update_status === "failed" ? "amber" : ""}>{agentReport(d)}</p>
+        <dl>
+          <div><dt>{t("Ostatni raport", "Last report")}</dt><dd>{d.revision === null ? t("Brak raportu", "No report") : t(`Rewizja #${d.revision}`, `Revision #${d.revision}`)}</dd></div>
+          <div><dt>{t("Tryb w profilu", "Profile mode")}</dt><dd>{modeLabels[profile.mode ?? "read_only"]}</dd></div>
+          <div><dt>{t("Tryb zgłoszony", "Reported mode")}</dt><dd>{d.reported_mode ? modeLabels[d.reported_mode] : t("Brak potwierdzenia", "Not confirmed")}</dd></div>
+        </dl>
+        {d.paired && <a href="#security">{t("Zobacz raporty bezpieczeństwa", "View security reports")} <ArrowRight /></a>}
       </section>
-      {d.paired && !d.reported_mode && <p className="amber">{legacyWarning()}</p>}
-      <div className="package-state">
-        <strong className={tone(d, fleet.revision)}>
-          {t("Pakiety", "Packages")} · {(isApt(d.platform) || d.platform === "windows") && `${upgradeLabel(d.platform)} · `}{status(d, fleet.revision)}
-        </strong>
+      <section className="box pad">
+        <h2>{t("Pakiety", "Packages")} <span className={`pill ${tone(d, fleet.revision)}`}>{status(d, fleet.revision)}</span></h2>
+        {(isApt(d.platform) || d.platform === "windows") && <p>{upgradeLabel(d.platform)}</p>}
         {d.projected && (
-          <div>
+          <p>
             {t(`Według ostatniego spisu · profil #${fleet.revision} bez potwierdzenia agenta`,
               `Based on the last inventory · profile #${fleet.revision} not confirmed by the agent`)}
-          </div>
+          </p>
         )}
         {!!d.missing.length && (
-          <div>
-            {!current(d, fleet.revision)
+          <>
+            <p>{!current(d, fleet.revision)
               ? t("Braki w starym raporcie", "Missing in the previous report")
-              : t("Brakujące", "Missing")}
-            : <code>{d.missing.join(", ")}</code>
-          </div>
+              : t("Brakujące", "Missing")}:</p>
+            <div className="chips">{d.missing.map(pkg => <code key={pkg} className="amber">{pkg}</code>)}</div>
+          </>
         )}
         {!!d.unmanaged && (
-          <div>{t("Zainstalowane jawnie poza profilem", "Explicitly installed outside the profile")}: {d.unmanaged}</div>
+          <p>{t("Zainstalowane jawnie poza profilem", "Explicitly installed outside the profile")}: {d.unmanaged}</p>
         )}
-        {d.flatpak_status && <p>{flatpakStatus[d.flatpak_status]}</p>}
-      </div>
-      {!fleet.admin && <Groups groups={profile.groups} />}
-      <p
-        className={
-          d.update_status === "blocked" || d.update_status === "failed"
-            ? "amber"
-            : ""
-        }
-      >
-        {agentReport(d)}
-      </p>
+        {d.flatpak_status && <p className="amber">{flatpakStatus[d.flatpak_status]}</p>}
+        {!fleet.admin && <Groups groups={profile.groups} />}
+      </section>
       {system && (
-        <details>
-          <summary>{system.os} · {t("System i pakiety", "System and packages")}</summary>
-          <div className="summary">
-            <div>
-              <small>Kernel</small>
-              {system.kernel}
-            </div>
-            <div>
-              <small>{t("Zainstalowany kernel", "Installed kernel")}</small>
-              {system.installed_kernel || "—"}
-            </div>
-            <div>
-              <small>{t("Pakiety", "Packages")}</small>
-              {system.packages ?? "—"}
-            </div>
-            <div>
-              <small>{t("Aktualizacje", "Updates")}{isApt(d.platform) && " APT"}</small>
-              {system.pending_updates ?? "—"}
-            </div>
-            {isApt(d.platform) || d.platform === "windows" ? (
-              <div>
-                <small>{t("Poprawki bezpieczeństwa", "Security patches")}</small>
-                {system.security?.status === "partial" ? system.security.patches.length : "—"}
-              </div>
+        <section className="box pad">
+          <h2>{t("System i pakiety", "System and packages")} {reboot && <span className="pill amber">{t("Wymagany restart", "Restart required")}</span>}</h2>
+          <dl>
+            <div><dt>System</dt><dd>{system.os}</dd></div>
+            <div><dt>Kernel</dt><dd>{system.kernel}</dd></div>
+            {reboot && <div><dt>{t("Zainstalowany kernel", "Installed kernel")}</dt><dd>{system.installed_kernel}</dd></div>}
+            <div><dt>{t("Zainstalowane", "Installed")}</dt><dd>{system.packages ?? "—"}</dd></div>
+            <div><dt>{t("Aktualizacje", "Updates")}{isApt(d.platform) && " APT"}</dt><dd>{system.pending_updates ?? "—"}</dd></div>
+            {vendorPatches(d) ? (
+              <div><dt>{t("Poprawki bezpieczeństwa", "Security patches")}</dt><dd>{system.security?.status === "partial" ? system.security.patches.length : "—"}</dd></div>
             ) : (
-              <div>
-                <small>{t("Pakiety z podatnościami", "Vulnerable packages")}</small>
-                {system.vulnerable_packages ?? "—"}
-              </div>
+              <div><dt>{t("Pakiety z podatnościami", "Vulnerable packages")}</dt><dd>{system.vulnerable_packages ?? "—"}</dd></div>
             )}
-          </div>
-        </details>
+          </dl>
+        </section>
       )}
-      {system?.installed_kernel &&
-        system.kernel !== system.installed_kernel && (
-          <p className="amber">{t("Wymagany restart", "Restart required")}</p>
-        )}
-    </>
+    </div>
+  );
+}
+const vendorPatches = (d: Device) => isApt(d.platform) || d.platform === "windows";
+/** Known security findings, or null when the device has no scan result. */
+function risks(d: Device) {
+  if (!d.paired || !d.system) return null;
+  if (vendorPatches(d)) return d.system.security?.status === "partial" ? d.system.security.patches.length : null;
+  return d.system.vulnerable_packages ?? null;
+}
+export function needsAttention(d: Device, revision: number) {
+  return agentStatus(d, revision).tone !== "mint" || tone(d, revision) !== "mint" || !!risks(d);
+}
+export function DeviceMeta({ device: d }: { device: Device }) {
+  return (
+    <p className="device-meta">
+      <span><span className={"dot " + (d.connection === "online" ? "mint" : "muted")} />{connectionLabels[d.connection]}</span>
+      <span title={seen(d)}>{relative(d)}</span>
+      {d.system?.os && <span><DeviceIcon device={d} /> {d.system.os}</span>}
+    </p>
   );
 }
 export function Card({
@@ -230,32 +206,28 @@ export function Card({
   const missing = [...wanted].filter(name => reportedMissing.has(packageKey(name))).length;
   const Badge = !fresh ? CircleHelp : missing ? CircleAlert : CircleCheck;
   const agent = agentStatus(d, revision);
+  const risk = risks(d);
   return (
     <button className="card" disabled={busy} onClick={onClick}>
       <span className="device">
         <span className="glyph">
           <DeviceIcon device={d} />
+          <span className={"dot " + (d.connection === "online" ? "mint" : "muted")} />
         </span>
         <span>
           <strong>{d.name}</strong>
           <small>
-            {d.system?.os || (isApt(d.platform) || d.platform === "windows" ? upgradeLabel(d.platform) : "—")}
+            {d.system?.os || (vendorPatches(d) ? upgradeLabel(d.platform) : "—")}
             {d.agent_version && ` · v${d.agent_version.replace(/^v/, "")}`}
           </small>
-          <small className={agent.tone}>Agent · {agent.label}</small>
         </span>
       </span>
       <span className="connection" title={seen(d)}>
-        <span
-          className={"dot " + (d.connection === "online" ? "mint" : "muted")}
-        />{" "}
-        {connectionLabels[d.connection]}
-        <small>{relative(d)}</small>
+        <span className={`pill ${agent.tone}`}>{agent.label}</span>
+        <small>{connectionLabels[d.connection]} · {relative(d)}</small>
       </span>
       <span className="assignment">
-        <span>
-          <Layers /> {modeLabels[profile.mode ?? "read_only"]}
-        </span>
+        <span>{modeLabels[profile.mode ?? "read_only"]}</span>
         <Groups groups={profile.groups} />
       </span>
       <span className="compliance">
@@ -269,12 +241,24 @@ export function Card({
                 : t("Pusty profil", "Empty profile")
             : status(d, revision)}
         </span>
-        {d.revision !== null && (
+        {fresh && !!wanted.size && (
+          <progress className={tone(d, revision)} aria-hidden="true" max={wanted.size} value={wanted.size - missing} />
+        )}
+        {d.revision !== null && (d.projected || !fresh) && (
           <small>
             {source(d)} #{d.revision}
           </small>
         )}
         {!!d.unmanaged && <small>{t("Poza profilem", "Outside profile")}: {d.unmanaged}</small>}
+      </span>
+      <span className="upkeep">
+        {d.system?.pending_updates == null && risk === null && <small>{t("Brak danych", "No data")}</small>}
+        {d.system?.pending_updates != null && <span>{t("Dostępne", "Available")}: {d.system.pending_updates}</span>}
+        {risk !== null && (
+          <small className={risk ? "danger" : ""}>
+            {vendorPatches(d) ? t("Bezpieczeństwa", "Security") : t("Podatne pakiety", "Vulnerable")}: {risk}
+          </small>
+        )}
       </span>
       <ChevronRight className="muted" />
     </button>

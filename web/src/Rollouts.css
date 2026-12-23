@@ -1,37 +1,36 @@
-.rollout-page {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
-  overflow-wrap: anywhere;
-}
-.rollout-page .box { padding: 18px; }
-.rollout-page p { margin: 10px 0 14px; color: var(--muted); }
-.rollout-page [role="alert"] { color: var(--amber); }
-.rollout-page [role="status"] { color: var(--mint); }
-.rollout-page legend { font-weight: 800; padding: 0 0 8px; }
-.rollout-page h3, .rollout-page select { margin-top: 18px; }
-.rollout-page select { width: 100%; }
+.rollout-page { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.rollout-page > :only-child { grid-column: 1 / -1; }
+.rollout-page .box { padding: 20px; }
+.rollout-page p { margin: 10px 0 14px; }
+.rollout-page legend { font-weight: 680; padding: 0 0 8px; }
+.rollout-page h3 { margin-top: 22px; }
+.rollout-page .box > select { width: 100%; margin-top: 14px; }
 .rollout-target {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.4fr);
+  grid-template-columns: auto minmax(0, 1.2fr) minmax(0, 1fr);
   align-items: center;
   gap: 4px 12px;
   padding: 12px 0;
   border-top: 1px solid var(--line);
+  font-size: 13px;
 }
+.rollout-target > span:last-child { text-align: right; }
 .rollout-target small { display: block; }
 .rollout-target:has(input:enabled) { cursor: pointer; }
+.rollout-target:has(input:disabled) > span:first-of-type { color: var(--muted); }
 .rollout-page form.row { align-items: end; }
 .rollout-page form > label { margin: 0; min-width: 0; }
-.rollout-page input[type="datetime-local"] {
-  display: block;
-  max-width: 100%;
-  padding: 9px;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+.waves, .waves ul { list-style: none; padding: 0; }
+.waves > li { position: relative; padding: 0 0 18px 24px; font-size: 13px; }
+.waves > li::before { content: ""; position: absolute; left: 0; top: 5px; width: 11px; height: 11px; border: 2px solid var(--muted); border-radius: 50%; }
+.waves > li.done::before { background: var(--mint); border-color: var(--mint); }
+.waves > li:not(:last-child)::after { content: ""; position: absolute; left: 5px; top: 20px; bottom: 0; width: 1px; background: var(--border); }
+.waves ul li { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 8px; }
+@media (max-width: 1180px) {
+  .rollout-page { grid-template-columns: minmax(0, 1fr); }
 }
-@media (max-width: 760px) {
+@media (max-width: 650px) {
+  .rollout-page .box { padding: 16px; }
   .rollout-target { grid-template-columns: auto minmax(0, 1fr); }
-  .rollout-target span:last-child { grid-column: 2; }
+  .rollout-target > span:last-child { grid-column: 2; text-align: left; }
 }

@@ -95,7 +95,7 @@ export function Security({ fleet, client }: { fleet: Fleet; client: ReturnType<t
         <caption>{t("Oczekujące poprawki bezpieczeństwa", "Pending security patches")}</caption>
         <thead><tr><th>{severity}</th><th>CVE</th><th>{t("Pakiet / poprawka", "Package / patch")}</th><th>{t("Urządzenie", "Device")}</th><th>{t("Wersja docelowa", "Target version")}</th></tr></thead>
         <tbody>{updates.map((p, i) => <tr key={i}>
-          <td><span data-level={p.severity}>{labels[levels.indexOf(p.severity)]}</span></td>
+          <td><span className="pill" data-level={p.severity}>{labels[levels.indexOf(p.severity)]}</span></td>
           <td>{p.cves?.join(", ") || "—"}</td>
           <td><span>{p.name}</span><br/><small>{p.source}</small></td>
           <td>{deviceLink(p.device)}</td><td><code>{p.fixed ?? "—"}</code></td>
@@ -106,7 +106,7 @@ export function Security({ fleet, client }: { fleet: Fleet; client: ReturnType<t
           <caption>{t("Podatności pakietów Arch", "Arch package vulnerabilities")}</caption>
           <thead><tr><th>{severity}</th><th>CVE</th><th>{t("Pakiet", "Package")}</th><th>{t("Urządzenie", "Device")}</th><th>{t("Wersja z poprawką", "Fixed version")}</th></tr></thead>
           <tbody>{visible.map((r, i) => <tr key={i}>
-            <td><span data-level={r.severity}>{labels[levels.indexOf(r.severity)]}</span></td>
+            <td><span className="pill" data-level={r.severity}>{labels[levels.indexOf(r.severity)]}</span></td>
             <td>{r.cve ? <a href={`https://security.archlinux.org/${encodeURIComponent(r.cve)}`} target="_blank" rel="noreferrer">{r.cve}</a> : t("Brak ID", "No ID")}</td>
             <td>{r.name} <code>{r.version}</code></td><td>{deviceLink(r.device)}</td>
             <td>{r.fixed ? <code>{r.fixed}</code> : t("Brak danych", "Unknown")}</td>

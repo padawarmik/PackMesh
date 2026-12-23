@@ -1,5 +1,5 @@
 import { windowsInstall } from "./windows-install.ts";
-import { language, setLanguage, t, locale } from "./i18n.ts";
+import { language, setLanguage, t } from "./i18n.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { api, Conflict } from "./api";
@@ -34,7 +34,9 @@ import {
   Plus,
   ListChecks,
 } from "lucide-react";
-import { Card, Comparison, Reports, DeviceSummary, status } from "./Devices";
+import { Card, Comparison, Reports, DeviceMeta, DeviceSummary, needsAttention, status } from "./Devices";
+import { Groups } from "./Groups";
+import { Operations } from "./Operations";
 const brand = (
   <div className="brand">
     <img src="/favicon.svg" alt="" />
@@ -101,8 +103,8 @@ function App() {
   return (
     <main className="login">
       <section className="box">
-        {picker}
         {brand}
+        {picker}
         <h1>{t("Panel administracyjny", "Admin dashboard")}</h1>
         {view === "pending" ? (
           <p role="status">{t("Sprawdzanie sesji…", "Checking session…")}</p>
@@ -352,7 +354,10 @@ function Dashboard({
     : fleet.operations.find(op => op.id === removal.id));
   const visible = devices.filter(
     (d) =>
-      (filter === "All" || status(d, revision) === filter) &&
+      (filter === "All" ||
+        (filter === "attention" ? needsAttention(d, revision)
+          : filter === "online" ? d.connection === "online"
+          : status(d, revision) === filter)) &&
       [d.name, ...profiles.devices[d.name].groups, ...d.missing].some((s) =>
         s.toLowerCase().includes(search.toLowerCase()),
       ),
@@ -488,19 +493,20 @@ function Dashboard({
   ));
   return (
     <div className="shell">
-      <header className="mast">
-        <div className="bar">
-          {brand}
+      <header className="side">
+        {brand}
+        <nav aria-label={t("Widoki", "Views")}>{nav}</nav>
+        <div className="side-foot">
+          <div className="identity" title={fleet.user}>
+            <strong>{fleet.user}</strong>
+            <small>{admin ? "Administrator" : t("Obserwator", "Viewer")}</small>
+          </div>
           <div className="server-version">
             {t("Serwer v", "Server v")}
             {fleet.server_version} · {t("Rewizja #", "Revision #")}
             {revision}
           </div>
-          <div className="identity" title={fleet.user}>
-            {fleet.user}{" "}
-            <small>{admin ? "Administrator" : t("Obserwator", "Viewer")}</small>
-          </div>
-          <div className="flex actionsBar">
+          <div className="actionsBar">
             {picker}
             {admin && (
               <button
@@ -535,7 +541,6 @@ function Dashboard({
             </button>
           </div>
         </div>
-        <nav aria-label={t("Widoki", "Views")}>{nav}</nav>
       </header>
       <main aria-busy={busy}>
         <div className="title">
@@ -557,12 +562,7 @@ function Dashboard({
             <h1>{page === "device"
               ? selected?.name ?? t("Nie znaleziono urządzenia", "Device not found")
               : current[3] ?? current[1]}</h1>
-            {page === "overview" && (
-              <p>
-                {t("Wszystkie:", "Total:")} {devices.length} · Online:{" "}
-                {devices.filter((d) => d.connection === "online").length}
-              </p>
-            )}
+            {selected && <DeviceMeta device={selected} />}
             {page === "compare" && (
               <p>
                 {t(
@@ -605,7 +605,7 @@ function Dashboard({
         </div>
         {!panel && feedback}
         {selected && (
-          <fieldset className="device-page box" disabled={busy} key={selected.name}>
+          <fieldset className="device-page" disabled={busy} key={selected.name}>
             <div className="tabs device-tabs">
               {([
                 ["profile", t("Profil", "Profile")],
@@ -630,6 +630,7 @@ function Dashboard({
                 {t("Odinstalowanie #", "Uninstall #")}{selected.operation.id} · {results[selected.operation.result]}
               </p>
             )}
+            {tab !== "profile" && <div className="box pad">
             {inventory && !selected.paired && (
               <p>
                 {t(
@@ -663,20 +664,14 @@ function Dashboard({
             {tab === "changes" && (
               <Changes name={selected.name} seen={selected.last_seen} load={client.changes} />
             )}
-            <div hidden={tab !== "profile"}>
-              <DeviceSummary device={selected} fleet={fleet} load={client.inventory} />
-              {selected.operation && selected.operation.action !== "remove" && (
-                <p role="status">
-                  {t("Synchronizacja #", "Sync #")}
-                  {selected.operation.id} ·{" "}
-                  {results[selected.operation.result]}
-                </p>
-              )}
+            </div>}
+            <div className={admin ? "device-grid" : "device-grid viewer"} hidden={tab !== "profile"}>
+              <div className="device-side">
               {admin && (
-                <div className="row">
+                <div className="row device-actions">
                   {selected.paired && (
                     <button
-                      className="outline"
+                      className="primary"
                       disabled={
                         !!selected.operation &&
                         !selected.operation.finished_at
@@ -732,16 +727,26 @@ function Dashboard({
                   </button>
                 </div>
               )}
-              {admin && <hr />}
+              <DeviceSummary device={selected} fleet={fleet} load={client.inventory} />
+              {selected.operation && selected.operation.action !== "remove" && (
+                <p role="status">
+                  {t("Synchronizacja #", "Sync #")}
+                  {selected.operation.id} ·{" "}
+                  {results[selected.operation.result]}
+                </p>
+              )}
+              </div>
               {admin && (
-                <ProfileForm
-                  key={revision}
-                  report={selected}
-                  search={client.catalog}
-                  panel={{ kind: "device", name: selected.name }}
-                  profiles={profiles}
-                  publish={publish}
-                />
+                <section className="box pad device-form">
+                  <ProfileForm
+                    key={revision}
+                    report={selected}
+                    search={client.catalog}
+                    panel={{ kind: "device", name: selected.name }}
+                    profiles={profiles}
+                    publish={publish}
+                  />
+                </section>
               )}
             </div>
           </fieldset>
@@ -750,6 +755,17 @@ function Dashboard({
         {page === "updates" && <Rollouts client={client} fleet={fleet} />}
         {page === "overview" && !!devices.length && (
           <div className="row controls">
+            <div className="tabs" role="group" aria-label={t("Szybki filtr", "Quick filter")}>
+              {([
+                ["All", t("Wszystkie", "All"), devices.length],
+                ["attention", t("Wymagają uwagi", "Need attention"), devices.filter((d) => needsAttention(d, revision)).length],
+                ["online", "Online", devices.filter((d) => d.connection === "online").length],
+              ] as const).map(([id, label, count]) => (
+                <button key={id} aria-pressed={filter === id} className={filter === id ? "on" : ""} onClick={() => setFilter(id)}>
+                  {label} <span>{count}</span>
+                </button>
+              ))}
+            </div>
             <div className="search">
               <Search />
               <input
@@ -765,7 +781,7 @@ function Dashboard({
             </div>
             <select
               aria-label={t("Stan urządzenia", "Device status")}
-              value={filter}
+              value={["attention", "online"].includes(filter) ? "All" : filter}
               onChange={(e) => setFilter(e.target.value)}
             >
               <option value="All">
@@ -788,9 +804,10 @@ function Dashboard({
           <div className="cards box">
             <div className="columns" aria-hidden="true">
               <span>{t("Urządzenie", "Device")}</span>
-              <span>{t("Połączenie", "Connection")}</span>
+              <span>{t("Stan agenta", "Agent status")}</span>
               <span>{t("Tryb i grupy", "Mode and groups")}</span>
               <span>{t("Pakiety w profilu", "Profile packages")}</span>
+              <span>{t("Aktualizacje", "Updates")}</span>
             </div>
             {visible.map((d) => (
               <Card
@@ -812,66 +829,11 @@ function Dashboard({
           <Comparison fleet={fleet} edit={edit} />
         )}
         {page === "groups" && (
-          <section className="box">
-            {Object.entries(profiles.groups).map(([name, packages]) => (
-              <div className="spread group" key={name}>
-                <div className="grow">
-                  <b>{name}</b>
-                  <code>
-                    {packages.join(" · ") || t("Brak pakietów", "No packages")}
-                  </code>
-                </div>
-                <span className="muted">
-                  {t("Urządzenia:", "Devices:")}{" "}
-                  {
-                    devices.filter((d) =>
-                      profiles.devices[d.name].groups.includes(name),
-                    ).length
-                  }
-                </span>
-                {admin && (
-                  <button
-                    className="outline"
-                    disabled={busy}
-                    onClick={() => open({ kind: "group", name })}
-                  >
-                    {t("Edytuj", "Edit")}
-                  </button>
-                )}
-              </div>
-            ))}
-            {!Object.keys(profiles.groups).length && (
-              <p className="empty">{t("Brak grup.", "No groups.")}</p>
-            )}
-          </section>
+          <Groups profiles={profiles} admin={admin} busy={busy} edit={(name) => open({ kind: "group", name })} />
         )}
         {page === "history" && (
-          <>
-            <Reports fleet={fleet} />
-            <section className="box">
-              <div className="boxhead">
-                <h2>{t("Ostatnie operacje", "Recent operations")}</h2>
-              </div>
-              {!fleet.operations.length && (
-                <p className="empty">{t("Brak operacji.", "No operations.")}</p>
-              )}
-              {fleet.operations.map((op) => (
-                <div key={op.id} className="group">
-                  <strong>
-                    #{op.id} · {op.device ?? t("Flota", "Fleet")} · {op.action}{" "}
-                    · {results[op.result]}
-                  </strong>
-                  <div>
-                    {op.actor} ·{" "}
-                    {new Date(op.requested_at).toLocaleString(locale())}
-                    {op.started_at &&
-                      ` · Start: ${new Date(op.started_at).toLocaleString(locale())}`}
-                    {op.finished_at &&
-                      ` · ${t("Koniec", "End")}: ${new Date(op.finished_at).toLocaleString(locale())}`}
-                  </div>
-                </div>
-              ))}
-            </section>
+          <div className="history-grid">
+            <Operations operations={fleet.operations} />
             <section className="box">
               <div className="boxhead">
                 <h2>{t("Rewizje profili", "Profile revisions")}</h2>
@@ -890,7 +852,7 @@ function Dashboard({
                         {id}
                       </strong>
                       {id === revision && (
-                        <span>{t("Aktualna", "Current")}</span>
+                        <span className="pill mint">{t("Aktualna", "Current")}</span>
                       )}
                       <button
                         disabled={busy}
@@ -911,7 +873,8 @@ function Dashboard({
                   ))
               )}
             </section>
-          </>
+            <Reports fleet={fleet} />
+          </div>
         )}
       </main>
       {panel && (
