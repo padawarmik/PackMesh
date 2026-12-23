@@ -6,6 +6,7 @@ export type Rollout = {
   waves: {wave: number; final: boolean; devices: {device: string; status: string; snapshot: number | null}[]}[];
 };
 export type RolloutSummary = Omit<Rollout, "waves"> & { count: number };
+export type McpToken = { id: number; name: string; write: boolean; expires_at: number; last_used: number | null };
 export type OperationFilter = { device?: string; kind?: string; status?: string; routine?: boolean };
 export class Conflict extends Error {}
 export function api(onUnauthorized?: () => void) {
@@ -62,6 +63,10 @@ export function api(onUnauthorized?: () => void) {
         if (value) query.set(key, String(value));
       return request<Operation[]>(`/v1/admin/operations?${query}`);
     },
+    mcpTokens: () => request<McpToken[]>("/v1/admin/mcp-tokens"),
+    createMcpToken: (body: { name: string; write: boolean; days: number }) =>
+      request<{ token: string }>("/v1/admin/mcp-tokens", "POST", body),
+    revokeMcpToken: (id: number) => request<void>(`/v1/admin/mcp-tokens/${id}`, "DELETE"),
     revision: (id: number) => request<Profiles>(`/v1/admin/revisions/${id}`),
     publish: (revision: number, profiles: Profiles) =>
       request<{ revision: number }>("/v1/admin/profiles", "PUT", {

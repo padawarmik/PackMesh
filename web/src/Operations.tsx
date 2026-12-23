@@ -15,6 +15,8 @@ function action(raw: string) {
     pair: t("Parowanie", "Pairing"),
     revoke: t("Cofnięcie dostępu", "Access revoked"),
     "issue code": t("Kod parowania", "Pairing code"),
+    "issue token": t("Token agenta AI", "AI agent token"),
+    "revoke token": t("Unieważnienie tokenu agenta AI", "AI agent token revoked"),
     "agent canary": t("Próbna aktualizacja agenta", "Agent canary update"),
   };
   return `${names[verb] ?? verb}${id ? ` #${id}` : ""}`;

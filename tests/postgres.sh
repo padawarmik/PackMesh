@@ -37,6 +37,7 @@ docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -c '
     GRANT SELECT, INSERT ON profile_revisions TO packmesh;
     GRANT SELECT, INSERT, UPDATE ON rollout_targets TO packmesh;
     GRANT SELECT, INSERT ON package_changes TO packmesh;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON mcp_tokens TO packmesh;
     GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO packmesh;
     GRANT SELECT, INSERT, UPDATE, DELETE ON device_access TO packmesh;' >/dev/null
 export DATABASE_URL="postgresql://packmesh@localhost/postgres?host=$work/socket&sslmode=disable"

@@ -1,6 +1,7 @@
 mod catalog;
 mod changes;
 mod maintenance;
+mod mcp;
 mod oidc;
 mod operations;
 mod rollouts;
@@ -809,7 +810,7 @@ async fn report(
     Ok(Status::NO_CONTENT)
 }
 async fn health(State(f): State<Fleet>) -> Api<Status> {
-    sqlx::query("SELECT device_access.platform, device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, device_access.removal_supported, device_access.installs, rollout_targets.wake_sent, operations.canary_version, operations.removal, operations.removal_revision, package_changes.new_version FROM device_access, profile_revisions, operations, rollout_targets, package_changes LIMIT 0")
+    sqlx::query("SELECT device_access.platform, device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, device_access.removal_supported, device_access.installs, rollout_targets.wake_sent, operations.canary_version, operations.removal, operations.removal_revision, package_changes.new_version, mcp_tokens.last_used FROM device_access, profile_revisions, operations, rollout_targets, package_changes, mcp_tokens LIMIT 0")
         .execute(&f.pool)
         .await
         .map_err(|e| db(e))?;
@@ -862,6 +863,8 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .route("/v1/admin/devices/{name}/changes", get(changes::list))
         .route("/v1/admin/devices/{name}/pair", post(issue))
         .route("/v1/admin/devices/{name}", delete(revoke))
+        .route("/v1/admin/mcp-tokens", get(mcp::tokens).post(mcp::create))
+        .route("/v1/admin/mcp-tokens/{id}", delete(mcp::revoke))
         .route("/auth/logout", post(oidc::logout))
         .route_layer(axum::middleware::from_fn_with_state(
             fleet.clone(),
@@ -872,6 +875,7 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .route("/v1/devices/{name}/claim", post(operations::claim))
         .route("/v1/devices/{name}/failure", post(operations::fail))
         .route("/healthz", get(health))
+        .route("/mcp", post(mcp::serve))
         .route("/auth/login", get(oidc::login))
         .route("/auth/callback", get(oidc::callback))
         .route("/v1/pair", post(pair))

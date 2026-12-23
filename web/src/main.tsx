@@ -21,6 +21,7 @@ import "./style.css";
 
 import {
   ArrowLeft,
+  Bot,
   ShieldCheck,
   LayoutDashboard,
   Columns2,
@@ -38,6 +39,7 @@ import {
 import { ago, Attention, Card, Comparison, Reports, DeviceMeta, DeviceSummary, needsAttention, status } from "./Devices";
 import { Groups } from "./Groups";
 import { CopyCommand } from "./CopyCommand";
+import { McpAccess } from "./McpAccess";
 import { Operations } from "./Operations";
 import { Revisions } from "./Revisions";
 const brand = (
@@ -51,6 +53,7 @@ type Panel =
   | { kind: "revision" | "conflict"; profiles: Profiles; id: number }
   | { kind: "code"; name: string; code: string }
   | { kind: "json" }
+  | { kind: "mcp" }
   | { kind: "bulk" };
 function message(e: unknown) {
   return e instanceof Error
@@ -564,6 +567,16 @@ function Dashboard({
             {picker}
             {admin && (
               <button
+                title={t("Agenci AI (MCP)", "AI agents (MCP)")}
+                aria-label={t("Agenci AI (MCP)", "AI agents (MCP)")}
+                disabled={busy}
+                onClick={() => open({ kind: "mcp" })}
+              >
+                <Bot />
+              </button>
+            )}
+            {admin && (
+              <button
                 title={t("Edytor JSON", "JSON editor")}
                 aria-label={t("Edytor JSON", "JSON editor")}
                 disabled={busy}
@@ -902,6 +915,7 @@ function Dashboard({
           close={() => open()}
         >
           <fieldset disabled={busy}>
+            {admin && panel.kind === "mcp" && <McpAccess client={client} />}
             {admin && panel.kind === "bulk" && (
               <BulkForm profiles={profiles} publish={publish} />
             )}

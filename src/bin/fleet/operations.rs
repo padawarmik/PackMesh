@@ -179,7 +179,13 @@ pub(super) async fn list(State(f): State<Fleet>, Query(q): Query<Filter>) -> Api
         Kind::Packages => &["remove"],
         Kind::Profiles => &["publish"],
         Kind::Rollouts => &["rollout"],
-        Kind::Access => &["pair", "revoke", "issue code"],
+        Kind::Access => &[
+            "pair",
+            "revoke",
+            "issue code",
+            "issue token",
+            "revoke token",
+        ],
         Kind::Agent => &["agent canary"],
     });
     const ACTIVE: &[&str] = &["queued", "running", "selected", "offered"];

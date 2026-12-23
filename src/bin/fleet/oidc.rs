@@ -366,6 +366,9 @@ pub(super) async fn callback(
 }
 
 impl Auth {
+    pub(super) fn own_origin(&self, origin: &header::HeaderValue) -> bool {
+        origin == self.origin.as_str()
+    }
     pub(super) fn session(&self, key: &[u8; 32]) -> Api<User> {
         self.sessions
             .0
