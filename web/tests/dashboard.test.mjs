@@ -30,6 +30,11 @@ test("platform-specific profile previews, JSON help and rollout controls", async
   const rollout = render(Rollouts, { fleet: { admin: true, devices: [report], profiles } });
   assert.match(rollout, /APT/);
   assert.doesNotMatch(rollout, /pacman/);
+  assert.match(rollout, /<details open="">.*Niedostępne teraz.*\(1\)/s);
+  const ready = { ...report, name: "ready", paired: true, maintenance: { starts: 1, ends: 9999999999 } };
+  const mixed = render(Rollouts, { fleet: { admin: true, devices: [report, ready],
+    profiles: { ...profiles, devices: { ...profiles.devices, ready: { groups: [], mode: "auto" } } } } });
+  assert.match(mixed, /<strong>ready<.*<details><summary>Niedostępne teraz.*<strong>box</s);
   const windows = { ...report, platform: "windows", paired: true, maintenance: { starts: 1, ends: 9999999999 } };
   const mapped = { ...profiles, mappings: { firefox: { windows: "winget:Mozilla.Firefox" } } };
   const { setLanguage } = await server.ssrLoadModule("/src/i18n.ts");

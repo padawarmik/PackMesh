@@ -10,7 +10,7 @@ const assert = require("node:assert/strict");
     await page.goto(process.argv[2]);
     await page.locator('a[href="/auth/login"]').click();
     await page.locator(".card").filter({ hasText: "laptop" }).click();
-    await page.getByText("Zainstalowane pakiety", { exact: true }).click();
+    await page.getByRole("button", { name: "Pakiety", exact: true }).click();
     const button = page.getByRole("button", { name: "Odinstaluj Vendor.App", exact: true });
     await button.waitFor();
     assert.equal(await page.getByRole("button", { name: /^Odinstaluj / }).count(), 1);

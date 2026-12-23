@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import {
   Conflict, rolloutBlock, rolloutPlan, type api, type Rollout, type RolloutSummary,
 } from "./api";
-import { upgradeLabel, modeLabels, type Fleet } from "./profiles";
+import { upgradeLabel, modeLabels, type Device, type Fleet } from "./profiles";
 import { t, locale } from "./i18n.ts";
 import "./Rollouts.css";
 
@@ -48,6 +48,34 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
     }
   }
 
+  // A selected device stays in the main list even if it becomes blocked.
+  const isBlocked = (d: Device) => !selected.includes(d.name) && !!rolloutBlock(d, fleet.profiles, now, fleet.rollout_key);
+  const ready = fleet.devices.filter(d => !isBlocked(d));
+  const blocked = fleet.devices.filter(isBlocked);
+  const target = (d: Device) => {
+    const index = selected.indexOf(d.name);
+    const block = rolloutBlock(d, fleet.profiles, now, fleet.rollout_key);
+    const mode = fleet.profiles.devices[d.name]?.mode;
+    const w = d.maintenance;
+    return (
+      <label className="rollout-target" key={d.name}>
+        <input type="checkbox" checked={index >= 0} disabled={!!block && index < 0}
+          onChange={(e) => {
+            setError("");
+            setSelected(e.target.checked ? [...selected, d.name] : selected.filter(n => n !== d.name));
+          }} />
+        <span><strong>{d.name}</strong> · {upgradeLabel(d.platform)} · {mode ? modeLabels[mode] : t("Brak trybu", "No mode set")}
+          {index >= 0 && <b className="mint"> · #{index + 1} · {t("fala", "wave")} {wave(index)}</b>}
+        </span>
+        <span>
+          {block && <small className="amber">{block}</small>}
+          {w && ("public_key" in w ? <small>{t("Termin z panelu", "Scheduled from the dashboard")}</small> : <small>{w.ends <= now ? t("Minione", "Past") : w.starts > now ? t("Przyszłe", "Upcoming") : t("Aktywne", "Active")} · {range(w)}</small>)}
+          {d.next_window && <small>{t("Okno grup", "Group window")}: {range({ starts: d.next_window[0], ends: d.next_window[1] })}</small>}
+        </span>
+      </label>
+    );
+  };
+
   return (
     <div className="rollout-page">
       {fleet.admin && <section className="box">
@@ -81,29 +109,11 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
         <fieldset disabled={busy}>
           <legend>{t("Urządzenia i sposób planowania", "Devices and scheduling")}</legend>
           {!fleet.devices.length && <p>{t("Brak urządzeń.", "No devices.")}</p>}
-          {fleet.devices.map((d) => {
-            const index = selected.indexOf(d.name);
-            const block = rolloutBlock(d, fleet.profiles, now, fleet.rollout_key);
-            const mode = fleet.profiles.devices[d.name]?.mode;
-            const w = d.maintenance;
-            return (
-              <label className="rollout-target" key={d.name}>
-                <input type="checkbox" checked={index >= 0} disabled={!!block && index < 0}
-                  onChange={(e) => {
-                    setError("");
-                    setSelected(e.target.checked ? [...selected, d.name] : selected.filter(n => n !== d.name));
-                  }} />
-                <span><strong>{d.name}</strong> · {upgradeLabel(d.platform)} · {mode ? modeLabels[mode] : t("Brak trybu", "No mode set")}
-                  {index >= 0 && <b className="mint"> · #{index + 1} · {t("fala", "wave")} {wave(index)}</b>}
-                </span>
-                <span>
-                  {block && <strong className="amber">{block}</strong>}
-                  {w && ("public_key" in w ? <small>{t("Termin z panelu", "Scheduled from the dashboard")}</small> : <small>{w.ends <= now ? t("Minione", "Past") : w.starts > now ? t("Przyszłe", "Upcoming") : t("Aktywne", "Active")} · {range(w)}</small>)}
-                  {d.next_window && <small>{t("Okno grup", "Group window")}: {range({ starts: d.next_window[0], ends: d.next_window[1] })}</small>}
-                </span>
-              </label>
-            );
-          })}
+          {ready.map(target)}
+          {!!blocked.length && <details open={!ready.length}>
+            <summary>{t("Niedostępne teraz", "Unavailable now")} ({blocked.length})</summary>
+            {blocked.map(target)}
+          </details>}
           {!!selected.length && <div className="row">
             <strong>{t("Kolejność:", "Order:")} {selected.join(" → ")}</strong>
             <button type="button" className="outline" onClick={() => { setSelected([]); setError(""); }}>
@@ -175,7 +185,7 @@ function History({ client }: { client: Client }) {
   }, [client, id, refresh]);
   return (
     <section className="box">
-      <div className="row">
+      <div className="spread">
         <h2>{t("Ostatnie aktualizacje", "Recent upgrades")}</h2>
         <button className="outline" onClick={() => setRefresh(n => n + 1)}>{t("Odśwież historię", "Refresh history")}</button>
       </div>
@@ -190,13 +200,13 @@ function History({ client }: { client: Client }) {
       {report && report.id === id && <>
         <h3>#{report.id} · {report.final ? t("Raport końcowy", "Final report") : t("Zaplanowano / w toku", "Scheduled / in progress")}</h3>
         <p>{range(report)}</p>
-        {report.waves.map(w => <div key={w.wave}>
+        <ol className="waves">{report.waves.map(w => <li key={w.wave} className={w.final ? "done" : ""}>
           <strong>{t("Fala", "Wave")} {w.wave} · {w.final ? t("zakończona", "completed") : t("otwarta", "open")}</strong>
           <ul>{w.devices.map(d => <li key={d.device}>
-            {d.device}: {statuses[d.status] ?? d.status}
-            {d.snapshot != null && ` · Snapper #${d.snapshot}`}
+            <span>{d.device}{d.snapshot != null && <small> · Snapper #{d.snapshot}</small>}</span>
+            <span className={`pill ${d.status === "success" ? "mint" : d.status === "failed" ? "danger" : d.status === "expired" ? "amber" : "muted"}`}>{statuses[d.status] ?? d.status}</span>
           </li>)}</ul>
-        </div>)}
+        </li>)}</ol>
       </>}
     </section>
   );

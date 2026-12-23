@@ -49,6 +49,7 @@ const [, , origin, home] = process.argv;
         assert.equal(await control.count(), viewer ? 0 : 1, control.toString());
       }
       if (!viewer) {
+        await page.getByRole("button", { name: "Ustawienia", exact: true }).click();
         const draft = page.locator("[name=include]");
         await draft.fill("nano");
         // A busy action reopens EventSource. Close this one after the first real
@@ -87,7 +88,11 @@ const [, , origin, home] = process.argv;
         );
         await reconnect;
         await page.getByText(/Synchronizacja #\d+ · Zakończono/).waitFor();
+        await page.getByRole("button", { name: "Stan", exact: true }).click();
+        await page.locator(".agent-status").waitFor();
+        await page.getByRole("button", { name: "Ustawienia", exact: true }).click();
         assert.equal(await draft.inputValue(), "nano");
+        await page.getByText("Więcej", { exact: true }).click();
         await page.getByText("Wygeneruj kod").click();
         await page.getByText("Windows x64 (PowerShell)", { exact: true }).click({ timeout: 3000 });
         await page.getByText("Windows wymaga zgodnego adresu HTTPS i identyfikatora urządzenia.", { exact: true }).waitFor({ timeout: 3000 });
