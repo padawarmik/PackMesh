@@ -35,5 +35,10 @@ test -x "$root/usr/bin/packmesh-setup"
 bash -n "$root/usr/bin/packmesh-setup"
 grep -q 'sudo group members' "$root/usr/bin/packmesh-setup"
 ldd "$root/usr/bin/packmesh-agent"
+# The desktop app loads its display libraries at run time, so servers need none.
+! ldd "$root/usr/bin/packmesh-gui" | grep -E 'not found|libGL|libwayland|libX11'
+[[ $("$root/usr/bin/packmesh-gui" --version) == "packmesh-gui $version" ]]
+test -s "$root/usr/share/applications/packmesh.desktop"
+test -s "$root/usr/share/icons/hicolor/scalable/apps/packmesh.svg"
 if "$root/usr/bin/packmesh-agent" invalid-command >"$root/log" 2>&1; then exit 1; fi
 grep -qi 'usage' "$root/log"

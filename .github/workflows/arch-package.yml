@@ -3,9 +3,9 @@ name: Arch package
 on:
   push:
     branches: [main]
-    paths: [packaging/arch/**, Cargo.toml, Cargo.lock, src/**, .github/workflows/arch-package.yml]
+    paths: [packaging/arch/**, Cargo.toml, Cargo.lock, src/**, agent-gui/**, .github/workflows/arch-package.yml]
   pull_request:
-    paths: [packaging/arch/**, Cargo.toml, Cargo.lock, src/**, .github/workflows/arch-package.yml]
+    paths: [packaging/arch/**, Cargo.toml, Cargo.lock, src/**, agent-gui/**, .github/workflows/arch-package.yml]
 
 jobs:
   build:
@@ -20,7 +20,8 @@ jobs:
         run: |
           set -euo pipefail
           cargo build --release --locked --bin packmesh-agent
-          cp target/release/packmesh-agent packaging/arch/
+          cargo build --release --locked --manifest-path agent-gui/Cargo.toml
+          cp target/release/packmesh-agent agent-gui/target/release/packmesh-gui packaging/arch/
           cd packaging/arch
           useradd -m builder
           chown -R builder: .

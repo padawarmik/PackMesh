@@ -733,7 +733,7 @@ fn scan_packages(desired: &Packages, file: Option<&String>) -> Result<Scan> {
     })
 }
 
-const USAGE: &str = "usage: packmesh-agent (interactive terminal) | packmesh-agent IP:PORT DEVICE [INVENTORY] | pair URL DEVICE | provision URL DEVICE | trust-rollouts URL DEVICE | sync URL DEVICE [--apply] | poll URL DEVICE";
+const USAGE: &str = "usage: packmesh-agent (interactive terminal) | packmesh-agent IP:PORT DEVICE [INVENTORY] | pair URL DEVICE | provision URL DEVICE | trust-rollouts URL DEVICE | sync URL DEVICE [--apply] | poll URL DEVICE | status | configure system|health|timer on|off";
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
@@ -752,6 +752,14 @@ async fn main() -> Result<()> {
         .build()?;
     if args.is_empty() {
         return cli::session(&client).await;
+    }
+    if args == ["status"] {
+        return cli::status_json(&client).await;
+    }
+    if let [action, key, value] = args.as_slice()
+        && action == "configure"
+    {
+        return cli::configure(key, value).await;
     }
     if args.first().is_some_and(|s| {
         matches!(

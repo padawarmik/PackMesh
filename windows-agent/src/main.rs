@@ -400,6 +400,10 @@ fn main() -> Result<()> {
         println!("{USAGE}");
         return Ok(());
     }
+    #[cfg(windows)]
+    if args == ["status"] {
+        return windows::status();
+    }
     let [cmd, url, device, flags @ ..] = args.as_slice() else {
         bail!(USAGE)
     };

@@ -23,6 +23,11 @@ pub(super) fn wait(child: &mut std::process::Child, timeout: std::time::Duration
 
 #[cfg(windows)]
 pub(super) fn query() -> Result<Vec<u8>> {
+    powershell(include_str!("pending.ps1"))
+}
+
+#[cfg(windows)]
+pub(super) fn powershell(script: &str) -> Result<Vec<u8>> {
     use std::{
         io::{Read, Seek},
         os::windows::ffi::OsStringExt,
@@ -44,7 +49,7 @@ pub(super) fn query() -> Result<Vec<u8>> {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            include_str!("pending.ps1"),
+            script,
         ])
         .stdout(output.try_clone()?)
         .spawn()?;

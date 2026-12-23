@@ -115,9 +115,67 @@ impl Store {
         Ok(())
     }
     pub fn load(&self) -> Result<Credential> {
-        let blob = fs::read(self.dir.join("credential.dpapi")).context("not paired")?;
-        Ok(serde_json::from_slice(&dpapi(&blob, false)?)?)
+        load(&self.dir)
     }
+}
+fn load(dir: &Path) -> Result<Credential> {
+    let blob = fs::read(dir.join("credential.dpapi")).context("not paired")?;
+    Ok(serde_json::from_slice(&dpapi(&blob, false)?)?)
+}
+
+// Read-only JSON for the desktop app. Takes no lock, reserves no work and never prints the token.
+pub(super) fn status() -> Result<()> {
+    let dir = directory("LOCALAPPDATA")?.join("PackMesh");
+    let (credential, problem) = match load(&dir) {
+        Ok(c) => {
+            let problem = match device_request(
+                client()?.get(format!("{}/v1/devices/{}/packages", c.base, c.device)),
+                &c.token,
+            )
+            .send()
+            {
+                Ok(r) => match r.status() {
+                    StatusCode::OK => None,
+                    StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Some("denied"),
+                    StatusCode::NOT_FOUND => Some("not_found"),
+                    _ => Some("server"),
+                },
+                Err(e) if e.is_timeout() => Some("timeout"),
+                Err(_) => Some("network"),
+            };
+            (Some(c), problem)
+        }
+        Err(_) if !dir.join("credential.dpapi").try_exists()? => (None, Some("unconfigured")),
+        Err(_) => (None, Some("unpaired")),
+    };
+    #[derive(Default, Deserialize)]
+    struct Task {
+        enabled: bool,
+        ran: Option<u64>,
+        ok: Option<bool>,
+    }
+    let task: Task = security::powershell(include_str!("task.ps1"))
+        .ok()
+        .and_then(|out| serde_json::from_slice(&out).ok())
+        .unwrap_or_default();
+    println!(
+        "{}",
+        json!({
+            "version": VERSION,
+            "platform": "windows",
+            "server": credential.as_ref().map_or("", |c| c.base.as_str()),
+            "device": credential.as_ref().map_or("", |c| c.device.as_str()),
+            "problem": problem,
+            "polling": task.enabled,
+            "configurable": false,
+            "report_system": env::var("PACKMESH_REPORT_SYSTEM").as_deref() != Ok("0"),
+            "report_health": true,
+            "missing_tools": [],
+            "last_run_ok": task.ok,
+            "last_run": task.ran,
+        })
+    );
+    Ok(())
 }
 fn registry(scan: &mut Inventory) -> Result<()> {
     const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";

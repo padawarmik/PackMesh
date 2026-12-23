@@ -13,7 +13,9 @@ old=0.1.0.r306acf1-1
 result=$(vercmp "$old" "$pkgver-$pkgrel")
 [[ $result -lt 0 ]] || { echo "vercmp $old $pkgver-$pkgrel = $result"; exit 1; }
 printf 'PASS version=%s pkgrel=%s vercmp(%s,%s-%s)=%s\n' "$version" "$pkgrel" "$old" "$pkgver" "$pkgrel" "$result"
+grep -qx "version = \"$version\"" "$root/agent-gui/Cargo.toml" || { echo 'agent-gui version mismatch'; exit 1; }
 cd "$root/packaging/arch"
+cmp packmesh.svg "$root/web/public/favicon.svg"
 grep -qx 'NoNewPrivileges=yes' packmesh-agent.service
 grep -qx 'SocketGroup=wheel' packmesh-install.socket
 grep -qx 'SocketMode=0660' packmesh-install.socket

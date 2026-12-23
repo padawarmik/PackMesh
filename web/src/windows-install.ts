@@ -1,6 +1,6 @@
 // Keep the release and its reviewed setup.ps1 digest together.
-const url = "https://github.com/padawarmik/PackMesh/releases/download/v0.12.0/install.ps1";
-const sha256 = "847b41449c164a498dba7afe69ad778cc6cee9d764cf41eb4d73a9b962c2878b";
+const url = "https://github.com/padawarmik/PackMesh/releases/download/v0.13.0/install.ps1";
+const sha256 = "dc5c018c182b08aab987e02aadfee7106d5a6f9b377969a4e75a2cadf6795a96";
 
 export function windowsInstall(origin: string, device: string) {
   // Match Check-Target before embedding arguments in either PowerShell process.
