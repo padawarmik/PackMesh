@@ -47,7 +47,7 @@ function Save-Release($Root, $Version) {
     $null = New-Item -ItemType Directory -Path $stage
     try {
         foreach ($file in 'packmesh-agent-x64.msi','packmesh-agent-x64.msi.rsa') {
-            Invoke-WebRequest -UseBasicParsing -TimeoutSec 300 -Uri "https://github.com/padawarmik/PackMesh/releases/download/$Version/$file" -OutFile "$stage\$file"
+            Invoke-WebRequest -UseBasicParsing -TimeoutSec 300 -Uri "https://github.com/padawarmik/PackMesh/releases/download/$version/$file" -OutFile "$stage\$file"
         }
         Confirm-Release $stage (Get-Pin) $Version
     } catch {
