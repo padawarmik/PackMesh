@@ -19,7 +19,8 @@
 .rollout-target:has(input:enabled) { cursor: pointer; }
 .rollout-target:has(input:disabled) > span:first-of-type { color: var(--muted); }
 .rollout-page form.row { align-items: end; }
-.rollout-page form > label { margin: 0; min-width: 0; }
+.rollout-page form :is(label, div) { min-width: 0; margin: 0; }
+.rollout-page form > div { flex: 1 1 200px; }
 .waves, .waves ul { list-style: none; padding: 0; }
 .waves > li { position: relative; padding: 0 0 18px 24px; font-size: 13px; }
 .waves > li::before { content: ""; position: absolute; left: 0; top: 5px; width: 11px; height: 11px; border: 2px solid var(--muted); border-radius: 50%; }

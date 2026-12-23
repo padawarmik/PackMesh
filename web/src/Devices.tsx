@@ -48,18 +48,17 @@ export function status(d: Device, rev: number) {
   if (!current(d, rev)) return t("Nieaktualny raport", "Outdated report");
   return d.missing.length ? t("Braki", "Missing packages") : t("Bez braków", "No missing packages");
 }
+const short = (seconds: number) =>
+  new Date(seconds * 1000).toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" });
 export function seen(d: Device) {
-  return d.last_seen === null
-    ? t("Nigdy", "Never")
-    : new Date(d.last_seen * 1000).toLocaleString(locale(), {
-        dateStyle: "short",
-        timeStyle: "short",
-      });
+  return d.last_seen === null ? t("Nigdy", "Never") : short(d.last_seen);
 }
 function relative(d: Device) {
-  if (d.last_seen === null) return t("Brak kontaktu", "No contact");
-  const minutes = Math.floor((Date.now() / 1000 - d.last_seen) / 60);
-  if (minutes < 0 || minutes >= 1440) return seen(d);
+  return d.last_seen === null ? t("Brak kontaktu", "No contact") : ago(d.last_seen);
+}
+export function ago(seconds: number) {
+  const minutes = Math.floor((Date.now() / 1000 - seconds) / 60);
+  if (minutes < 0 || minutes >= 1440) return short(seconds);
   if (!minutes) return t("Przed chwilą", "Just now");
   return minutes < 60
     ? t(`${minutes} min temu`, `${minutes} min ago`)
@@ -301,12 +300,10 @@ export function DeviceMeta({ device: d }: { device: Device }) {
 export function Card({
   device: d,
   fleet,
-  onClick,
   busy,
 }: {
   device: Device;
   fleet: Fleet;
-  onClick: () => void;
   busy: boolean;
 }) {
   const { revision, profiles } = fleet;
@@ -315,11 +312,13 @@ export function Card({
   const known = fresh(d, revision);
   const reportedMissing = new Set(d.missing.map(packageKey));
   const missing = [...wanted].filter(name => reportedMissing.has(packageKey(name))).length;
-  const Badge = !known ? CircleHelp : missing ? CircleAlert : CircleCheck;
+  const color = known && !wanted.size ? "muted" : tone(d, revision);
+  const Badge = !known ? CircleHelp : !wanted.size ? Minus : missing ? CircleAlert : CircleCheck;
   const agent = agentStatus(d, revision);
   const risk = risks(d);
   return (
-    <button className="card" disabled={busy} onClick={onClick}>
+    <a className="card" href={`#device/${encodeURIComponent(d.name)}`} aria-disabled={busy}
+      onClick={(e) => { if (busy) e.preventDefault(); }}>
       <span className="device">
         <span className="glyph">
           <DeviceIcon device={d} />
@@ -345,7 +344,7 @@ export function Card({
         <Groups groups={profile.groups} />
       </span>
       <span className="compliance">
-        <span className={"flex " + tone(d, revision)}>
+        <span className={"flex " + color}>
           <Badge />
           {known
             ? missing
@@ -376,7 +375,7 @@ export function Card({
         )}
       </span>
       <ChevronRight className="muted" />
-    </button>
+    </a>
   );
 }
 export function Reports({ fleet }: { fleet: Fleet }) {

@@ -271,7 +271,7 @@ async fn state(
         summaries.push(device);
     }
     Ok(Json(
-        json!({"server_version":env!("CARGO_PKG_VERSION"),"revision":revision,"profiles":profiles,"devices":summaries,"history":history,"operations":operations,"user":user.subject,"admin":user.admin,"rollout_key":f.rollout_public_key()}),
+        json!({"server_version":env!("CARGO_PKG_VERSION"),"revision":revision,"profiles":profiles,"devices":summaries,"history":history,"operations":operations,"user":user.subject,"user_name":user.name,"admin":user.admin,"rollout_key":f.rollout_public_key()}),
     ))
 }
 
@@ -854,6 +854,7 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .route("/v1/admin/devices/{name}/remove", post(operations::remove))
         .route("/v1/admin/events", get(events))
         .route("/v1/admin/state", get(state))
+        .route("/v1/admin/operations", get(operations::list))
         .route("/v1/admin/catalog", get(catalog::search))
         .route("/v1/admin/revisions/{id}", get(revision))
         .route("/v1/admin/profiles", put(save))

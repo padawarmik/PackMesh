@@ -176,14 +176,19 @@ input:is([type="checkbox"], [type="radio"]) { accent-color: var(--brand); width:
 .brand { font-size: 18px; font-weight: 760; letter-spacing: -0.6px; padding-inline: 8px; }
 .brand img { width: 32px; height: 32px; }
 nav { display: grid; gap: 3px; }
-nav button { justify-content: flex-start; gap: 12px; min-height: 42px; padding-inline: 12px; color: var(--muted); font-size: 14px; }
-nav button:hover { color: var(--fg); }
-nav button.active { background: color-mix(in srgb, var(--brand) 24%, transparent); color: #fff; }
-nav button.active svg { color: var(--accent); }
+nav a { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 8px 12px; border-radius: 9px; color: var(--muted); font-size: 14px; font-weight: 620; text-decoration: none; transition: background 0.15s, color 0.15s; }
+nav a:hover { background: #ffffff0d; color: var(--fg); }
+:is(nav a, .card)[aria-disabled="true"] { opacity: 0.5; cursor: wait; }
+nav a.active { background: color-mix(in srgb, var(--brand) 24%, transparent); color: #fff; }
+nav a.active svg { color: var(--accent); }
 nav b { margin-left: auto; font: 12px var(--mono); color: var(--muted); }
 .side-foot { margin-top: auto; padding: 14px 8px 0; border-top: 1px solid var(--line); }
-.identity { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account { display: flex; align-items: center; gap: 8px; }
+.account button { flex: none; margin-left: auto; width: 38px; padding: 0; color: var(--muted); }
+.account button:hover { color: var(--fg); }
+.identity { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .identity small { display: block; }
+.updated { color: var(--muted); font-size: 12px; margin-top: 2px; }
 .server-version { color: var(--muted); font-size: 12px; margin-top: 8px; }
 .actionsBar { display: flex; align-items: center; margin-top: 12px; }
 .actionsBar button { padding: 0; width: 38px; color: var(--muted); }
@@ -209,7 +214,7 @@ main { width: 100%; max-width: 1240px; margin-inline: auto; padding: 38px clamp(
   padding: 16px 20px;
 }
 .columns { color: var(--muted); font-size: 12px; padding-block: 11px; }
-.card { width: 100%; text-align: left; border-top: 1px solid var(--line); border-radius: 0; font-weight: 510; }
+.card { color: var(--fg); font-size: 13px; text-decoration: none; border-top: 1px solid var(--line); transition: background 0.15s; }
 .card > * { min-width: 0; }
 .card:hover { background: #ffffff08; }
 .card:focus-visible { outline-offset: -3px; }
@@ -326,6 +331,9 @@ dialog .actions { margin: 24px -24px -24px; bottom: -24px; padding-inline: 24px;
 /* History ────────────────────────────────────────────── */
 .history-grid { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: 18px; align-items: start; }
 .history-grid > :first-child { grid-row: span 2; }
+.operation-filters { padding: 0 20px 16px; }
+.operation-filters label { font-size: 13px; }
+section > .operation ~ .link { margin: 12px 20px; }
 .operation { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 13px 20px; border-top: 1px solid var(--line); font-size: 13px; }
 .operation small { display: block; margin-top: 2px; }
 .operation time { white-space: nowrap; }
@@ -374,10 +382,10 @@ dialog .actions { margin: 24px -24px -24px; bottom: -24px; padding-inline: 24px;
   .side { position: static; height: auto; flex-direction: row; align-items: center; gap: 10px; padding: 10px 14px; border-right: 0; border-bottom: 1px solid var(--line); }
   .side .brand { padding: 0; font-size: 16px; }
   .side .brand img { width: 28px; height: 28px; }
-  .side-foot { margin: 0 0 0 auto; padding: 0; border: 0; }
-  .side .identity, .side .server-version { display: none; }
+  .side-foot { display: flex; flex-direction: row-reverse; gap: 14px; margin: 0 0 0 auto; padding: 0; border: 0; }
+  .side .identity, .side .server-version, .side .updated { display: none; }
   .actionsBar { margin: 0; }
-  .actionsBar button { min-height: 44px; }
+  :is(.actionsBar, .account) button { min-height: 44px; }
   nav {
     position: fixed;
     z-index: 5;
@@ -388,8 +396,8 @@ dialog .actions { margin: 24px -24px -24px; bottom: -24px; padding-inline: 24px;
     background: var(--side);
     border-top: 1px solid var(--line);
   }
-  nav button { flex: 1 1 auto; min-width: 0; min-height: 50px; flex-direction: column; justify-content: center; gap: 3px; padding: 4px 2px; font-size: 10.5px; letter-spacing: -0.2px; white-space: nowrap; }
-  nav button svg { width: 20px; height: 20px; }
+  nav a { flex: 1 1 auto; min-width: 0; min-height: 50px; flex-direction: column; justify-content: center; gap: 3px; padding: 4px 2px; font-size: 10.5px; letter-spacing: -0.2px; white-space: nowrap; }
+  nav a svg { width: 20px; height: 20px; }
   nav b { display: none; }
   main { padding-top: 24px; padding-bottom: 32px; }
   h1 { font-size: 25px; }
@@ -422,6 +430,9 @@ dialog .actions { margin: 24px -24px -24px; bottom: -24px; padding-inline: 24px;
   .operation { grid-template-columns: auto minmax(0, 1fr) auto; padding-inline: 16px; }
   .operation time { grid-column: 2 / -1; }
   .installed-row { padding-inline: 10px; }
+}
+@media (max-width: 360px) {
+  .side .brand span { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, ::backdrop { animation: none !important; transition: none !important; }
