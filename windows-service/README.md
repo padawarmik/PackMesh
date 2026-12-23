@@ -23,6 +23,8 @@ Keep the service directory, executable, policy, their ancestors and the entire p
 * Install: `winget:Vendor.App\n` or `choco:git.install\n` (unchanged, no version).
 * Remove: `remove winget:Vendor.App 1.2.3\n` or `remove choco:vlc 1.0\n`. The installed version must match `[A-Za-z0-9][A-Za-z0-9._+-]{0,255}` and cannot be `Unknown` or `all` in any case.
 
+* Update PackMesh: `update 0.13.2\n`. Needs no policy entry, so any process running as the approved SID can request it. Only a newer stable version with a valid release signature is installed. `OK` means the signed MSI is staged and the updater has started. See [agent updates](../packaging/windows/README.md#agent-updates-0131).
+
 Read `OK\n` or `ERROR\n` and close. A busy service may refuse connection. The request deadline is 5 seconds; the package manager has 14 minutes. The service allows 2 seconds to drain the reply. A timeout or disconnect does **not** guarantee rollback; stopping the direct child cannot reliably stop independent installers or OS deployment jobs. Recheck inventory before retrying.
 
 * Install a trusted, current `Microsoft.WinGet.Client` for all users under `C:\Program Files\WindowsPowerShell\Modules`, with WinGet provisioned for SYSTEM. The service uses Windows PowerShell without profiles, an absolute module manifest (highest numeric version), exact ID, `winget` source, machine scope and silent mode. Approving a package authorizes acceptance of package and source agreements. Administrators must maintain the trusted `winget` source for SYSTEM.

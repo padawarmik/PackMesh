@@ -180,7 +180,7 @@ pub(super) async fn claim(
     .bind(bearer(&h)?.as_slice())
     .bind(INTERVAL)
     .bind(p.agent_version.as_deref())
-    .bind(updates::TARGET)
+    .bind(updates::canary(requested_platform(&h)?))
     .fetch_optional(&mut *tx)
     .await
     .map_err(|e| db(e))?
@@ -378,7 +378,7 @@ pub(super) async fn fail(
         return Err(INVALID);
     }
     if finish(&mut tx, &name, r.operation_id, &r.reason).await? {
-        updates::observe(&mut tx, &name, None, None, true).await?;
+        updates::observe(&mut tx, &name, requested_platform(&h)?, None, None, true).await?;
     }
     tx.commit().await.map_err(|e| db(e))?;
     f.changes.send_replace(());

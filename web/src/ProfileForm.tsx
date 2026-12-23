@@ -351,9 +351,7 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                 ) : (
                   <p>{t("Wpisz identyfikator urządzenia, aby zobaczyć polecenie.", "Enter a device ID to see the command.")}</p>
                 ))}
-              {windows ? (
-                <p>{t("W systemie Windows aktualizuj agenta PackMesh ręcznie.", "On Windows, update the PackMesh agent manually.")}</p>
-              ) : apt ? (
+              {apt ? (
                 <p>{t("Na Debianie i Ubuntu agenta PackMesh aktualizuj ręcznie.", "On Debian and Ubuntu, update the PackMesh agent manually.")}</p>
               ) : <>
                 <label>
@@ -370,6 +368,10 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                     "This also applies in read-only mode. It does not change package installation permissions.",
                   )}
                 </p>
+                {windows && <p>{t(
+                  "Wymaga agenta 0.13.1 lub nowszego. Aktualizacja zamyka okno i ikonę PackMesh. Ikona wróci po ponownym zalogowaniu.",
+                  "Requires agent 0.13.1 or later. An update closes the PackMesh window and tray icon. The icon returns at the next sign-in.",
+                )}</p>}
                 <details>
                   <summary>{t("Jak przebiega aktualizacja agenta?", "How do agent updates work?")}</summary>
                   <p>{updateGuide()}</p>

@@ -39,75 +39,114 @@ $r = Microsoft.WinGet.Client\Uninstall-WinGetPackage -PSCatalogPackage $pkg -Mod
 if ($r.Status -ne 'Ok' -or $r.Id -cne $env:PACKMESH_ID) { exit 1 }
 exit 0";
 
+// The installer script and the service share one signing key and one verified update path.
+const SETUP: &str = include_str!("../../packaging/windows/setup.ps1");
+const ROOT: &str = r"C:\Program Files\PackMesh";
+const PREPARE: &str = "Save-Release $root $version";
+const UPDATE: &str = "Update-Release $root (Get-Pin) $version";
+const RESUME: &str = "Resume-Polling $root";
+
+fn setup_script(action: &str) -> String {
+    let start = SETUP.find("function ").expect("setup functions");
+    let end = SETUP
+        .find("# End of shared functions.")
+        .expect("setup marker");
+    format!(
+        "$ErrorActionPreference = 'Stop'\n$ProgressPreference = 'SilentlyContinue'\n{}\n$root = '{ROOT}'\n$version = 'v' + $env:PACKMESH_VERSION\n{action}\nexit 0",
+        &SETUP[start..end]
+    )
+}
+
+fn newer(version: &str) -> bool {
+    let parse = |v: &str| -> Option<[u32; 3]> {
+        v.split('.')
+            .map(|part| part.parse().ok().filter(|n: &u32| n.to_string() == part))
+            .collect::<Option<Vec<_>>>()?
+            .try_into()
+            .ok()
+    };
+    parse(version).is_some_and(|v| Some(v) > parse(env!("CARGO_PKG_VERSION")))
+}
+
+fn powershell(script: &str) -> Command {
+    let mut cmd = isolated(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+    cmd.args([
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        script,
+    ]);
+    cmd
+}
+
 #[derive(Debug, PartialEq)]
 struct Request<'a> {
     package: Package<'a>,
     removal_version: Option<&'a str>,
 }
 
+fn isolated(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    // Only the SCM's LocalSystem profile, not an interactive user's environment.
+    cmd.env_clear()
+        .current_dir(r"C:\Windows\System32")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    for name in [
+        "SystemRoot",
+        "SystemDrive",
+        "windir",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+        "ProgramData",
+        "ALLUSERSPROFILE",
+        "CommonProgramFiles",
+        "CommonProgramFiles(x86)",
+        "CommonProgramW6432",
+        "COMPUTERNAME",
+        "USERNAME",
+        "USERDOMAIN",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "TEMP",
+        "TMP",
+        "PROCESSOR_ARCHITECTURE",
+        "NUMBER_OF_PROCESSORS",
+        "OS",
+        "PUBLIC",
+    ] {
+        if let Some(value) = std::env::var_os(name) {
+            cmd.env(name, value);
+        }
+    }
+    cmd.env("Path",r"C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0");
+    cmd.env("ComSpec", r"C:\Windows\System32\cmd.exe");
+    cmd.env("PSModulePath",r"C:\Windows\System32\WindowsPowerShell\v1.0\Modules;C:\Program Files\WindowsPowerShell\Modules");
+    cmd
+}
+
 impl Request<'_> {
     fn command(&self) -> Command {
-        let mut cmd = match self.package {
-            Package::Winget(_) => {
-                Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
-            }
-            Package::Choco(_) => Command::new(r"C:\ProgramData\chocolatey\bin\choco.exe"),
-        };
-        // Only the SCM's LocalSystem profile, not an interactive user's environment.
-        cmd.env_clear()
-            .current_dir(r"C:\Windows\System32")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        for name in [
-            "SystemRoot",
-            "SystemDrive",
-            "windir",
-            "ProgramFiles",
-            "ProgramFiles(x86)",
-            "ProgramW6432",
-            "ProgramData",
-            "ALLUSERSPROFILE",
-            "CommonProgramFiles",
-            "CommonProgramFiles(x86)",
-            "CommonProgramW6432",
-            "COMPUTERNAME",
-            "USERNAME",
-            "USERDOMAIN",
-            "USERPROFILE",
-            "APPDATA",
-            "LOCALAPPDATA",
-            "TEMP",
-            "TMP",
-            "PROCESSOR_ARCHITECTURE",
-            "NUMBER_OF_PROCESSORS",
-            "OS",
-            "PUBLIC",
-        ] {
-            if let Some(value) = std::env::var_os(name) {
-                cmd.env(name, value);
-            }
-        }
-        cmd.env("Path",r"C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0");
-        cmd.env("ComSpec", r"C:\Windows\System32\cmd.exe");
-        cmd.env("PSModulePath",r"C:\Windows\System32\WindowsPowerShell\v1.0\Modules;C:\Program Files\WindowsPowerShell\Modules");
         match self.package {
             Package::Winget(id) => {
-                let action = if let Some(version) = self.removal_version {
-                    cmd.env("PACKMESH_VERSION", version);
+                let action = if self.removal_version.is_some() {
                     REMOVE
                 } else {
                     INSTALL
                 };
-                cmd.env("PACKMESH_ID", id).args([
-                    "-NoLogo",
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    &format!("{IMPORT}{action}"),
-                ]);
+                let mut cmd = powershell(&format!("{IMPORT}{action}"));
+                cmd.env("PACKMESH_ID", id);
+                if let Some(version) = self.removal_version {
+                    cmd.env("PACKMESH_VERSION", version);
+                }
+                cmd
             }
             Package::Choco(id) => {
+                let mut cmd = isolated(r"C:\ProgramData\chocolatey\bin\choco.exe");
                 cmd.env("ChocolateyInstall", r"C:\ProgramData\chocolatey");
                 if let Some(version) = self.removal_version {
                     cmd.args(["uninstall", id])
@@ -123,9 +162,14 @@ impl Request<'_> {
                         "--source=https://community.chocolatey.org/api/v2/",
                     ]);
                 }
+                cmd
+            }
+            Package::Agent(version) => {
+                let mut cmd = powershell(&setup_script(PREPARE));
+                cmd.env("PACKMESH_VERSION", version);
+                cmd
             }
         }
-        cmd
     }
 }
 #[cfg(not(windows))]
@@ -146,6 +190,8 @@ struct Policy {
 enum Package<'a> {
     Winget(&'a str),
     Choco(&'a str),
+    /// A newer signed PackMesh release. Needs no entry in the package policy.
+    Agent(&'a str),
 }
 impl Policy {
     fn parse(bytes: &[u8]) -> Option<Self> {
@@ -202,6 +248,12 @@ impl Policy {
             return None;
         }
         let request = std::str::from_utf8(line).ok()?.strip_suffix('\n')?;
+        if let Some(version) = request.strip_prefix("update ") {
+            return newer(version).then_some(Request {
+                package: Package::Agent(version),
+                removal_version: None,
+            });
+        }
         let (key, removal_version, allowed) = if let Some(args) = request.strip_prefix("remove ") {
             let (key, version) = args.split_once(' ')?;
             if version.len() > 256
@@ -404,6 +456,56 @@ mod tests {
             ),
             b"ERROR\n"
         );
+    }
+    #[test]
+    fn agent_update_accepts_only_newer_releases() {
+        let policy =
+            Policy::parse(br#"{"sid":"S-1-5-21-1-2-3-1001","packages":["choco:app"]}"#).unwrap();
+        let request = policy.authorize(b"update 9999.0.10\n").unwrap();
+        assert_eq!(request.package, Package::Agent("9999.0.10"));
+        let cmd = request.command();
+        let script = cmd.get_args().last().unwrap().to_str().unwrap();
+        assert!(
+            !script.contains("9999.0.10"),
+            "the version is data, not code"
+        );
+        assert!(cmd
+            .get_envs()
+            .any(|(k, v)| k == "PACKMESH_VERSION" && v.unwrap() == "9999.0.10"));
+        for bad in [
+            env!("CARGO_PKG_VERSION"),
+            "0.0.1",
+            "9999.0",
+            "9999.0.1.2",
+            "9999.0.01",
+            "9999.0.1-rc1",
+            "v9999.0.1",
+            "9999.0.1 ",
+            "9999.0.1;exit",
+            "../9999.0.1",
+            "",
+        ] {
+            let line = format!("update {bad}\n");
+            assert!(policy.authorize(line.as_bytes()).is_none(), "{bad}");
+        }
+    }
+    #[test]
+    fn update_scripts_contain_only_shared_functions() {
+        for action in [PREPARE, UPDATE, RESUME] {
+            let script = setup_script(action);
+            for name in [
+                "Get-Pin",
+                "Confirm-Release",
+                "Install-Release",
+                "Save-Release",
+                "Update-Release",
+                "Resume-Polling",
+            ] {
+                assert!(script.contains(&format!("function {name}")), "{name}");
+            }
+            assert!(!script.contains("New-Service") && !script.contains("param(\n"));
+            assert!(script.len() < 30_000, "Windows limits the command line");
+        }
     }
     #[test]
     fn explicit_removal() {

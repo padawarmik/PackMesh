@@ -355,11 +355,58 @@ fn platform_and_token_on_device_requests() {
     assert_eq!(request.headers()["Authorization"], "Bearer test");
 }
 #[test]
+fn agent_updates_need_an_offer_and_never_retry_a_failed_version() {
+    let deny = |_: &str| -> Result<()> { panic!("unexpected update") };
+    let mut p = plan("read_only"); // Independent of the package mode.
+    p.server_version = "9999.0.0".into();
+    assert_eq!(p.update_status(Action::Poll, None, deny), None);
+    p.auto_update = Some(false);
+    assert_eq!(p.update_status(Action::Poll, None, deny), Some("waiting"));
+    p.auto_update = Some(true);
+    assert_eq!(p.policy(Action::Poll).unwrap(), Policy::Preview);
+    for action in [Action::Sync, Action::Apply, Action::Provision] {
+        p.mode = Mode::Manual;
+        assert_eq!(p.update_status(action, None, deny), Some("waiting"));
+    }
+    let mut asked = String::new();
+    let status = p.update_status(Action::Poll, Some("9998.0.0"), |v| {
+        asked = v.into();
+        Ok(())
+    });
+    assert_eq!((status, asked.as_str()), (Some("updated"), "9999.0.0"));
+    assert_eq!(
+        p.update_status(Action::Poll, None, |_| bail!("refused")),
+        Some("failed")
+    );
+    assert_eq!(
+        p.update_status(Action::Poll, Some("9999.0.0"), deny),
+        Some("failed")
+    );
+    for old in [VERSION, "0.0.1"] {
+        p.server_version = old.into();
+        assert_eq!(p.update_status(Action::Poll, None, deny), Some("current"));
+    }
+    for bad in [
+        "",
+        "1.2",
+        "1.2.3.4",
+        "1.02.3",
+        "1.2.3-rc1",
+        "v1.2.3",
+        "1.2.3\n",
+    ] {
+        p.server_version = bad.into();
+        assert_eq!(p.update_status(Action::Poll, None, deny), Some("blocked"));
+    }
+    p.server_version = "9999.0.0".into();
+    p.protocol = Some(2);
+    assert_eq!(p.update_status(Action::Poll, None, deny), Some("blocked"));
+}
+#[test]
 fn unsupported_actions_cannot_reach_installers() {
     for (field, value) in [
         ("rollouts", json!(true)),
         ("central_rollouts", json!(true)),
-        ("auto_update", json!(true)),
         ("flatpak_auto", json!(true)),
         ("files", json!({"example":"some text"})),
         ("local_files", json!(["example"])),
@@ -397,7 +444,7 @@ fn service_receives_one_exact_request_and_only_ok_succeeds() {
                     server.write_all(response.as_bytes()).await.unwrap();
                     server.shutdown().await.unwrap();
                     let result =
-                        exchange(client, target(id).unwrap(), Duration::from_secs(1)).await;
+                        exchange(client, &target(id).unwrap().line(), Duration::from_secs(1)).await;
                     assert_eq!(result.is_ok(), response == "OK\n", "{response:?}");
                     let mut sent = String::new();
                     server.read_to_string(&mut sent).await.unwrap();
@@ -406,13 +453,9 @@ fn service_receives_one_exact_request_and_only_ok_succeeds() {
             }
             let (client, _silent) = tokio::io::duplex(128);
             assert!(
-                exchange(
-                    client,
-                    target("choco:git").unwrap(),
-                    Duration::from_millis(10)
-                )
-                .await
-                .is_err()
+                exchange(client, "choco:git\n", Duration::from_millis(10))
+                    .await
+                    .is_err()
             );
         });
 }

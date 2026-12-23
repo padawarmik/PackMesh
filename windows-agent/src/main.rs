@@ -50,11 +50,10 @@ fn target(package: &str) -> Result<Target<'_>> {
 // Each connection carries exactly one validated ID, never a command line.
 async fn exchange(
     mut pipe: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
-    t: Target<'_>,
+    line: &str,
     timeout: std::time::Duration,
 ) -> Result<()> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let line = t.line();
     tokio::time::timeout(timeout, async {
         pipe.write_all(line.as_bytes()).await?;
         pipe.flush().await?;
@@ -241,6 +240,8 @@ struct Plan {
     security_reports: Value,
     auto_update: Option<bool>,
     #[serde(default)]
+    server_version: String,
+    #[serde(default)]
     rollouts: bool,
     #[serde(default)]
     central_rollouts: bool,
@@ -266,7 +267,6 @@ impl Plan {
             target(package)?;
         }
         if self.protocol != Some(1)
-            || self.auto_update == Some(true)
             || self.rollouts
             || self.central_rollouts
             || self.flatpak_auto
@@ -287,6 +287,40 @@ impl Plan {
             _ => Ok(Policy::Preview),
         }
     }
+
+    /// Independent of the package mode. `failed` is the version whose installation
+    /// last failed here: never retry it, or a broken package would loop.
+    fn update_status(
+        &self,
+        action: Action,
+        failed: Option<&str>,
+        request: impl FnOnce(&str) -> Result<()>,
+    ) -> Option<&'static str> {
+        let offered = self.auto_update?;
+        let target = stable(&self.server_version);
+        if target.is_none() || !matches!(self.policy(action), Ok(p) if p != Policy::Blocked) {
+            return Some("blocked");
+        }
+        Some(if target <= stable(VERSION) {
+            "current"
+        } else if failed == Some(self.server_version.as_str()) {
+            "failed"
+        } else if !offered || action != Action::Poll {
+            "waiting"
+        } else if let Err(e) = request(&self.server_version) {
+            eprintln!("Agent update failed: {e:#}");
+            "failed"
+        } else {
+            "updated"
+        })
+    }
+}
+fn stable(version: &str) -> Option<[u32; 3]> {
+    let parts: Vec<u32> = version
+        .split('.')
+        .map(|part| part.parse().ok().filter(|n: &u32| n.to_string() == part))
+        .collect::<Option<_>>()?;
+    parts.try_into().ok()
 }
 use serde_json::{Value, json};
 const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -350,6 +350,11 @@ export function agentReport({ agent_version, update_status, platform }: Pick<Dev
   const [, minor, patch, prerelease] = match ?? [];
   const legacy = match && (Number(minor) < 7 ||
     (minor === "7" && (patch === "0" || (patch === "1" && prerelease))));
+  if (platform === "windows" && !update_status && !followsChecks(version))
+    return `${label}: ${t(
+      "ta wersja nie aktualizuje się sama. Uruchom raz polecenie instalacji z okna parowania.",
+      "this version cannot update itself. Run the install command from the pairing dialog once.",
+    )}`;
   const result = update_status && Object.hasOwn(updateLabels, update_status)
     ? updateLabels[update_status]
     : legacy
@@ -383,7 +388,7 @@ export function upgradeLabel(platform?: Platform | null) {
   return isApt(platform) ? `${platform === "debian" ? "Debian" : "Ubuntu"} · APT` : "Arch Linux · pacman -Syu";
 }
 export function supportsSelfUpdate(platform?: Platform | null) {
-  return !platform || platform === "arch";
+  return !platform || platform === "arch" || platform === "windows";
 }
 export function windowsScope() {
   return t(
@@ -412,16 +417,16 @@ export function legacyWarning() {
 
 export function updateGuide() {
   return t(
-    "Serwer wybiera jedno urządzenie testowe (canary). Reszta floty z włączoną opcją czeka na udaną synchronizację nowej wersji. Błąd urządzenia testowego wstrzymuje tę wersję.",
-    "The server selects one test device (canary). Other devices with this option enabled wait for the canary to sync successfully on the new version. A canary failure pauses rollout of that version.",
+    "Serwer wybiera jedno urządzenie testowe (canary), osobno dla Windows i Arch. Reszta floty z włączoną opcją czeka na udaną synchronizację nowej wersji. Błąd urządzenia testowego wstrzymuje tę wersję.",
+    "The server selects one test device (canary), separately for Windows and Arch. Other devices with this option enabled wait for the canary to sync successfully on the new version. A canary failure pauses rollout of that version.",
   );
 }
 
 export function autoWarning({ devices }: Profiles, reports: Pick<Device, "name" | "platform">[] = []) {
   const platforms = new Map(reports.map(d => [d.name, d.platform]));
-  const arch = (name: string) => supportsSelfUpdate(platforms.get(name));
+  const arch = (name: string) => (platforms.get(name) ?? "arch") === "arch";
   const names = Object.keys(devices).filter((name) => devices[name].mode === "auto");
-  const updates = Object.keys(devices).filter((name) => devices[name].auto_update && arch(name));
+  const updates = Object.keys(devices).filter((name) => devices[name].auto_update && supportsSelfUpdate(platforms.get(name)));
   const warnings = [];
   for (const [group, scope] of [
     [names.filter(arch), autoScope()],

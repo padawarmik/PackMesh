@@ -370,10 +370,10 @@ async fn plan(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) ->
     let (revision, profiles, packages) = authorized(&f, &h, &name).await?;
     let platform = requested_platform(&h)?;
     let linux = platform != Platform::Windows;
-    let auto_update = if platform != Platform::Arch {
-        None
+    let auto_update = if matches!(platform, Platform::Arch | Platform::Windows) {
+        updates::offer(&f.pool, &profiles, revision, &name, &bearer(&h)?, platform).await?
     } else {
-        updates::offer(&f.pool, &profiles, revision, &name, &bearer(&h)?).await?
+        None
     };
     Ok(Json(
         json!({"platform":platform,"protocol":1,"security_reports":true,"server_version":updates::TARGET,"auto_update":auto_update,"security_checks":profiles.security_checks(&name),"revision":revision,"operations":true,"removals":true,"rollouts":linux,"central_rollouts":linux,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":linux && profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
@@ -712,7 +712,7 @@ async fn report(
     } else {
         r.missing
     };
-    if (platform != Platform::Arch && r.update_status.is_some())
+    if (!matches!(platform, Platform::Arch | Platform::Windows) && r.update_status.is_some())
         || r.maintenance.as_ref().is_some_and(|window| !window.valid())
         || (r.apply_failed && r.operation_id.is_none())
         || !matches!(
@@ -781,10 +781,11 @@ async fn report(
     {
         return Ok(Status::NO_CONTENT); // Roll back a duplicate snapshot.
     }
-    if platform == Platform::Arch {
+    if matches!(platform, Platform::Arch | Platform::Windows) {
         updates::observe(
             &mut tx,
             &name,
+            platform,
             r.agent_version.as_deref(),
             r.update_status.as_deref(),
             r.apply_failed,

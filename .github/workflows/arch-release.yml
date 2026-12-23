@@ -159,14 +159,38 @@ jobs:
           bash packaging/downloads.sh downloads "$GITHUB_REPOSITORY"
           bash packaging/windows/build-msi.sh binaries
           mv binaries/packmesh-agent-x64.msi downloads/
+          # Older MSI with different binaries, only for the upgrade test.
+          for exe in binaries/*.exe; do printf old >> "$exe"; done
+          sed -i -e 's/Version="[0-9.]*" Language/Version="0.0.1" Language/' -e "s/Product Id=\"[^\"]*\"/Product Id=\"$(uuidgen | tr a-f A-F)\"/" packaging/windows/packmesh.wxs
+          bash packaging/windows/build-msi.sh binaries
+          mkdir upgrade; mv binaries/packmesh-agent-x64.msi upgrade/old.msi; cp downloads/packmesh-agent-x64.msi upgrade/new.msi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-upgrade-test
+          path: upgrade/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: downloads
           path: downloads/
           if-no-files-found: error
 
+  windows-upgrade:
+    needs: downloads
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-upgrade-test
+          path: upgrade
+      - run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging/windows/update-test.ps1 -Old upgrade/old.msi -New upgrade/new.msi
+
   sign-and-publish:
-    needs: [build, debian, downloads]
+    needs: [build, debian, downloads, windows-upgrade]
     concurrency: native-release-${{ github.ref }}
     runs-on: ubuntu-latest
     container: mirror.gcr.io/library/archlinux:latest

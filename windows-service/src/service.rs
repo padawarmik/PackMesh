@@ -1,12 +1,20 @@
-use super::{acl, reply, Package, Policy, Request, MAX_REQUEST};
+use super::{
+    acl, powershell, reply, setup_script, Package, Policy, Request, MAX_REQUEST, RESUME, ROOT,
+    UPDATE,
+};
 use std::{
     ffi::OsString,
     fs::File,
     io::{self, Read, Write},
     mem::size_of_val,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    path::Path,
+    process::Child,
     ptr::null_mut,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -43,6 +51,8 @@ use windows_sys::{
 
 const NAME: &str = "PackMeshInstaller";
 static STOP: AtomicBool = AtomicBool::new(false);
+// The updater replaces this executable, so it must outlive the service.
+static UPDATER: Mutex<Option<Child>> = Mutex::new(None);
 fn stopping() -> bool {
     STOP.load(Ordering::Relaxed)
 }
@@ -81,6 +91,10 @@ fn run(_: Vec<OsString>) {
         let policy = load()?;
         let mut pipe = create(&policy.sid)?;
         report(ServiceState::Running, 0).map_err(io::Error::other)?;
+        // A reboot can interrupt the updater while it holds polling disabled.
+        if Path::new(ROOT).join("update").exists() {
+            let _ = powershell(&setup_script(RESUME)).spawn();
+        }
         serve(&mut pipe, &policy)
     })();
     let _ = report(
@@ -313,6 +327,27 @@ fn execute(request: Request<'_>) -> bool {
             return false;
         }
     }
+    if let Package::Agent(version) = request.package {
+        let Ok(mut updater) = UPDATER.lock() else {
+            return false;
+        };
+        if protected(Path::new(ROOT)).is_err()
+            || updater
+                .as_mut()
+                .is_some_and(|child| !matches!(child.try_wait(), Ok(Some(_))))
+            || !wait(request)
+        {
+            return false;
+        }
+        *updater = powershell(&setup_script(UPDATE))
+            .env("PACKMESH_VERSION", version)
+            .spawn()
+            .ok();
+        return updater.is_some();
+    }
+    wait(request)
+}
+fn wait(request: Request<'_>) -> bool {
     let Ok(mut child) = request.command().spawn() else {
         return false;
     };

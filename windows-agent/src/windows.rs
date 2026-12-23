@@ -278,6 +278,14 @@ pub(super) fn install(t: Target, confirm: bool) -> Result<bool> {
             return Ok(false);
         }
     }
+    send(&t.line())?;
+    Ok(true)
+}
+// The service checks the release signature and refuses versions that are not newer.
+fn update(version: &str) -> Result<()> {
+    send(&format!("update {version}\n"))
+}
+fn send(line: &str) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
@@ -296,9 +304,8 @@ pub(super) fn install(t: Target, confirm: bool) -> Result<bool> {
         // SAFETY: this is an overlapped named-pipe client handle; ownership
         // transfers exactly once, inside the active Tokio I/O runtime.
         let pipe = unsafe { NamedPipeClient::from_raw_handle(handle.into_raw_handle())? };
-        exchange(pipe, t, Duration::from_secs(900)).await
-    })?;
-    Ok(true)
+        exchange(pipe, line, Duration::from_secs(900)).await
+    })
 }
 use windows_sys::Win32::{
     Foundation::GENERIC_READ,
@@ -440,6 +447,15 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
             },
             install,
         )?;
+        // Last, so the updater only has to wait for this report.
+        if !outcome.failed {
+            let failed = fs::read_to_string(r"C:\Program Files\PackMesh\update-failed").ok();
+            if let Some(status) =
+                plan.update_status(action, failed.as_deref().map(str::trim), update)
+            {
+                outcome.body["update_status"] = json!(status);
+            }
+        }
         security::attach(&mut outcome.body, &plan, security::query);
         println!("{}", outcome.body["missing"]);
         reason = "report_failed";
