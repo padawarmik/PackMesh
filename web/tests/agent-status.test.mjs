@@ -10,7 +10,11 @@ test('agent state distinguishes pairing, connectivity, missing data and optional
   assert.match(state({paired: false}).label, /Sparuj/);
   assert.match(state({last_seen: null}).label, /pierwszy raport/);
   assert.match(state({connection: 'offline'}).label, /kontaktu/);
-  assert.match(state({}).notes.join(' '), /\[3\]/);
+  assert.match(state({}).notes.join(' '), /0\.13\.1.*\[3\]/);
+  assert.match(state({agent_version: '0.13.1'}).notes.join(' '), /ustawieniach urządzenia/);
+  const local = state({agent_version: '0.13.1', system: {security: {status: 'disabled_locally'}}});
+  assert.match(local.label, /na urządzeniu/);
+  assert.match(local.notes.join(' '), /pierwszeństwo.*configure health panel/);
   assert.doesNotMatch(state({system: {}}).notes.join(' '), /wyłączon/i);
   assert.match(state({system: null}).notes.join(' '), /\[2\]/);
   const ok = {system: {vulnerable_packages: 1, pending_updates: 0}};

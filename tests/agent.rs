@@ -1072,3 +1072,62 @@ esac
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn security_checks_follow_the_plan_unless_the_device_decides() {
+    // (dashboard setting, local choice, checks run, reported status)
+    let cases = [
+        (None, None, false, "disabled"),
+        (Some(false), None, false, "disabled"),
+        (Some(true), None, true, ""),
+        (Some(true), Some("0"), false, "disabled_locally"),
+        (Some(false), Some("0"), false, "disabled"),
+        (Some(false), Some("1"), true, ""),
+        // A server without the setting must never receive the new status.
+        (None, Some("0"), false, "disabled"),
+    ];
+    for (panel, local, runs, status) in cases {
+        let mut plan =
+            json!({"protocol":1,"revision":1,"packages":[],"files":{},"security_reports":true});
+        if let Some(on) = panel {
+            plan["security_checks"] = json!(on);
+        }
+        let (url, recv) = reporting_plan(plan).await;
+        tokio::task::spawn_blocking(move || {
+            let home = Home::new();
+            assert!(home.agent(&["pair", &url, "pc"]).status.success());
+            for (name, script) in [
+                ("pacman", "[ \"$1\" = -Q ] && echo 'git 1-1'; exit 0"),
+                ("timeout", "shift 3; exec \"$HOME/$@\""),
+                ("checkupdates", "exit 2"),
+                ("arch-audit", "echo '[]'"),
+            ] {
+                let path = home.0.join(name);
+                fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_packmesh-agent"));
+            cmd.env_clear()
+                .env("PACKMESH_TEST_PLATFORM", "arch")
+                .env("HOME", &home.0)
+                .env("PATH", &home.0)
+                .env("TMPDIR", &home.0);
+            if let Some(value) = local {
+                cmd.env("PACKMESH_REPORT_HEALTH", value);
+            }
+            let out = cmd.args(["sync", &url, "pc"]).output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let system = recv.try_recv().unwrap()["system"].take();
+            let case = format!("{panel:?} {local:?}: {system}");
+            if runs {
+                assert_eq!(system["vulnerable_packages"], 0, "{case}");
+                assert!(system.get("security").is_none(), "{case}");
+            } else {
+                assert!(system.get("vulnerable_packages").is_none(), "{case}");
+                assert_eq!(system["security"]["status"], status, "{case}");
+            }
+        })
+        .await
+        .unwrap();
+    }
+}

@@ -19,6 +19,7 @@ commands work in scripts, as the regular user:
 ```sh
 packmesh-agent status
 packmesh-agent configure system|health|timer on|off
+packmesh-agent configure health panel   # follow the dashboard (0.13.1+)
 ```
 
 `status` prints JSON without credentials. The app needs a graphical session with
@@ -36,8 +37,8 @@ separate. No package changes or reports are triggered by opening the menu.
   Review the old enrollment when switching servers. A running timer picks up
   the new settings at its next invocation.
 - **2–3** control system metadata and optional network health checks. The full
-  package inventory is always reported. Changing system reporting resets health
-  checks to off.
+  package inventory is always reported. Health checks need the system report.
+  For **3**, `t` turns checks on, `n` off, and `p` follows the dashboard.
 - **4–5** enable/start or disable/stop the systemd user timer. Enabling it
   allows scheduled actions under the published profile. Stopping the timer does
   not interrupt work already in progress.
@@ -96,7 +97,7 @@ Use bare names for native packages and `name:architecture` for foreign ones.
 dependencies. User Flatpak apps remain separate. Optional health checks use
 cached APT metadata, not a privileged refresh or the Arch Security Tracker.
 
-With system reporting and `PACKMESH_REPORT_HEALTH=1`, a server advertising
+With system reporting and health checks on, a server advertising
 `security_reports` enables the optional `python3-apt` check. The Security tab
 lists matching upgrades whose selected candidate comes from a trusted
 Debian-Security or Ubuntu security archive. It does not infer CVEs from version
@@ -343,10 +344,33 @@ the timer after upgrading existing units. A request expires after five minutes
 if not collected. Polls never enable `--apply`; only Auto installs unattended.
 Stop with `systemctl --user disable --now packmesh-agent.timer`.
 
+## Security checks from the dashboard (0.13.1+)
+
+Upgrade the server first, then the agents. Administrators can turn on checks for
+a group or a device; the agent applies the setting on its next sync. The checks
+only read data. On Arch they contact external services on every sync.
+
+The local setting in `agent.env` takes precedence:
+
+- no `PACKMESH_REPORT_HEALTH` line: follow the dashboard,
+- `PACKMESH_REPORT_HEALTH=1`: always on,
+- `PACKMESH_REPORT_HEALTH=0`: always off. If the dashboard requests checks, it
+  shows that they are turned off on the device.
+
+Before 0.13.1 the terminal menu saved `0` whenever checks were not enabled, so
+such a device keeps them off after the upgrade. Run
+`packmesh-agent configure health panel` once to hand control to the dashboard.
+`PACKMESH_REPORT_SYSTEM=0` also prevents the checks. Windows always checks for
+patches and ignores this setting.
+
+The check tools are not installed by this setting. The device form can add them
+to the profile; only Auto installs them unattended.
+
 ## Optional Arch package health
 
-Upgrade the server first. Set `PACKMESH_REPORT_HEALTH=1` in the agent environment
-and leave system reporting enabled. This adds external requests on each sync:
+Turn on checks in the dashboard or set `PACKMESH_REPORT_HEALTH=1` in the agent
+environment, and leave system reporting enabled. This adds external requests on
+each sync:
 
 - `checkupdates --nocolor` (pacman-contrib and fakeroot) refreshes a private,
   disposable `CHECKUPDATES_DB`, not the system sync database. It never installs

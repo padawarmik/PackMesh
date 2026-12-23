@@ -52,6 +52,7 @@ fn desktop_commands_report_state_and_edit_only_known_settings() {
     assert_eq!(before["problem"], "unpaired");
     assert_eq!(before["device"], "lab");
     assert_eq!(before["report_health"], false);
+    assert_eq!(before["health_local"], serde_json::Value::Null);
     assert_eq!(before["polling"], false);
 
     assert!(run(&["configure", "health", "on"]).status.success());
@@ -59,6 +60,19 @@ fn desktop_commands_report_state_and_edit_only_known_settings() {
     let text = fs::read_to_string(&env).unwrap();
     assert!(text.starts_with("# keep\nEXTRA=1\n") && text.contains("PACKMESH_REPORT_HEALTH=1"));
 
+    // Three states: a local opt-out is saved, "panel" removes the local choice.
+    assert!(run(&["configure", "health", "off"]).status.success());
+    assert_eq!(status()["health_local"], false);
+    for value in ["off", "on"] {
+        // Turning the system report off and on must not erase the opt-out.
+        assert!(run(&["configure", "system", value]).status.success());
+        assert_eq!(status()["health_local"], false);
+    }
+    assert!(run(&["configure", "health", "panel"]).status.success());
+    assert_eq!(status()["health_local"], serde_json::Value::Null);
+    assert!(!fs::read_to_string(&env).unwrap().contains("REPORT_HEALTH"));
+
+    assert!(run(&["configure", "health", "on"]).status.success());
     assert!(run(&["configure", "system", "off"]).status.success());
     assert_eq!(status()["report_health"], false);
     assert!(!run(&["configure", "health", "on"]).status.success());
@@ -66,6 +80,7 @@ fn desktop_commands_report_state_and_edit_only_known_settings() {
     for args in [
         ["configure", "url", "on"],
         ["configure", "system", "yes"],
+        ["configure", "system", "panel"],
         ["configure", "timer", "on"],
     ] {
         assert!(!run(&args).status.success());

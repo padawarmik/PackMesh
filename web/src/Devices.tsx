@@ -185,7 +185,8 @@ export function issues(d: Device, revision: number) {
   const href = `#device/${id}`;
   if (agent.tone !== "mint") {
     const offline = d.paired && d.connection === "offline";
-    found.push({ text: offline ? `${agent.label} · ${relative(d)}` : agent.label, tone: agent.tone, href });
+    found.push({ text: offline ? `${agent.label} · ${relative(d)}` : agent.label, tone: agent.tone,
+      href: !offline && d.system?.security?.status === "disabled" ? `${href}/settings` : href });
   }
   if (current(d, revision) && d.missing.length)
     found.push({ text: t(`Brakujące pakiety: ${d.missing.length}`, `Missing packages: ${d.missing.length}`), tone: "amber", href });

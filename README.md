@@ -20,7 +20,7 @@ The command checks the pinned installer SHA-256 before execution. The default lo
 is empty; see the manual setup for package permissions or pairing an existing installation.
 
 ```powershell
-& { $ErrorActionPreference='Stop'; $id=[Security.Principal.WindowsIdentity]::GetCurrent(); if ([Security.Principal.WindowsPrincipal]::new($id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use a non-elevated terminal' }; $p=Start-Process 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList ('-NoProfile -Command "$ErrorActionPreference=''Stop''; $file=Join-Path ''C:\Program Files'' ([guid]::NewGuid().ToString() + ''.ps1''); try { Invoke-WebRequest -UseBasicParsing ''https://github.com/padawarmik/PackMesh/releases/download/v0.13.0/install.ps1'' -OutFile $file; if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne ''dc5c018c182b08aab987e02aadfee7106d5a6f9b377969a4e75a2cadf6795a96'') { throw ''Invalid installer hash'' }; & $file -Server ''https://fleet.example.org'' -Device ''laptop'' -UserSid ' + $id.User.Value + ' } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }"'); if ($p.ExitCode -ne 0) { throw 'Machine setup failed' }; & 'C:\Program Files\PackMesh\packmesh-agent.exe' provision 'https://fleet.example.org' 'laptop'; if ($LASTEXITCODE) { throw 'Provisioning failed' } }
+& { $ErrorActionPreference='Stop'; $id=[Security.Principal.WindowsIdentity]::GetCurrent(); if ([Security.Principal.WindowsPrincipal]::new($id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use a non-elevated terminal' }; $p=Start-Process 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList ('-NoProfile -Command "$ErrorActionPreference=''Stop''; $file=Join-Path ''C:\Program Files'' ([guid]::NewGuid().ToString() + ''.ps1''); try { Invoke-WebRequest -UseBasicParsing ''https://github.com/padawarmik/PackMesh/releases/download/v0.13.1/install.ps1'' -OutFile $file; if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne ''f4df55943e94212dd94c2355460a46d3db207a2455a41e19581cbf0c1366a916'') { throw ''Invalid installer hash'' }; & $file -Server ''https://fleet.example.org'' -Device ''laptop'' -UserSid ' + $id.User.Value + ' } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }"'); if ($p.ExitCode -ne 0) { throw 'Machine setup failed' }; & 'C:\Program Files\PackMesh\packmesh-agent.exe' provision 'https://fleet.example.org' 'laptop'; if ($LASTEXITCODE) { throw 'Provisioning failed' } }
 ```
 
 Windows targets use exact package manager IDs. For example, add this property
@@ -360,6 +360,22 @@ Set weekly windows for full system upgrades in the group editor or in JSON:
 See [how windows affect rollouts](docs/rollouts.md#group-maintenance-windows).
 Servers without this feature cannot read a profile with `maintenance`. Clear
 all group windows and publish before rolling the server back.
+
+### Security checks (0.13.1+)
+
+Turn on update and vulnerability checks for a group or a single device in the
+dashboard, or in JSON:
+
+```json
+"security_checks": ["production"],
+"devices": { "lab": { "groups": ["production"], "security_checks": false } }
+```
+
+A device value overrides its groups. A choice saved on the device overrides the
+dashboard. Agents before 0.13.1 ignore the setting. See
+[what the checks do](docs/agent.md#security-checks-from-the-dashboard-0131).
+Servers before 0.13.1 cannot read a profile with `security_checks`. Clear it in
+all groups and devices and publish before rolling the server back.
 
 For new machines, see [provisioning and group matching](docs/agent.md#provision-a-new-machine).
 Use [local-only dotfiles](docs/agent.md#local-only-dotfiles) to keep file contents out of revision history.

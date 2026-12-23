@@ -9,6 +9,8 @@ export type Mode = keyof typeof modeLabels;
 export type Profile = {
   mode?: Mode;
   auto_update?: boolean;
+  // Overrides the groups when set.
+  security_checks?: boolean;
   groups: string[];
   include?: string[];
   exclude?: string[];
@@ -28,6 +30,8 @@ export const dayLabels = {
 export type GroupWindow = { timezone: string; days: string[]; start: string; end: string };
 export type Profiles = {
   maintenance?: Record<string, GroupWindow>;
+  // Groups that turn on update and vulnerability checks.
+  security_checks?: string[];
   mappings?: Record<string, Partial<Record<Platform, string>>>;
   groups: Record<string, string[]>;
   devices: Record<string, Profile>;
@@ -80,7 +84,7 @@ export type Device = {
     vulnerable_packages?: number;
     security?: {
       source: "apt" | "windows_update" | "arch_audit";
-      status: "partial" | "error" | "unsupported" | "disabled";
+      status: "partial" | "error" | "unsupported" | "disabled" | "disabled_locally";
       patches: { name: string; fixed?: string; severity?: string; cves?: string[] }[];
     };
     kind: "desktop" | "laptop" | "unknown";
@@ -164,7 +168,7 @@ export function validate(data: unknown): Profiles {
     !record(data) ||
     !record(data.groups) ||
     !record(data.devices) ||
-    Object.keys(data).some((k) => !["groups", "devices", "mappings", "maintenance"].includes(k))
+    Object.keys(data).some((k) => !["groups", "devices", "mappings", "maintenance", "security_checks"].includes(k))
   )
     throw Error(t("Oczekiwano obiektu z polami groups i devices.", "Expected an object with groups and devices fields."));
   if ("mappings" in data) {
@@ -198,6 +202,11 @@ export function validate(data: unknown): Profiles {
           `maintenance.${group}: provide an existing group, a time zone, at least one day (mon–sun) and different start and end times (HH:MM).`,
         ));
   }
+  if ("security_checks" in data) {
+    const { groups } = data;
+    if (!strings(data.security_checks) || data.security_checks.some(group => !Object.hasOwn(groups, group)))
+      throw Error(t("Pole security_checks musi być listą istniejących grup.", "The security_checks field must be a list of existing groups."));
+  }
   for (const [name, d] of Object.entries(data.devices)) {
     if (!/^[A-Za-z0-9_-]+$/.test(name) || !record(d) || !strings(d.groups))
       throw Error(
@@ -207,7 +216,7 @@ export function validate(data: unknown): Profiles {
         ),
       );
     for (const key of Object.keys(d))
-      if (!["groups", "include", "exclude", "files", "mode", "auto_update", "local_files"].includes(key))
+      if (!["groups", "include", "exclude", "files", "mode", "auto_update", "security_checks", "local_files"].includes(key))
         throw Error(t(`${name}: nieznane pole ${key}.`, `${name}: unknown field ${key}.`));
     if ("local_files" in d && (!strings(d.local_files) || d.local_files.some(
       (id) => !/^[A-Za-z0-9_-]+$/.test(id) || (record(d.files) && Object.hasOwn(d.files, id)),
@@ -219,6 +228,8 @@ export function validate(data: unknown): Profiles {
       throw Error(t(`${name}: pole mode musi mieć wartość read_only, manual lub auto.`, `${name}: mode must be read_only, manual or auto.`));
     if ("auto_update" in d && typeof d.auto_update !== "boolean")
       throw Error(t(`${name}: pole auto_update musi mieć wartość true lub false.`, `${name}: auto_update must be true or false.`));
+    if ("security_checks" in d && typeof d.security_checks !== "boolean")
+      throw Error(t(`${name}: pole security_checks musi mieć wartość true lub false.`, `${name}: security_checks must be true or false.`));
     for (const group of d.groups)
       if (!Object.hasOwn(data.groups, group))
         throw Error(t(`${name}: nieznana grupa “${group}”.`, `${name}: unknown group “${group}”.`));
@@ -436,17 +447,37 @@ function withWindow(profiles: Profiles, group: string, window?: GroupWindow): Pr
   return Object.keys(windows).length ? { ...rest, maintenance: windows } : rest;
 }
 
+function withChecks(profiles: Profiles, group: string, on: boolean): Profiles {
+  const { security_checks, ...rest } = profiles;
+  const groups = (security_checks ?? []).filter(id => id !== group);
+  if (on) groups.push(group);
+  // Omit an empty field: servers before 0.13.1 reject it.
+  return groups.length ? { ...rest, security_checks: groups } : rest;
+}
+
+/** Whether the published profile turns on checks. The device may still opt out locally. */
+export function checksEnabled(profiles: Profiles, name: string) {
+  const device = profiles.devices[name];
+  return device.security_checks ?? device.groups.some(group => !!profiles.security_checks?.includes(group));
+}
+
+/** Older agents ignore the dashboard setting. */
+export function followsChecks(version?: string | null) {
+  const [major, minor, patch] = (version ?? "").replace(/^v/, "").split(/[.+-]/).map(Number);
+  return major > 0 || minor > 13 || (minor === 13 && patch >= 1);
+}
+
 export function setGroup(profiles: Profiles, id: string, data: FormData): Profiles {
   const text = (key: string) => String(data.get(key) ?? "");
   const days = data.getAll("days").map(String);
   return withWindow(
-    { ...profiles, groups: { ...profiles.groups, [id]: formPackages(data, "packages") } }, id,
+    withChecks({ ...profiles, groups: { ...profiles.groups, [id]: formPackages(data, "packages") } }, id, data.has("security_checks")), id,
     days.length ? { timezone: text("timezone"), days, start: text("start"), end: text("end") } : undefined,
   );
 }
 
 export function removeGroup(profiles: Profiles, id: string): Profiles {
-  const next = withWindow(structuredClone(profiles), id);
+  const next = withChecks(withWindow(structuredClone(profiles), id), id, false);
   delete next.groups[id];
   for (const d of Object.values(next.devices)) d.groups = d.groups.filter((g) => g !== id);
   return next;
@@ -457,8 +488,13 @@ export function initialAutoUpdate(device?: Profile, platform?: Platform | null) 
 }
 
 export function deviceFromForm(data: FormData, device?: Profile, platform?: Platform | null): Profile {
+  const { security_checks: saved, ...rest }: Partial<Profile> = device ?? {};
+  // Windows forms have no such field, so an existing value is kept.
+  const choice = data.get("security_checks");
+  const checks = choice === null ? saved : choice === "" ? undefined : choice === "on";
   return {
-    ...device,
+    ...rest,
+    ...(checks === undefined ? {} : { security_checks: checks }),
     mode: data.get("mode") as Mode,
     auto_update: supportsSelfUpdate(platform) && data.has("auto_update"),
     groups: data.getAll("groups").map(String),

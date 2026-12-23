@@ -1,4 +1,4 @@
-import { Clock, Layers, MonitorSmartphone } from "lucide-react";
+import { Clock, Layers, MonitorSmartphone, ShieldCheck } from "lucide-react";
 import { t } from "./i18n.ts";
 import { dayLabels, type Profiles } from "./profiles";
 
@@ -32,6 +32,9 @@ export function Groups({ profiles, admin, busy, edit }: {
                 <span title={w.timezone}>
                   <Clock /> {w.days.map(d => dayLabels[d as keyof typeof dayLabels]).join(", ")} {w.start}–{w.end}
                 </span>
+              )}
+              {profiles.security_checks?.includes(name) && (
+                <span><ShieldCheck /> {t("Kontrola bezpieczeństwa włączona", "Security checks on")}</span>
               )}
             </footer>
           </section>

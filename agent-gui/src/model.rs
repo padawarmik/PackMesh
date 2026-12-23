@@ -14,7 +14,10 @@ pub struct Status {
     pub polling: bool,
     pub configurable: bool,
     pub report_system: bool,
+    /// Whether checks run, from the local choice or the dashboard.
     pub report_health: bool,
+    /// Local choice. None follows the dashboard.
+    pub health_local: Option<bool>,
     pub missing_tools: Vec<String>,
     pub last_run_ok: Option<bool>,
     pub last_run: Option<u64>,

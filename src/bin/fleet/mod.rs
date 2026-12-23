@@ -376,15 +376,22 @@ async fn plan(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) ->
         updates::offer(&f.pool, &profiles, revision, &name, &bearer(&h)?).await?
     };
     Ok(Json(
-        json!({"platform":platform,"protocol":1,"security_reports":true,"server_version":updates::TARGET,"auto_update":auto_update,"revision":revision,"operations":true,"removals":true,"rollouts":linux,"central_rollouts":linux,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":linux && profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
+        json!({"platform":platform,"protocol":1,"security_reports":true,"server_version":updates::TARGET,"auto_update":auto_update,"security_checks":profiles.security_checks(&name),"revision":revision,"operations":true,"removals":true,"rollouts":linux,"central_rollouts":linux,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":linux && profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
     ))
 }
 async fn packages_for_device(
     State(f): State<Fleet>,
     h: HeaderMap,
     Path(name): Path<String>,
-) -> Api<Json<Packages>> {
-    Ok(Json(authorized(&f, &h, &name).await?.2))
+) -> Api<([(&'static str, &'static str); 1], Json<Packages>)> {
+    let (_, profiles, packages) = authorized(&f, &h, &name).await?;
+    // Lets the agent show the effective setting without fetching a plan.
+    let checks = if profiles.security_checks(&name) {
+        "1"
+    } else {
+        "0"
+    };
+    Ok(([(packmesh::SECURITY_CHECKS_HEADER, checks)], Json(packages)))
 }
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -504,6 +511,7 @@ impl SecurityReport {
             && match self.status.as_str() {
                 "partial" => platform != Platform::Arch && self.patches.len() <= 512,
                 "disabled" | "unsupported" | "error" => self.patches.is_empty(),
+                "disabled_locally" => platform != Platform::Windows && self.patches.is_empty(),
                 _ => false,
             }
             && self.patches.iter().all(|p| {

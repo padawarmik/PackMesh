@@ -330,7 +330,8 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
 #[derive(Default)]
 struct Run {
     report_system: bool,
-    report_health: bool,
+    /// Local choice. None follows the published profile.
+    report_health: Option<bool>,
     provision: bool,
     id: Option<i64>,
     removal: Option<packmesh::Removal>,
@@ -489,7 +490,9 @@ async fn sync(
     if report["system"].is_object() {
         let extended = plan.protocol == Some(1) && plan.security_reports;
         let apt = plan.platform.is_apt();
-        if run.report_health {
+        let requested = plan.protocol == Some(1) && plan.security_checks;
+        let checks = run.report_health.unwrap_or(requested);
+        if checks {
             if apt {
                 health::apt(&mut report, extended);
             } else {
@@ -505,7 +508,12 @@ async fn sync(
         {
             report["system"]["security"] = json!({
                 "source": if apt { "apt" } else { "arch_audit" },
-                "status": if run.report_health { "error" } else { "disabled" },
+                "status": match (checks, requested) {
+                    (true, _) => "error",
+                    // Only servers that request checks know this status.
+                    (false, true) => "disabled_locally",
+                    (false, false) => "disabled",
+                },
                 "patches": []
             });
         }
@@ -605,6 +613,8 @@ mod report_tests {
 struct Plan {
     #[serde(default)]
     security_reports: bool,
+    #[serde(default)]
+    security_checks: bool,
     #[serde(default)]
     platform: Platform,
     protocol: Option<u64>,
@@ -733,7 +743,7 @@ fn scan_packages(desired: &Packages, file: Option<&String>) -> Result<Scan> {
     })
 }
 
-const USAGE: &str = "usage: packmesh-agent (interactive terminal) | packmesh-agent IP:PORT DEVICE [INVENTORY] | pair URL DEVICE | provision URL DEVICE | trust-rollouts URL DEVICE | sync URL DEVICE [--apply] | poll URL DEVICE | status | configure system|health|timer on|off";
+const USAGE: &str = "usage: packmesh-agent (interactive terminal) | packmesh-agent IP:PORT DEVICE [INVENTORY] | pair URL DEVICE | provision URL DEVICE | trust-rollouts URL DEVICE | sync URL DEVICE [--apply] | poll URL DEVICE | status | configure system|health|timer on|off | configure health panel";
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();

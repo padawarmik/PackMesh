@@ -139,7 +139,7 @@ impl App {
         self.spawn(ctx, move || Reply::Done(done, work()));
     }
 
-    fn set(&mut self, ctx: &egui::Context, key: &'static str, on: bool) {
+    fn set(&mut self, ctx: &egui::Context, key: &'static str, value: &'static str) {
         self.act(
             ctx,
             t("Zapisuję…", "Saving…"),
@@ -147,7 +147,7 @@ impl App {
                 "Zapisano. Panel zobaczy zmianę po następnym raporcie.",
                 "Saved. The dashboard updates after the next report.",
             ),
-            move || agent::set(key, on),
+            move || agent::set(key, value),
         );
     }
 
@@ -217,7 +217,7 @@ impl App {
                 Some(Fix::Set(key)) => {
                     let button = egui::Button::new(t("Włącz", "Turn on")).fill(WINE);
                     if ui.add_enabled(self.busy.is_none(), button).clicked() {
-                        self.set(ui.ctx(), key, true);
+                        self.set(ui.ctx(), key, "on");
                     }
                 }
                 Some(Fix::Pair) => self.pair_form(ui, status),
@@ -324,7 +324,27 @@ impl App {
                         .add_enabled(enabled && self.busy.is_none(), toggle)
                         .changed()
                     {
-                        self.set(ui.ctx(), key, on);
+                        self.set(ui.ctx(), key, if on { "on" } else { "off" });
+                    }
+                }
+                if s.report_system {
+                    if s.health_local.is_none() {
+                        ui.label(
+                            RichText::new(t(
+                                "O kontroli decyduje panel. Zmiana tutaj ma pierwszeństwo.",
+                                "The dashboard controls these checks. A change here takes precedence.",
+                            ))
+                            .color(MUTED)
+                            .size(12.0),
+                        );
+                    } else {
+                        let button = egui::Button::new(t(
+                            "Kontrola według ustawień panelu",
+                            "Use the dashboard setting for checks",
+                        ));
+                        if ui.add_enabled(self.busy.is_none(), button).clicked() {
+                            self.set(ui.ctx(), "health", "panel");
+                        }
                     }
                 }
             }

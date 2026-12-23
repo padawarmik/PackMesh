@@ -45,7 +45,8 @@ struct Settings {
     base: String,
     device: String,
     system: bool,
-    health: bool,
+    /// None follows the dashboard. A saved value always wins.
+    health: Option<bool>,
     extra: String,
 }
 
@@ -85,22 +86,39 @@ impl Settings {
             return Err(invalid.into());
         }
         cfg.system = values.get(SYSTEM) != Some(&"0");
-        cfg.health = values.get(HEALTH) == Some(&"1");
+        cfg.health = values.get(HEALTH).map(|v| *v == "1");
         Ok(cfg)
     }
 
     fn render(&self) -> String {
-        format!(
-            "{}{URL}={}\n{DEVICE}={}\n{SYSTEM}={}\n{HEALTH}={}\n",
+        let mut text = format!(
+            "{}{URL}={}\n{DEVICE}={}\n{SYSTEM}={}\n",
             self.extra,
             self.base,
             self.device,
-            u8::from(self.system),
-            u8::from(self.health)
-        )
+            u8::from(self.system)
+        );
+        if let Some(health) = self.health {
+            text += &format!("{HEALTH}={}\n", u8::from(health));
+        }
+        text
     }
 
-    async fn check(&self, client: &Client, dir: &Dir) -> std::result::Result<(), Problem> {
+    fn set_system(&mut self, on: bool) {
+        self.system = on;
+        // Drop a local opt-in with the report it needs, but keep an opt-out.
+        if !on && self.health == Some(true) {
+            self.health = None;
+        }
+    }
+
+    /// Whether checks run, given the setting published in the dashboard.
+    fn checks(&self, panel: bool) -> bool {
+        self.system && self.health.unwrap_or(panel)
+    }
+
+    /// Confirm access and return whether the dashboard turns on health checks.
+    async fn check(&self, client: &Client, dir: &Dir) -> std::result::Result<bool, Problem> {
         if self.device.is_empty() {
             return Err(Problem::Unconfigured);
         }
@@ -120,8 +138,16 @@ impl Settings {
                 .await
             {
                 Ok(r) => match r.status() {
-                    StatusCode::OK if super::response::<super::Packages>(r).await.is_ok() => {
-                        return Ok(());
+                    StatusCode::OK => {
+                        // Servers before 0.13.1 send no header.
+                        let panel = r
+                            .headers()
+                            .get(packmesh::SECURITY_CHECKS_HEADER)
+                            .is_some_and(|v| v == "1");
+                        if super::response::<super::Packages>(r).await.is_ok() {
+                            return Ok(panel);
+                        }
+                        Problem::Server
                     }
                     StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Problem::Denied,
                     StatusCode::NOT_FOUND => Problem::NotFound,
@@ -133,11 +159,11 @@ impl Settings {
         )
     }
 
-    async fn status(&self, client: &Client, dir: &Dir) -> &'static str {
-        self.check(client, dir)
-            .await
-            .err()
-            .map_or("Połączono · dostęp potwierdzony", Problem::label)
+    async fn status(&self, client: &Client, dir: &Dir) -> (&'static str, bool) {
+        match self.check(client, dir).await {
+            Ok(panel) => ("Połączono · dostęp potwierdzony", panel),
+            Err(problem) => (problem.label(), false),
+        }
     }
 }
 
@@ -157,9 +183,9 @@ pub(super) fn report_options(
     saved: Option<&str>,
     base: &str,
     device: &str,
-) -> Result<(bool, bool)> {
+) -> Result<(bool, Option<bool>)> {
     let system = std::env::var(SYSTEM).as_deref() != Ok("0");
-    let health = std::env::var(HEALTH);
+    let health = std::env::var_os(HEALTH).map(|v| v == "1");
     if let Some(text) = saved {
         let cfg = Settings::parse(Some(text))
             .map_err(|_| "unsupported agent.env; check settings before provisioning")?;
@@ -169,10 +195,14 @@ pub(super) fn report_options(
         // The installer does not source agent.env. Never override an explicit opt-out.
         return Ok((
             system && cfg.system,
-            cfg.health && health.as_deref() != Ok("0"),
+            if health == Some(false) {
+                health
+            } else {
+                cfg.health
+            },
         ));
     }
-    Ok((system, health.as_deref() == Ok("1")))
+    Ok((system, health))
 }
 
 pub(super) fn enable_timer() -> Result<()> {
@@ -222,7 +252,7 @@ pub async fn session(client: &Client) -> Result<()> {
     let mut saved = dir.settings()?;
     let mut cfg = Settings::parse(saved.as_deref())?;
     println!("Sprawdzam połączenie z serwerem…");
-    let mut status = cfg.status(client, &dir).await;
+    let (mut status, mut panel) = cfg.status(client, &dir).await;
     let mut notice = "";
     loop {
         let yes = |v| if v { "tak" } else { "nie" };
@@ -239,9 +269,14 @@ pub async fn session(client: &Client) -> Result<()> {
         println!("\n  [1] Serwer i urządzenie / parowanie");
         if !cfg.device.is_empty() {
             println!(
-                "  [2] Raport systemu       {}\n  [3] Stan aktualizacji    {}",
+                "  [2] Raport systemu       {}\n  [3] Stan aktualizacji    {}{}",
                 yes(cfg.system),
-                yes(cfg.system && cfg.health)
+                yes(cfg.checks(panel)),
+                if cfg.health.is_none() {
+                    " · ustawienie z panelu"
+                } else {
+                    " · ustawienie lokalne"
+                }
             );
             println!("  [4] Włącz timer   [5] Wyłącz timer\n  [6] Zaufaj serwerowi aktualizacji");
         }
@@ -302,24 +337,29 @@ pub async fn session(client: &Client) -> Result<()> {
             _ if cfg.device.is_empty() => continue,
             "2" => {
                 if !confirm(
-                    "Zmienić raport systemu i wyłączyć kontrolę aktualizacji? Lista pakietów jest zawsze wysyłana.",
+                    "Zmienić raport systemu? Bez niego kontrola aktualizacji nie działa. Lista pakietów jest zawsze wysyłana.",
                 )? {
                     continue;
                 }
-                cfg.system = !cfg.system;
-                cfg.health = false;
+                cfg.set_system(!cfg.system);
             }
             "3" => {
                 if !cfg.system {
                     notice = "Najpierw włącz raport systemu.";
                     continue;
                 }
-                if !confirm(
-                    "Zmienić kontrolę aktualizacji? Po włączeniu agent wykonuje dodatkowe zapytania sieciowe.",
-                )? {
-                    continue;
-                }
-                cfg.health = !cfg.health;
+                println!(
+                    "Po włączeniu agent może wykonywać dodatkowe zapytania sieciowe. Wybór lokalny ma pierwszeństwo przed panelem."
+                );
+                cfg.health =
+                    match ask("[t] włącz  [n] wyłącz  [p] według panelu  (Enter anuluje):")?
+                        .as_str()
+                    {
+                        "t" | "T" => Some(true),
+                        "n" | "N" => Some(false),
+                        "p" | "P" => None,
+                        _ => continue,
+                    };
             }
             "4" | "5" => {
                 let enable = choice == "4";
@@ -382,7 +422,7 @@ pub async fn session(client: &Client) -> Result<()> {
         }
         saved = dir.settings()?;
         cfg = Settings::parse(saved.as_deref())?;
-        status = cfg.status(client, &dir).await;
+        (status, panel) = cfg.status(client, &dir).await;
     }
 }
 
@@ -417,11 +457,11 @@ fn last_run(text: &str) -> Option<(bool, u64)> {
 /// Machine-readable state for the desktop app. Read-only and never prints the token.
 pub async fn status_json(client: &Client) -> Result<()> {
     let platform = super::platform()?;
-    let (cfg, connection) = match Dir::config(false) {
+    let (cfg, access) = match Dir::config(false) {
         Ok(dir) => {
             let cfg = Settings::parse(dir.settings()?.as_deref())?;
-            let connection = cfg.check(client, &dir).await.err();
-            (cfg, connection)
+            let access = cfg.check(client, &dir).await;
+            (cfg, access)
         }
         // A missing directory is a fresh install; unsafe permissions must stay an error.
         Err(e) => {
@@ -432,7 +472,7 @@ pub async fn status_json(client: &Client) -> Result<()> {
             {
                 return Err(e);
             }
-            (Settings::parse(None)?, Some(Problem::Unconfigured))
+            (Settings::parse(None)?, Err(Problem::Unconfigured))
         }
     };
     let systemctl = |args: &[&str]| {
@@ -456,11 +496,12 @@ pub async fn status_json(client: &Client) -> Result<()> {
             "platform": platform.as_str(),
             "server": cfg.base,
             "device": cfg.device,
-            "problem": connection,
+            "problem": access.err(),
             "polling": systemctl(&["is-active", TIMER]) == "active",
             "configurable": true,
             "report_system": cfg.system,
-            "report_health": cfg.system && cfg.health,
+            "report_health": cfg.checks(access.unwrap_or(false)),
+            "health_local": cfg.health,
             "missing_tools": missing_tools(platform.is_apt(), |p| std::path::Path::new(p).exists()),
             "last_run_ok": run.map(|r| r.0),
             "last_run": run.map(|r| r.1),
@@ -470,6 +511,7 @@ pub async fn status_json(client: &Client) -> Result<()> {
 }
 
 /// Change one local setting without a terminal: `configure system|health|timer on|off`.
+/// `configure health panel` drops the local choice and follows the dashboard.
 pub async fn configure(key: &str, value: &str) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     if std::fs::metadata("/proc/self")?.uid() == 0 {
@@ -478,6 +520,7 @@ pub async fn configure(key: &str, value: &str) -> Result<()> {
     let on = match value {
         "on" => true,
         "off" => false,
+        "panel" if key == "health" => false,
         _ => return Err(super::USAGE.into()),
     };
     let dir = Dir::config(false).map_err(|_| "not configured or unsafe config directory")?;
@@ -502,12 +545,9 @@ pub async fn configure(key: &str, value: &str) -> Result<()> {
                 Err("could not disable packmesh-agent.timer".into())
             };
         }
-        "system" => {
-            cfg.system = on;
-            cfg.health &= on;
-        }
+        "system" => cfg.set_system(on),
         "health" if on && !cfg.system => return Err("enable system reporting first".into()),
-        "health" => cfg.health = on,
+        "health" => cfg.health = (value != "panel").then_some(on),
         _ => return Err(super::USAGE.into()),
     }
     dir.replace("agent.env", cfg.render().as_bytes())
