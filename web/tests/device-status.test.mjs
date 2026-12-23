@@ -42,7 +42,7 @@ test("offline devices, empty profiles, counts and canary results say what is kno
   assert.match(card(device), /Podatne pakiety: 14/);
   assert.doesNotMatch(card(device), /stary agent/);
   assert.match(card({ ...device, agent_version: "0.12.0" }), /stary agent/);
-  assert.match(card(device, []), /Pusty profil.*Przypisz grupę/);
+  assert.match(card(device, []), /flex muted.*Pusty profil.*Przypisz grupę/);
 
   const offline = { ...device, connection: "offline" };
   assert.equal(tone(offline, 3), "muted");

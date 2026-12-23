@@ -1,5 +1,5 @@
 import { windowsInstall } from "./windows-install.ts";
-import { language, setLanguage, t } from "./i18n.ts";
+import { language, locale, setLanguage, t } from "./i18n.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { api, Conflict } from "./api";
@@ -35,8 +35,9 @@ import {
   Plus,
   ListChecks,
 } from "lucide-react";
-import { Attention, Card, Comparison, Reports, DeviceMeta, DeviceSummary, needsAttention, status } from "./Devices";
+import { ago, Attention, Card, Comparison, Reports, DeviceMeta, DeviceSummary, needsAttention, status } from "./Devices";
 import { Groups } from "./Groups";
+import { CopyCommand } from "./CopyCommand";
 import { Operations } from "./Operations";
 import { Revisions } from "./Revisions";
 const brand = (
@@ -124,33 +125,6 @@ function App() {
         )}
       </section>
     </main>
-  );
-}
-function CopyCommand({ command, label }: { command: string; label: string }) {
-  const [copied, setCopied] = useState<boolean>();
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  }
-  return (
-    <>
-      <code className="apply-command">{command}</code>
-      <button className="outline" onClick={copy}>
-        {copied ? t("Skopiowano", "Copied") : label}
-      </button>
-      {copied === false && (
-        <p role="status">
-          {t(
-            "Zaznacz i skopiuj polecenie ręcznie.",
-            "Select and copy the command manually.",
-          )}
-        </p>
-      )}
-    </>
   );
 }
 function WindowsCommand({ name }: { name: string }) {
@@ -274,6 +248,20 @@ function deviceName(hash: string) {
   }
 }
 
+/** Ticks on its own, so the rest of the dashboard does not render every minute. */
+function Updated({ at }: { at: number }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => tick(n => n + 1), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <div className="updated" title={new Date(at).toLocaleString(locale())}>
+      {t("Zaktualizowano:", "Updated:")} {ago(at / 1000)}
+    </div>
+  );
+}
+
 function Dashboard({
   picker,
   client,
@@ -313,6 +301,7 @@ function Dashboard({
     setError("");
   }, [lang]);
   const { revision, devices, history, admin } = fleet;
+  const user = fleet.user_name || fleet.user;
   const tabs = [
     ["status", t("Stan", "Status")],
     ["packages", t("Pakiety", "Packages")],
@@ -331,6 +320,7 @@ function Dashboard({
   }
   const [deferred, setDeferred] = useState(false);
   const [stale, setStale] = useState(false);
+  const [updated, setUpdated] = useState(Date.now);
   useEffect(() => {
     if (busy) return;
     let active = true;
@@ -347,6 +337,7 @@ function Dashboard({
         const next = await client.state();
         if (!active) return;
         setStale(false);
+        setUpdated(Date.now());
         // Keep the draft's base revision for optimistic concurrency checks.
         const hold = (!!panel || (!!selected && admin)) && next.revision !== revision;
         setDeferred(hold);
@@ -431,6 +422,8 @@ function Dashboard({
   }
   async function refresh() {
     setFleet(await client.state());
+    setStale(false);
+    setUpdated(Date.now());
   }
   async function finish(text: string) {
     open();
@@ -518,20 +511,23 @@ function Dashboard({
   function edit(d: Device) {
     if (!busy) location.hash = `device/${encodeURIComponent(d.name)}`;
   }
+  // Devices are opened from the overview, so it stays marked on their pages.
+  const section = page === "device" ? "overview" : page;
   const nav = pages.map(([id, name, Icon]) => (
-    <button
-      disabled={busy}
+    <a
       key={name}
+      href={`#${id}`}
       title={name}
       aria-label={name}
-      aria-current={page === id ? "page" : undefined}
-      className={page === id ? "active" : ""}
-      onClick={() => { location.hash = id; }}
+      aria-disabled={busy}
+      aria-current={page === id ? "page" : section === id ? "true" : undefined}
+      className={section === id ? "active" : ""}
+      onClick={(e) => { if (busy) e.preventDefault(); }}
     >
       <Icon />
       <span>{name}</span>
       {id === "groups" && <b>{Object.keys(profiles.groups).length}</b>}
-    </button>
+    </a>
   ));
   return (
     <div className="shell">
@@ -539,15 +535,31 @@ function Dashboard({
         {brand}
         <nav aria-label={t("Widoki", "Views")}>{nav}</nav>
         <div className="side-foot">
-          <div className="identity" title={fleet.user}>
-            <strong>{fleet.user}</strong>
-            <small>{admin ? "Administrator" : t("Obserwator", "Viewer")}</small>
+          <div className="account">
+            <div className="identity" title={fleet.user}>
+              <strong>{user}</strong>
+              <small>{admin ? "Administrator" : t("Obserwator", "Viewer")}</small>
+            </div>
+            <button
+              title={t(`Wyloguj: ${user}`, `Sign out: ${user}`)}
+              aria-label={t("Wyloguj", "Sign out")}
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  await client.logout();
+                  logout();
+                })
+              }
+            >
+              <LogOut />
+            </button>
           </div>
           <div className="server-version">
             {t("Serwer v", "Server v")}
             {fleet.server_version} · {t("Rewizja #", "Revision #")}
             {revision}
           </div>
+          <Updated at={updated} />
           <div className="actionsBar">
             {picker}
             {admin && (
@@ -567,19 +579,6 @@ function Dashboard({
               onClick={() => run(refresh)}
             >
               <RefreshCw />
-            </button>
-            <button
-              title={t(`Wyloguj: ${fleet.user}`, `Sign out: ${fleet.user}`)}
-              aria-label={t("Wyloguj", "Sign out")}
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  await client.logout();
-                  logout();
-                })
-              }
-            >
-              <LogOut />
             </button>
           </div>
         </div>
@@ -870,7 +869,6 @@ function Dashboard({
                 device={d}
                 fleet={fleet}
                 busy={busy}
-                onClick={() => edit(d)}
               />
             ))}
             {!visible.length && (
@@ -885,7 +883,8 @@ function Dashboard({
         )}
         {page === "history" && (
           <div className="history-grid">
-            <Operations load={client.operations} devices={devices.map(d => d.name)} changed={fleet} />
+            <Operations load={client.operations} devices={devices.map(d => d.name)} changed={fleet}
+              actor={id => id === fleet.user ? user : id} />
             <Revisions
               revision={revision}
               history={history}

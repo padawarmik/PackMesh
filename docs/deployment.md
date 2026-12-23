@@ -55,6 +55,10 @@ manager to provision an **existing Kubernetes Secret** named `packmesh-server`
   claims. Obtain the subjects for this client from the provider; they may be
   client-specific. Do not substitute emails, group names or wildcards.
 
+The server requests the `openid` and `profile` scopes. The dashboard shows the
+`name`, `preferred_username` or `email` claim from the signed ID token, or the
+`sub` value when none is present. These claims never affect access.
+
 For Pocket ID roles set Helm `groupRoles: true` and supply
 `PACKMESH_OIDC_ADMIN_GROUP` and `PACKMESH_OIDC_VIEWER_GROUP` **instead of**
 `PACKMESH_OIDC_ADMIN_SUBJECTS`. Configure the `groups` scope and a string-array

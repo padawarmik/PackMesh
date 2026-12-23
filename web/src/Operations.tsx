@@ -35,7 +35,9 @@ export function mergePage(page: Operation[], loaded: Operation[]) {
   return [...page, ...loaded.filter(op => op.id < last.id)];
 }
 
-export function OperationList({ operations }: { operations: Operation[] }) {
+export function OperationList({ operations, actor = id => id }: {
+  operations: Operation[]; actor?: (id: string) => string;
+}) {
   return operations.map(op => {
     const color = tone(op.result);
     return (
@@ -43,7 +45,7 @@ export function OperationList({ operations }: { operations: Operation[] }) {
         <span className={`dot ${color}`} />
         <div>
           <strong>{action(op.action)}{op.canary_version && ` ${op.canary_version}`}</strong>
-          <small>{op.device ?? t("Flota", "Fleet")} · {op.actor} · #{op.id}</small>
+          <small>{op.device ?? t("Flota", "Fleet")} · {actor(op.actor)} · #{op.id}</small>
         </div>
         <span className={`pill ${color}`}>{results[op.result] ?? op.result}</span>
         <time title={[
@@ -56,8 +58,9 @@ export function OperationList({ operations }: { operations: Operation[] }) {
 }
 
 /** `changed` is any value that gets a new identity whenever the fleet is refreshed. */
-export function Operations({ load, devices, changed }: {
+export function Operations({ load, devices, changed, actor }: {
   load: ReturnType<typeof api>["operations"]; devices: string[]; changed: unknown;
+  actor: (id: string) => string;
 }) {
   const [filter, setFilter] = useState<OperationFilter>({});
   const [list, setList] = useState<{ rows: Operation[]; more: boolean }>();
@@ -131,7 +134,7 @@ export function Operations({ load, devices, changed }: {
       {error && <p role="alert">{error}</p>}
       {!list && !error && <p role="status">{t("Wczytywanie…", "Loading…")}</p>}
       {list?.rows.length === 0 && <p className="empty">{t("Brak operacji.", "No operations.")}</p>}
-      {list && <OperationList operations={list.rows} />}
+      {list && <OperationList operations={list.rows} actor={actor} />}
       {list?.more && (
         <button className="link" disabled={loading} onClick={() => void older(list.rows.at(-1)!.id)}>{t("Pokaż starsze", "Show older")}</button>
       )}
