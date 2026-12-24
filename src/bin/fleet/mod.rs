@@ -23,7 +23,10 @@ use std::{
     env,
     net::{IpAddr, Ipv4Addr},
 };
-use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
+use tower_http::{
+    services::ServeDir,
+    set_header::{SetResponseHeader, SetResponseHeaderLayer},
+};
 
 type Api<T> = Result<T, Status>;
 const DB: Status = Status::SERVICE_UNAVAILABLE;
@@ -893,11 +896,33 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         if !std::path::Path::new(&root).join("index.html").is_file() {
             return Err("invalid PACKMESH_WEB_DIR".into());
         }
-        app = app.fallback_service(ServeDir::new(root));
+        // Vite puts a content hash in these names, so a changed file gets a new URL.
+        let assets = SetResponseHeader::overriding(
+            ServeDir::new(std::path::Path::new(&root).join("assets")),
+            header::CACHE_CONTROL,
+            |res: &axum::http::Response<_>| {
+                (res.status().is_success() || res.status() == Status::NOT_MODIFIED).then_some(
+                    header::HeaderValue::from_static("public, max-age=31536000, immutable"),
+                )
+            },
+        );
+        app = app
+            .nest_service("/assets", assets)
+            .fallback_service(ServeDir::new(root));
     }
+    app = app.layer(SetResponseHeaderLayer::if_not_present(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    ));
     for (name, value) in [
         (header::REFERRER_POLICY, "no-referrer"),
-        (header::CACHE_CONTROL, "no-store"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        // Browsers ignore this over plain HTTP, so local runs are unaffected.
+        (header::STRICT_TRANSPORT_SECURITY, "max-age=31536000"),
+        (
+            header::HeaderName::from_static("permissions-policy"),
+            "camera=(), microphone=(), geolocation=()",
+        ),
         (
             header::CONTENT_SECURITY_POLICY,
             "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
