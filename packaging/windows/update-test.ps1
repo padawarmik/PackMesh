@@ -139,6 +139,11 @@ function Installed($Name) {
         Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -like "$Name*" }
 }
 Check (!(Installed 'WinDirStat')) 'The test package is already installed'
+# A read right after the connection can be empty. The service must wait for the request.
+for ($i = 0; $i -lt 300; $i++) { Check ((Request-Install 'choco:--invalid') -ceq 'ERROR') 'Invalid package accepted' }
+$early = @(Select-String -LiteralPath "$root\installer.log" -SimpleMatch 'closed the connection').Count
+Check ($early -eq 0) "$early of 300 requests were refused before they arrived"
+Write-Host 'PASS requests are read completely'
 $result = Request-Install 'winget:WinDirStat.WinDirStat'
 if ($result -cne 'OK') { Show-WinGetLog }
 Check ($result -ceq 'OK') 'WinGet installation failed'
