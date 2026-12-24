@@ -47,7 +47,7 @@ const path = require("node:path");
     await page.getByText(/Nie udało się zlecić odinstalowania/).waitFor();
     await page.getByRole("button", { name: "Wróć do przeglądu" }).click();
     await page.locator("select.language").selectOption("en");
-    await page.getByRole("button", { name: "Security", exact: true }).click();
+    await page.getByRole("link", { name: "Security", exact: true }).click();
     await page.waitForURL("**/#security");
     await page.locator(".security-warning").getByRole("link", { name: "lab · No security report" }).click();
     await page.getByRole("button", { name: "Back to security" }).waitFor();

@@ -1,5 +1,5 @@
 import { windowsInstall } from "./windows-install.ts";
-import { language, setLanguage, t } from "./i18n.ts";
+import { language, locale, setLanguage, t } from "./i18n.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { api, Conflict } from "./api";
@@ -21,6 +21,7 @@ import "./style.css";
 
 import {
   ArrowLeft,
+  Bot,
   ShieldCheck,
   LayoutDashboard,
   Columns2,
@@ -35,9 +36,12 @@ import {
   Plus,
   ListChecks,
 } from "lucide-react";
-import { Attention, Card, Comparison, Reports, DeviceMeta, DeviceSummary, needsAttention, status } from "./Devices";
+import { ago, Attention, Card, Comparison, Reports, DeviceMeta, DeviceSummary, needsAttention, status } from "./Devices";
 import { Groups } from "./Groups";
+import { CopyCommand } from "./CopyCommand";
+import { McpAccess } from "./McpAccess";
 import { Operations } from "./Operations";
+import { Revisions } from "./Revisions";
 const brand = (
   <div className="brand">
     <img src="/favicon.svg" alt="" />
@@ -49,6 +53,7 @@ type Panel =
   | { kind: "revision" | "conflict"; profiles: Profiles; id: number }
   | { kind: "code"; name: string; code: string }
   | { kind: "json" }
+  | { kind: "mcp" }
   | { kind: "bulk" };
 function message(e: unknown) {
   return e instanceof Error
@@ -123,33 +128,6 @@ function App() {
         )}
       </section>
     </main>
-  );
-}
-function CopyCommand({ command, label }: { command: string; label: string }) {
-  const [copied, setCopied] = useState<boolean>();
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  }
-  return (
-    <>
-      <code className="apply-command">{command}</code>
-      <button className="outline" onClick={copy}>
-        {copied ? t("Skopiowano", "Copied") : label}
-      </button>
-      {copied === false && (
-        <p role="status">
-          {t(
-            "Zaznacz i skopiuj polecenie ręcznie.",
-            "Select and copy the command manually.",
-          )}
-        </p>
-      )}
-    </>
   );
 }
 function WindowsCommand({ name }: { name: string }) {
@@ -273,6 +251,20 @@ function deviceName(hash: string) {
   }
 }
 
+/** Ticks on its own, so the rest of the dashboard does not render every minute. */
+function Updated({ at }: { at: number }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => tick(n => n + 1), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <div className="updated" title={new Date(at).toLocaleString(locale())}>
+      {t("Zaktualizowano:", "Updated:")} {ago(at / 1000)}
+    </div>
+  );
+}
+
 function Dashboard({
   picker,
   client,
@@ -312,6 +304,7 @@ function Dashboard({
     setError("");
   }, [lang]);
   const { revision, devices, history, admin } = fleet;
+  const user = fleet.user_name || fleet.user;
   const tabs = [
     ["status", t("Stan", "Status")],
     ["packages", t("Pakiety", "Packages")],
@@ -330,6 +323,7 @@ function Dashboard({
   }
   const [deferred, setDeferred] = useState(false);
   const [stale, setStale] = useState(false);
+  const [updated, setUpdated] = useState(Date.now);
   useEffect(() => {
     if (busy) return;
     let active = true;
@@ -346,6 +340,7 @@ function Dashboard({
         const next = await client.state();
         if (!active) return;
         setStale(false);
+        setUpdated(Date.now());
         // Keep the draft's base revision for optimistic concurrency checks.
         const hold = (!!panel || (!!selected && admin)) && next.revision !== revision;
         setDeferred(hold);
@@ -430,6 +425,8 @@ function Dashboard({
   }
   async function refresh() {
     setFleet(await client.state());
+    setStale(false);
+    setUpdated(Date.now());
   }
   async function finish(text: string) {
     open();
@@ -517,20 +514,23 @@ function Dashboard({
   function edit(d: Device) {
     if (!busy) location.hash = `device/${encodeURIComponent(d.name)}`;
   }
+  // Devices are opened from the overview, so it stays marked on their pages.
+  const section = page === "device" ? "overview" : page;
   const nav = pages.map(([id, name, Icon]) => (
-    <button
-      disabled={busy}
+    <a
       key={name}
+      href={`#${id}`}
       title={name}
       aria-label={name}
-      aria-current={page === id ? "page" : undefined}
-      className={page === id ? "active" : ""}
-      onClick={() => { location.hash = id; }}
+      aria-disabled={busy}
+      aria-current={page === id ? "page" : section === id ? "true" : undefined}
+      className={section === id ? "active" : ""}
+      onClick={(e) => { if (busy) e.preventDefault(); }}
     >
       <Icon />
       <span>{name}</span>
       {id === "groups" && <b>{Object.keys(profiles.groups).length}</b>}
-    </button>
+    </a>
   ));
   return (
     <div className="shell">
@@ -538,17 +538,43 @@ function Dashboard({
         {brand}
         <nav aria-label={t("Widoki", "Views")}>{nav}</nav>
         <div className="side-foot">
-          <div className="identity" title={fleet.user}>
-            <strong>{fleet.user}</strong>
-            <small>{admin ? "Administrator" : t("Obserwator", "Viewer")}</small>
+          <div className="account">
+            <div className="identity" title={fleet.user}>
+              <strong>{user}</strong>
+              <small>{admin ? "Administrator" : t("Obserwator", "Viewer")}</small>
+            </div>
+            <button
+              title={t(`Wyloguj: ${user}`, `Sign out: ${user}`)}
+              aria-label={t("Wyloguj", "Sign out")}
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  await client.logout();
+                  logout();
+                })
+              }
+            >
+              <LogOut />
+            </button>
           </div>
           <div className="server-version">
             {t("Serwer v", "Server v")}
             {fleet.server_version} · {t("Rewizja #", "Revision #")}
             {revision}
           </div>
+          <Updated at={updated} />
           <div className="actionsBar">
             {picker}
+            {admin && (
+              <button
+                title={t("Agenci AI (MCP)", "AI agents (MCP)")}
+                aria-label={t("Agenci AI (MCP)", "AI agents (MCP)")}
+                disabled={busy}
+                onClick={() => open({ kind: "mcp" })}
+              >
+                <Bot />
+              </button>
+            )}
             {admin && (
               <button
                 title={t("Edytor JSON", "JSON editor")}
@@ -566,19 +592,6 @@ function Dashboard({
               onClick={() => run(refresh)}
             >
               <RefreshCw />
-            </button>
-            <button
-              title={t(`Wyloguj: ${fleet.user}`, `Sign out: ${fleet.user}`)}
-              aria-label={t("Wyloguj", "Sign out")}
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  await client.logout();
-                  logout();
-                })
-              }
-            >
-              <LogOut />
             </button>
           </div>
         </div>
@@ -869,7 +882,6 @@ function Dashboard({
                 device={d}
                 fleet={fleet}
                 busy={busy}
-                onClick={() => edit(d)}
               />
             ))}
             {!visible.length && (
@@ -884,46 +896,14 @@ function Dashboard({
         )}
         {page === "history" && (
           <div className="history-grid">
-            <Operations operations={fleet.operations} />
-            <section className="box">
-              <div className="boxhead">
-                <h2>{t("Rewizje profili", "Profile revisions")}</h2>
-              </div>
-              {revision === 0 ? (
-                <p className="empty">
-                  {t("Brak opublikowanych rewizji.", "No published revisions.")}
-                </p>
-              ) : (
-                [...new Set([revision, ...history])]
-                  .sort((a, b) => b - a)
-                  .map((id) => (
-                    <div key={id} className="row group">
-                      <strong className="grow">
-                        {t("Rewizja #", "Revision #")}
-                        {id}
-                      </strong>
-                      {id === revision && (
-                        <span className="pill mint">{t("Aktualna", "Current")}</span>
-                      )}
-                      <button
-                        disabled={busy}
-                        onClick={() =>
-                          run(async () =>
-                            open({
-                              kind: "revision",
-                              id,
-                              profiles: await client.revision(id),
-                            }),
-                          )
-                        }
-                      >
-                        {t("Zobacz #", "View #")}
-                        {id}
-                      </button>
-                    </div>
-                  ))
-              )}
-            </section>
+            <Operations load={client.operations} devices={devices.map(d => d.name)} changed={fleet}
+              actor={id => id === fleet.user ? user : id} />
+            <Revisions
+              revision={revision}
+              history={history}
+              busy={busy}
+              open={id => run(async () => open({ kind: "revision", id, profiles: await client.revision(id) }))}
+            />
             <Reports fleet={fleet} />
           </div>
         )}
@@ -935,6 +915,7 @@ function Dashboard({
           close={() => open()}
         >
           <fieldset disabled={busy}>
+            {admin && panel.kind === "mcp" && <McpAccess client={client} />}
             {admin && panel.kind === "bulk" && (
               <BulkForm profiles={profiles} publish={publish} />
             )}

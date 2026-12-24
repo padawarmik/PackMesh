@@ -70,6 +70,8 @@ impl<T> Store<T> {
 #[derive(Clone)]
 pub(super) struct User {
     pub subject: String,
+    /// For display only. Providers let users change it, so never use it for access.
+    pub name: Option<String>,
     pub admin: bool,
 }
 
@@ -243,6 +245,7 @@ pub(super) async fn login(State(f): State<Fleet>) -> Api<Response> {
             CsrfToken::new_random,
             Nonce::new_random,
         )
+        .add_scope(openidconnect::Scope::new("profile".into()))
         .set_pkce_challenge(challenge);
     let request = if a.groups.is_some() {
         request.add_scope(openidconnect::Scope::new("groups".into()))
@@ -315,6 +318,21 @@ pub(super) async fn callback(
         return Err(DENIED);
     }
     let subject = claims.subject().as_str();
+    let name = [
+        claims
+            .name()
+            .and_then(|name| name.get(None))
+            .map(|name| name.as_str()),
+        claims.preferred_username().map(|name| name.as_str()),
+        claims.email().map(|email| email.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::trim)
+    .find(|name| {
+        !name.is_empty() && name.chars().count() <= 100 && !name.contains(char::is_control)
+    })
+    .map(str::to_owned);
     let memberships = &claims.additional_claims().groups;
     let admin = match &a.groups {
         Some((admin, _)) if memberships.contains(admin) => true,
@@ -332,6 +350,7 @@ pub(super) async fn callback(
     let handle = a.sessions.insert(
         User {
             subject: subject.to_owned(),
+            name,
             admin,
         },
         ttl,
@@ -347,6 +366,9 @@ pub(super) async fn callback(
 }
 
 impl Auth {
+    pub(super) fn own_origin(&self, origin: &header::HeaderValue) -> bool {
+        origin == self.origin.as_str()
+    }
     pub(super) fn session(&self, key: &[u8; 32]) -> Api<User> {
         self.sessions
             .0

@@ -4,6 +4,7 @@ import {
 } from "./api";
 import { upgradeLabel, modeLabels, type Device, type Fleet } from "./profiles";
 import { t, locale } from "./i18n.ts";
+import { CopyCommand } from "./CopyCommand";
 import "./Rollouts.css";
 
 type Client = ReturnType<typeof api>;
@@ -12,6 +13,18 @@ const date = (seconds: number) => new Date(seconds * 1000).toLocaleString(locale
 const range = ({ starts, ends }: { starts: number; ends: number }) =>
   `${date(starts)} – ${date(ends)}`;
 const wave = (index: number) => index === 0 ? 1 : index < 4 ? 2 : 3;
+
+/** The browser picks the format of a native date field. Repeat the value in the dashboard's own format. */
+function Moment({ name, label }: { name: string; label: string }) {
+  const [value, setValue] = useState("");
+  const seconds = Date.parse(value) / 1000;
+  return (
+    <div>
+      <label>{label}<input name={name} type="datetime-local" required onChange={e => setValue(e.target.value)} /></label>
+      <small>{Number.isNaN(seconds) ? "—" : date(seconds)}</small>
+    </div>
+  );
+}
 
 export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
   const title = t("Pełna aktualizacja systemu", "Full system upgrade");
@@ -52,6 +65,11 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
   const isBlocked = (d: Device) => !selected.includes(d.name) && !!rolloutBlock(d, fleet.profiles, now, fleet.rollout_key);
   const ready = fleet.devices.filter(d => !isBlocked(d));
   const blocked = fleet.devices.filter(isBlocked);
+  const reasons = new Map<string, number>();
+  for (const d of blocked) {
+    const reason = rolloutBlock(d, fleet.profiles, now, fleet.rollout_key)!;
+    reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+  }
   const target = (d: Device) => {
     const index = selected.indexOf(d.name);
     const block = rolloutBlock(d, fleet.profiles, now, fleet.rollout_key);
@@ -95,13 +113,14 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
               "Podczas parowania agent pobierze klucz publiczny. Porównaj go z poniższym i potwierdź zgodę na pełne aktualizacje systemu przez administratorów serwera.",
               "During pairing, the agent downloads the public key. Compare it with the key below and confirm that server administrators may perform full system upgrades.",
             )}</p>
-            <code className="apply-command">{fleet.rollout_key}</code>
+            <CopyCommand command={fleet.rollout_key} label={t("Kopiuj klucz", "Copy key")} />
             <p>{t(
               "Na już sparowanym urządzeniu uruchom poniższe polecenie jako zwykły użytkownik. Agent 0.8.0 lub nowszy poprosi o sudo. Nie zastąpi istniejącego klucza ani lokalnego okna.",
               "On a paired device, run the command below as a regular user. Agent 0.8.0 or later will prompt for sudo. It will not replace an existing key or local maintenance window.",
             )}</p>
             {fleet.devices.filter(d => d.paired && d.platform !== "windows").map(d => (
-              <code className="apply-command" key={d.name}>packmesh-agent trust-rollouts {window.location.origin} {d.name}</code>
+              <CopyCommand key={d.name} command={`packmesh-agent trust-rollouts ${window.location.origin} ${d.name}`}
+                label={t(`Kopiuj dla ${d.name}`, `Copy for ${d.name}`)} />
             ))}
             <p>{t("Po zatwierdzeniu włącz tryb Auto i poczekaj na kolejny raport agenta.", "After confirming, enable Auto mode and wait for the next agent report.")}</p>
           </> : <p>{t("Administrator musi skonfigurować na serwerze PACKMESH_ROLLOUT_SIGNING_KEY.", "An administrator must configure PACKMESH_ROLLOUT_SIGNING_KEY on the server.")}</p>}
@@ -111,7 +130,9 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
           {!fleet.devices.length && <p>{t("Brak urządzeń.", "No devices.")}</p>}
           {ready.map(target)}
           {!!blocked.length && <details open={!ready.length}>
-            <summary>{t("Niedostępne teraz", "Unavailable now")} ({blocked.length})</summary>
+            <summary>{t("Niedostępne teraz", "Unavailable now")} ({blocked.length})
+              <small> · {[...reasons].map(([reason, count]) => reasons.size > 1 ? `${reason} (${count})` : reason).join(" · ")}</small>
+            </summary>
             {blocked.map(target)}
           </details>}
           {!!selected.length && <div className="row">
@@ -140,8 +161,8 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
               ends: Date.parse(String(data.get("ends"))) / 1000,
             });
           }}>
-            <label>{t("Od", "From")}<input name="starts" type="datetime-local" required /></label>
-            <label>{t("Do", "To")}<input name="ends" type="datetime-local" required /></label>
+            <Moment name="starts" label={t("Od", "From")} />
+            <Moment name="ends" label={t("Do", "To")} />
             <button className="outline" disabled={!selected.length}>{t("Zaplanuj aktualizację", "Schedule upgrade")}</button>
           </form>
         </fieldset>

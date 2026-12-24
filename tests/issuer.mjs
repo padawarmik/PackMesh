@@ -47,6 +47,7 @@ const server = createServer(async (req, res) => {
       claims.groups = mode === 'viewer' ? ['readers'] : ['operators'];
       if (mode === 'viewer') claims.sub = 'test-viewer';
     }
+    if (request.get('scope').split(' ').includes('profile') && mode !== 'viewer') claims.name = 'Test Admin';
     const invalid = {outsider:{sub:'unlisted'},nonce:{nonce:random()},issuer:{iss:'https://invalid.example'},
       audience:{aud:'other'},expired:{exp:now-600},azp:{azp:'other'}, future:{iat:now+3600}};
     Object.assign(claims,invalid[mode]);

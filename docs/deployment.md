@@ -55,6 +55,10 @@ manager to provision an **existing Kubernetes Secret** named `packmesh-server`
   claims. Obtain the subjects for this client from the provider; they may be
   client-specific. Do not substitute emails, group names or wildcards.
 
+The server requests the `openid` and `profile` scopes. The dashboard shows the
+`name`, `preferred_username` or `email` claim from the signed ID token, or the
+`sub` value when none is present. These claims never affect access.
+
 For Pocket ID roles set Helm `groupRoles: true` and supply
 `PACKMESH_OIDC_ADMIN_GROUP` and `PACKMESH_OIDC_VIEWER_GROUP` **instead of**
 `PACKMESH_OIDC_ADMIN_SUBJECTS`. Configure the `groups` scope and a string-array
@@ -74,11 +78,13 @@ the internal ClusterIP and the proxy-to-pod hop use HTTP on port 8080.
 
 Package history needs migration 0020. If runtime and migration roles differ,
 grant the runtime role SELECT and INSERT on `package_changes` and USAGE on its
-identity sequence.
+identity sequence. AI agent access needs migration 0022 and its
+[grants](mcp.md#security); `/healthz` fails without them.
 
 Upgrade the server before agents. Run migration 0009; if runtime and migration
 roles differ, grant the runtime role SELECT, INSERT and UPDATE on `operations`
-and USAGE on its identity sequence. History shows the latest 100 operations.
+and USAGE on its identity sequence. History loads 50
+operations at a time and leaves out successful scheduled syncs by default.
 The server keeps operation rows for audit and failure counts. Use one replica
 for session storage and SSE. Disable proxy buffering on `/v1/admin/events`.
 

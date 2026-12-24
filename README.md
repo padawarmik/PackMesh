@@ -20,7 +20,7 @@ The command checks the pinned installer SHA-256 before execution. The default lo
 is empty; see the manual setup for package permissions or pairing an existing installation.
 
 ```powershell
-& { $ErrorActionPreference='Stop'; $id=[Security.Principal.WindowsIdentity]::GetCurrent(); if ([Security.Principal.WindowsPrincipal]::new($id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use a non-elevated terminal' }; $p=Start-Process 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList ('-NoProfile -Command "$ErrorActionPreference=''Stop''; $file=Join-Path ''C:\Program Files'' ([guid]::NewGuid().ToString() + ''.ps1''); try { Invoke-WebRequest -UseBasicParsing ''https://github.com/padawarmik/PackMesh/releases/download/v0.14.0/install.ps1'' -OutFile $file; if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne ''40d0d2467e89473687042e765406c4fbc338dfbaab625d9681b36c715fa40a85'') { throw ''Invalid installer hash'' }; & $file -Server ''https://fleet.example.org'' -Device ''laptop'' -UserSid ' + $id.User.Value + ' } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }"'); if ($p.ExitCode -ne 0) { throw 'Machine setup failed' }; & 'C:\Program Files\PackMesh\packmesh-agent.exe' provision 'https://fleet.example.org' 'laptop'; if ($LASTEXITCODE) { throw 'Provisioning failed' } }
+& { $ErrorActionPreference='Stop'; $id=[Security.Principal.WindowsIdentity]::GetCurrent(); if ([Security.Principal.WindowsPrincipal]::new($id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use a non-elevated terminal' }; $p=Start-Process 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList ('-NoProfile -Command "$ErrorActionPreference=''Stop''; $file=Join-Path ''C:\Program Files'' ([guid]::NewGuid().ToString() + ''.ps1''); try { Invoke-WebRequest -UseBasicParsing ''https://github.com/padawarmik/PackMesh/releases/download/v0.15.0/install.ps1'' -OutFile $file; if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne ''c60786d469e2b5b0ba8b0f58f427960866148bd5b703487770706e62c3a0561e'') { throw ''Invalid installer hash'' }; & $file -Server ''https://fleet.example.org'' -Device ''laptop'' -UserSid ' + $id.User.Value + ' } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }"'); if ($p.ExitCode -ne 0) { throw 'Machine setup failed' }; & 'C:\Program Files\PackMesh\packmesh-agent.exe' provision 'https://fleet.example.org' 'laptop'; if ($LASTEXITCODE) { throw 'Provisioning failed' } }
 ```
 
 Windows targets use exact package manager IDs. For example, add this property
@@ -290,11 +290,11 @@ Do not commit credentials. There is no automatic `.env` loading.
 All database commands require `DATABASE_URL`. `serve` also requires the public
 URL, OIDC client settings and one access policy, even without the frontend. Register the exact
 redirect URI `https://fleet.example.org/auth/callback` (substitute your origin).
-Enable authorization code flow with S256 PKCE, `openid` scope and RS256-signed
+Enable authorization code flow with S256 PKCE, `openid` and `profile` scopes and RS256-signed
 ID tokens. See [provider setup](docs/deployment.md#configure-openid-connect).
 
 Use a dedicated database. Run migrations with schema privileges. The runtime
-role needs read/insert on `profile_revisions`, sequence usage (including `rollout_id`), read/insert/update on `operations` and `rollout_targets`, read/insert on `package_changes` and read/write/delete on `device_access`. Do not run as a DB superuser.
+role needs read/insert on `profile_revisions`, sequence usage (including `rollout_id`), read/insert/update on `operations` and `rollout_targets`, read/insert on `package_changes` and read/write/delete on `device_access` and `mcp_tokens`. Do not run as a DB superuser.
 
 ```sh
 target/debug/packmesh-server migrate
@@ -325,6 +325,9 @@ agent to omit that summary. Device pairing is independent of admin sign-in.
    from the profile also revokes access, even if an old revision is restored.
 
 See [deployment](docs/deployment.md) for the container, Helm and Argo CD.
+
+AI agents can read and configure the fleet over MCP (0.15.0+). See the
+[MCP guide](docs/mcp.md) for tokens, tools and limits.
 
 ## Profiles and history
 

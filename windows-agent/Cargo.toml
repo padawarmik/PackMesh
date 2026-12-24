@@ -3,7 +3,7 @@ resolver = "3"
 
 [package]
 name = "packmesh-agent"
-version = "0.14.0"
+version = "0.15.0"
 edition = "2024"
 publish = false
 

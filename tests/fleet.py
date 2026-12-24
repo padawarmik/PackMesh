@@ -134,13 +134,13 @@ session = cookie.split(";")[0]
 auth(url, flow, 401)
 auth(origin + pair, session, 403, "POST", {"Origin": origin})
 auth(origin + pair, session, 403, "POST", {"Origin": "https://other.invalid", "X-PackMesh": "1"})
-assert api(state, admin)["user"] == "test-admin"
+assert api(state, admin)["user"] == "test-admin" and api(state, admin)["user_name"] == "Test Admin"
 assert api(state, admin)["admin"]
 sync_request = pair.removesuffix("pair") + "sync"
 admin_session = session
 url, flow = begin("viewer")
 session = auth(url, flow)["Set-Cookie"].split(";")[0]
-assert not api(state, admin)["admin"]
+assert not api(state, admin)["admin"] and api(state, admin)["user_name"] is None
 with subscribe():
     for path, verb in [(profiles, "PUT"), (pair, "POST"), (pair.removesuffix("/pair"), "DELETE"),
                        (sync_request, "POST"), (pair.removesuffix("pair") + "remove", "POST")]:
@@ -981,6 +981,43 @@ publish_policy()
 assert laptop_state()['projected'] and laptop_state()['unmanaged'] == 1
 print('Drift and history: baseline, changes, rejected reports, re-pairing and paging passed')
 
+operations = '/v1/admin/operations'
+api(operations, status=401)
+api(operations, key, status=401)
+url, flow = begin("viewer")
+session = auth(url, flow)["Set-Cookie"].split(";")[0]
+api(operations, admin)
+session = admin_session
+for bad in ['kind=typo', 'status=typo', 'before=x', 'routine=x']:
+    api(f'{operations}?{bad}', admin, status=400)
+sql("INSERT INTO operations(device,actor,action,result,finished_at) "
+    "SELECT 'busy','agent','scheduled',CASE n WHEN 7 THEN 'report_failed' ELSE 'ok' END,now() FROM generate_series(1,120) n")
+# Routine syncs fill the plain list. The default view must still reach older events.
+assert {op['device'] for op in api(operations + '?routine=true', admin)} == {'busy'}
+latest = api(operations, admin)
+assert [op['result'] for op in latest if op['device'] == 'busy'] == ['report_failed']
+assert any(op['action'].startswith('publish #') for op in latest)
+paged, before = [], ''
+while page := api(f'{operations}?routine=true&device=busy{before}', admin):
+    assert len(page) <= 50
+    paged += page
+    before = f"&before={page[-1]['id']}"
+ids = [op['id'] for op in paged]
+assert len(ids) == 120 and ids == sorted(set(ids), reverse=True)
+def actions(query):
+    return {op['action'].split(' #')[0] for op in api(f'{operations}?{query}', admin)}
+
+
+assert actions('kind=profiles') == {'publish'}
+assert actions('kind=access') <= {'pair', 'revoke', 'issue code'} and 'pair' in actions('kind=access')
+assert actions('kind=agent') == {'agent canary'}
+assert actions('kind=sync') <= {'sync', 'cli', 'scheduled'}
+outcomes = {status: {op['result'] for op in api(f'{operations}?status={status}', admin)} for status in ['ok', 'failed', 'active']}
+assert outcomes['ok'] <= {'ok', 'confirmed'} and 'report_failed' in outcomes['failed']
+assert not outcomes['failed'] & {'ok', 'confirmed', 'queued', 'running', 'selected', 'offered'}
+assert outcomes['active'] <= {'queued', 'running', 'selected', 'offered'}
+print('Operation history: access, filters, routine syncs and paging passed')
+
 
 def checks_header():
     request = Request(origin + device + '/packages', headers={'Authorization': 'Bearer ' + key})
@@ -1078,6 +1115,119 @@ del policy['maintenance']
 publish_policy()
 assert 'next_window' not in laptop_state()
 print('Group maintenance: time zones, overnight, intersection, claims and signed deadline passed')
+
+tokens, mcp = '/v1/admin/mcp-tokens', '/mcp'
+
+
+def rpc(token, method, status=200, extra=None, **params):
+    headers = {'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream'} | (extra or {})
+    if token:
+        headers['Authorization'] = 'Bearer ' + token
+    body = json.dumps({'jsonrpc': '2.0', 'id': 7, 'method': method, 'params': params}).encode()
+    try:
+        response = http.open(Request(origin + mcp, data=body, headers=headers), timeout=10)
+    except HTTPError as error:
+        response = error
+    with response:
+        assert response.status == status, (method, response.status, status)
+        return json.load(response) if status == 200 else response.headers
+
+
+def tool(token, name, **args):
+    result = rpc(token, 'tools/call', name=name, arguments=args)['result']
+    text = result['content'][0]['text']
+    return text if result['isError'] else json.loads(text)
+
+
+api(tokens, status=401)
+api(tokens, key, status=401)
+url, flow = begin('viewer')
+session = auth(url, flow)['Set-Cookie'].split(';')[0]
+api(tokens, admin, status=403)
+api(tokens, admin, {'name': 'x', 'write': False, 'days': 1}, 403)
+session = admin_session
+for bad in [{'name': 'a b'}, {'name': 'a' * 65}, {'days': 0}, {'days': 366}]:
+    api(tokens, admin, {'name': 'reader', 'write': False, 'days': 1} | bad, 400)
+reader, writer = (api(tokens, admin, {'name': name, 'write': write, 'days': 30})['token']
+                  for name, write in [('reader', False), ('writer', True)])
+api(tokens, admin, {'name': 'reader', 'write': True, 'days': 30}, 409)
+listed = {row['name']: row for row in api(tokens, admin)}
+assert set(listed) == {'reader', 'writer'} and listed['writer']['last_used'] is None
+assert writer not in json.dumps(listed)
+sql(f"DO $$ BEGIN ASSERT NOT EXISTS (SELECT FROM mcp_tokens t WHERE t::text LIKE '%{writer}%'); END $$")
+# Tokens, device keys and sessions never work in place of each other.
+assert rpc(None, 'ping', 401)['WWW-Authenticate'] == 'Bearer'
+rpc(key, 'ping', 401)
+rpc(None, 'ping', 401, {'Cookie': session, 'X-PackMesh': '1', 'Origin': origin})
+rpc(writer, 'ping', 403, {'Origin': 'https://other.invalid'})
+rpc(writer, 'ping', 400, {'MCP-Protocol-Version': '1999-01-01'})
+api(state, writer, status=401)
+api(device + '/packages', writer, status=401)
+api(mcp, writer, status=405)
+hello = rpc(reader, 'initialize', protocolVersion='2025-06-18', capabilities={}, clientInfo={'name': 't', 'version': '1'})['result']
+assert hello['protocolVersion'] == '2025-06-18' and hello['serverInfo'] == {'name': 'packmesh', 'version': version}
+assert rpc(reader, 'initialize', protocolVersion='1999-01-01')['result']['protocolVersion'] == '2025-11-25'
+note = Request(origin + mcp, data=b'{"jsonrpc":"2.0","method":"notifications/initialized"}', headers={'Authorization': 'Bearer ' + reader})
+with http.open(note, timeout=10) as response:
+    assert response.status == 202 and response.read() == b''
+assert rpc(reader, 'nope')['error']['code'] == -32601
+read_tools = {t['name'] for t in rpc(reader, 'tools/list')['result']['tools']}
+assert {t['name'] for t in rpc(writer, 'tools/list')['result']['tools']} - read_tools == {'update_profiles', 'sync_device'}
+for name in ['update_profiles', 'sync_device']:
+    assert rpc(reader, 'tools/call', name=name, arguments={'device': 'laptop'})['error']['code'] == -32602
+
+private = policy | {'devices': policy['devices'] | {'laptop': policy['devices']['laptop'] | {'files': {'rc': 'private text'}, 'local_files': []}}}
+revision = api(profiles, admin, {'revision': api(state, admin)['revision'], 'profiles': private}, method='PUT')['revision']
+seen = tool(reader, 'get_fleet')
+assert seen['revision'] == revision and {'laptop'} <= {d['name'] for d in seen['devices']}
+assert not {'user', 'operations', 'rollout_key'} & set(seen)
+for text in [json.dumps(seen), json.dumps(tool(reader, 'get_revision', revision=revision))]:
+    assert 'private text' not in text and '[hidden]' in text
+assert tool(reader, 'get_revision', revision=999999).startswith('Not found')
+send(installed('git'), installed('jq'))
+listing = tool(reader, 'list_packages', device='laptop', query='jq')
+assert listing['total'] == 1 and listing['packages'][0]['name'] == 'jq'
+assert isinstance(tool(reader, 'list_package_changes', device='laptop'), list)
+assert {op['device'] for op in tool(reader, 'list_operations', device='busy', routine=True)} == {'busy'}
+assert tool(reader, 'list_operations', typo=1) == 'Unknown argument: typo'
+assert tool(reader, 'list_operations', kind='typo').startswith('Invalid arguments')
+assert tool(reader, 'list_packages').startswith('Invalid arguments')
+
+groups = seen['profiles']['groups']
+with subscribe() as stream:
+    update = tool(writer, 'update_profiles', revision=revision, patch={'groups': {'agents': ['jq']}})
+    changed(stream)
+assert update == {'revision': update['revision'], 'changed': True} and update['revision'] > revision
+published = api(state, admin)['profiles']
+assert published == private | {'groups': groups | {'agents': ['jq']}}, 'only the patched key may change'
+assert 'has changed' in tool(writer, 'update_profiles', revision=revision, patch={'groups': {'late': []}})
+revision = update['revision']
+assert tool(writer, 'update_profiles', revision=revision, patch={}) == {'revision': revision, 'changed': False}
+for patch, reason in [({'devices': {'laptop': None}}, 'revoke'), ({'devices': {'laptop': {'files': {'rc': 'private text'}}}}, 'Managed files'),
+                      ({'devices': {'laptop': {'local_files': ['other']}}}, 'Managed files'),
+                      ({'devices': {'laptop': {'groups': ['ghost']}}}, 'unknown group'), ({'groups': {'agents': ['bad name']}}, 'invalid package'),
+                      ({'maintenance': {'agents': group_window('02:00', '04:00', tz='Mars/Olympus')}}, 'Invalid')]:
+    assert reason in tool(writer, 'update_profiles', revision=revision, patch=patch), patch
+assert api(state, admin)['revision'] == revision
+api(device + '/packages', key)
+queued = tool(writer, 'sync_device', device='laptop')['operation_id']
+history = {op['id']: op for op in api(operations, admin)}
+assert history[queued]['actor'] == 'mcp:writer'
+assert ('mcp:writer', f'publish #{revision}') in {(op['actor'], op['action']) for op in history.values()}
+assert {'issue token'} <= actions('kind=access')
+assert tool(writer, 'sync_device', device='ghost').startswith('Not found')
+assert tool(reader, 'list_operations', device='a\0') == 'Invalid device name.'
+
+listed = {row['name']: row for row in api(tokens, admin)}
+assert listed['writer']['last_used']
+api(f"{tokens}/{listed['writer']['id']}", admin, status=204, method='DELETE')
+api(f"{tokens}/{listed['writer']['id']}", admin, status=404, method='DELETE')
+rpc(writer, 'ping', 401)
+audited = {op['action'] for op in api(operations + '?kind=access', admin)}
+assert {f"{verb} token #{listed['writer']['id']} writer (write)" for verb in ['issue', 'revoke']} <= audited
+sql("UPDATE mcp_tokens SET expires_at=now() WHERE name='reader'")
+rpc(reader, 'ping', 401)
+print('MCP: token roles, isolation, expiry, hidden files, guarded updates and audit passed')
 auth(origin + "/auth/logout", session, 403, "POST")
 with subscribe() as stream:
     api("/auth/logout", admin, status=204, method="POST")
