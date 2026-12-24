@@ -37,7 +37,7 @@ A device in Auto installs the WinGet and Chocolatey packages of its profile
 without a local list, consent or UAC prompt. The service runs `winget.exe` from
 App Installer as SYSTEM, so App Installer must be present; Windows 11 includes
 it. Chocolatey is installed when a profile first needs it. A
-package that fails does not stop the others. After 40 minutes the remaining
+package that fails does not stop the others. After 25 minutes the remaining
 packages wait for the next sync. WinGet packages need an installer
 for the whole computer; ones that offer only a per-user installer fail. The
 service writes the reason for each refusal or failure to

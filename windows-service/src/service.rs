@@ -93,8 +93,10 @@ fn run(_: Vec<OsString>) {
         let policy = load()?;
         let mut pipe = create(&policy.sid)?;
         report(ServiceState::Running, 0).map_err(io::Error::other)?;
-        // A reboot can interrupt the updater while it holds polling disabled.
+        // Interrupted installers leave files behind.
+        let _ = std::fs::remove_dir_all(TEMP);
         let _ = prepare_temp();
+        // A reboot can interrupt the updater while it holds polling disabled.
         if Path::new(ROOT).join("update").exists() {
             let _ = powershell(&setup_script(RESUME)).spawn();
         }

@@ -332,9 +332,9 @@ fn report_hint(code: Option<&str>) -> &'static str {
     }
 }
 /// The server closes an operation after an hour and then rejects its report.
-/// One package may take 15 minutes, which leaves time for the last scan and report.
+/// The last package and the agent update after it may take 15 minutes each.
 fn may_start_package(elapsed: std::time::Duration) -> bool {
-    elapsed < std::time::Duration::from_secs(40 * 60)
+    elapsed < std::time::Duration::from_secs(25 * 60)
 }
 struct Outcome {
     body: Value,

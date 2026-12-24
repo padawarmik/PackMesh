@@ -593,10 +593,11 @@ fn pipe_access_is_minimal() {
 }
 
 #[test]
-fn the_last_package_still_leaves_time_to_report() {
+fn the_last_package_leaves_time_to_update_and_report() {
     let minutes = |n: u64| std::time::Duration::from_secs(n * 60);
-    assert!(may_start_package(minutes(39)));
-    assert!(!may_start_package(minutes(40)));
+    assert!(may_start_package(minutes(24)));
+    // 15 minutes for the package, 15 for the update and 5 for the scan and report.
+    assert!(!may_start_package(minutes(60 - 15 - 15 - 5)));
 }
 #[test]
 fn a_failed_package_does_not_stop_the_others() {
