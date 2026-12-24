@@ -272,6 +272,14 @@ impl Read for Pipe {
             Err(e) if e.raw_os_error() == Some(ERROR_NO_DATA as i32) => {
                 Err(io::ErrorKind::WouldBlock.into())
             }
+            Err(e) => {
+                note(&format!("cannot read the request: {e}"));
+                Err(e)
+            }
+            Ok(0) => {
+                note("the client closed the connection or sent an empty request");
+                Ok(0)
+            }
             other => other,
         }
     }
@@ -290,12 +298,25 @@ fn serve(pipe: &mut Pipe, sid: &str) -> io::Result<()> {
                     // Read per request, so a permission change or revocation applies at
                     // once. Only the account that may open this pipe can be served.
                     let response = match load() {
-                        Ok(policy) if policy.sid == sid => reply(
-                            pipe,
-                            &policy,
-                            || stopping() || start.elapsed() >= Duration::from_secs(5),
-                            execute,
-                        ),
+                        Ok(policy) if policy.sid == sid => {
+                            let mut accepted = false;
+                            let response = reply(
+                                pipe,
+                                &policy,
+                                || stopping() || start.elapsed() >= Duration::from_secs(5),
+                                |request| {
+                                    accepted = true;
+                                    execute(request)
+                                },
+                            );
+                            if !accepted {
+                                note(&format!(
+                                    "request refused after {} ms: invalid, not allowed or incomplete",
+                                    start.elapsed().as_millis()
+                                ));
+                            }
+                            response
+                        }
                         Ok(_) => {
                             note("policy.json now names another account; restart the service");
                             b"ERROR\n"
