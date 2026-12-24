@@ -22,6 +22,9 @@ const path = require("node:path");
       const request = route.request();
       const url = new URL(request.url());
       if (url.pathname === "/v1/admin/state") return route.fulfill({ json: fleet });
+      const found = (device, name, version, extra) => ({ device, source: "pacman", name, version, update: null, vulnerable: false, dependency: false, ...extra });
+      if (url.pathname === "/v1/admin/packages") return route.fulfill({ json: { more: false, packages: url.searchParams.get("q") !== "ssl" ? [] : [
+        found("lab", "openssl", "3.5", { update: "3.6" }), found("win", "openssl", "3.4", { vulnerable: true }), found("lab", "wolfssl", "1")] } });
       if (url.pathname.endsWith("/inventory")) return route.fulfill({ json: { last_seen: 100, unmanaged: ["htop"],
         inventory: ["git", "htop"].map(name => ({ name, source: "pacman", version: "1", dependency: false })) } });
       if (url.searchParams.has("before") && failOlder) {
@@ -41,7 +44,17 @@ const path = require("node:path");
     });
     const fits = async (name) => assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name);
     page.on("dialog", () => { throw Error("unexpected browser dialog"); });
-    await page.goto("http://packmesh.test/");
+    const shot = async name => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }); };
+    await page.goto("http://packmesh.test/#packages/ssl");
+    await page.getByRole("heading", { name: /^openssl/ }).waitFor();
+    assert.deepEqual(await page.locator(".found li").allInnerTexts().then(all => all.map(s => s.replace(/\s+/g, " "))),
+      ["lab 3.5 dostępna: 3.6", "win 3.4 znana podatność", "lab 1"]);
+    await fits("package search");
+    await shot("packages");
+    await page.getByLabel("Nazwa pakietu").fill("none");
+    await page.getByText("Żadne urządzenie nie ma takiego pakietu.").waitFor();
+    assert.equal(new URL(page.url()).hash, "#packages/none");
+    await page.goto("http://packmesh.test/#overview");
     await page.locator(".card").getByText("Poza profilem: 1").waitFor();
     await page.locator(".card").click();
     await page.getByRole("button", { name: "Pakiety", exact: true }).click();
@@ -62,6 +75,16 @@ const path = require("node:path");
     await page.locator('nav [aria-label="Grupy"]').click();
     await page.getByRole("button", { name: "Edytuj" }).click();
     assert.equal(await page.locator("[name=timezone]").inputValue(), "Europe/Warsaw");
+    const summary = page.getByRole("region", { name: "Po publikacji" });
+    await summary.getByText("Żadne urządzenie się nie zmieni.").waitFor();
+    await page.locator("[name=new_packages]").fill("htop");
+    await summary.getByText("+htop").waitFor();
+    assert.match(await summary.innerText(), /lab[^]*\+htop[^]*zainstaluje się samo[^]*Grupy: prod \(zmieniona lista pakietów\)/);
+    await summary.scrollIntoViewIfNeeded();
+    await shot("change-summary");
+    await fits("change summary");
+    await page.locator("[name=new_packages]").fill("");
+    await summary.getByText("Żadne urządzenie się nie zmieni.").waitFor();
     await page.getByLabel("nd", { exact: true }).check();
     await page.getByLabel("Kontrola bezpieczeństwa na urządzeniach tej grupy").check();
     await fits("group form");

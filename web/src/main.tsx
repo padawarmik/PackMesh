@@ -21,6 +21,7 @@ import {
   Columns2,
   Ellipsis,
   Layers,
+  Package,
   History,
   Download,
   Search,
@@ -35,12 +36,14 @@ import { Groups } from "./Groups";
 import { CopyCommand } from "./CopyCommand";
 import { Lazy } from "./Lazy";
 import { ask, ConfirmHost } from "./Confirm";
+import { ChangeSummary } from "./ChangeSummary";
 
 const BulkForm = lazy(async () => ({ default: (await import("./ProfileForm")).BulkForm }));
 const ProfileForm = lazy(async () => ({ default: (await import("./ProfileForm")).ProfileForm }));
 const Security = lazy(async () => ({ default: (await import("./Security")).Security }));
 const Inventory = lazy(async () => ({ default: (await import("./Inventory")).Inventory }));
 const Changes = lazy(async () => ({ default: (await import("./Changes")).Changes }));
+const Packages = lazy(async () => ({ default: (await import("./Packages")).Packages }));
 const Rollouts = lazy(async () => ({ default: (await import("./Rollouts")).Rollouts }));
 const McpAccess = lazy(async () => ({ default: (await import("./McpAccess")).McpAccess }));
 const Operations = lazy(async () => ({ default: (await import("./Operations")).Operations }));
@@ -282,6 +285,7 @@ function Dashboard({
   const pages = [
     ["overview", t("Przegląd", "Overview"), LayoutDashboard, t("Urządzenia", "Devices")],
     ["groups", t("Grupy", "Groups"), Layers, t("Grupy pakietów", "Package groups")],
+    ["packages", t("Pakiety", "Packages"), Package, t("Zainstalowane pakiety", "Installed packages")],
     ["updates", t("Aktualizacje", "Updates"), Download],
     ["security", t("Bezpieczeństwo", "Security"), ShieldCheck],
     ["history", t("Historia", "History"), History],
@@ -905,6 +909,9 @@ function Dashboard({
         {page === "groups" && (
           <Groups profiles={profiles} admin={admin} busy={busy} edit={(name) => open({ kind: "group", name })} />
         )}
+        {page === "packages" && (
+          <Lazy key="packages"><Packages find={client.packages} initial={deviceName(hash) ?? ""} devices={devices} /></Lazy>
+        )}
         {page === "history" && (
           <Lazy key="history"><div className="history-grid">
             <Operations load={client.operations} devices={devices.map(d => d.name)} changed={fleet}
@@ -928,7 +935,7 @@ function Dashboard({
           <fieldset disabled={busy}><Lazy>
             {admin && panel.kind === "mcp" && <McpAccess client={client} />}
             {admin && panel.kind === "bulk" && (
-              <BulkForm profiles={profiles} publish={publish} />
+              <BulkForm profiles={profiles} publish={publish} reports={devices} />
             )}
             {admin &&
               (panel.kind === "group" ||
@@ -940,6 +947,7 @@ function Dashboard({
                     panel={panel}
                     profiles={profiles}
                     publish={publish}
+                    reports={devices}
                   />
                 </div>
               )}
@@ -976,11 +984,16 @@ function Dashboard({
                   )}
                   {panel.id}.
                   {t(
-                    "Skopiuj projekt i porównaj go z aktualnymi profilami przed ponowną próbą.",
-                    "Copy your draft and compare it with current profiles before trying again.",
+                    "Ktoś w tym czasie opublikował inną zmianę. Wprowadź swoje zmiany ponownie w aktualnych profilach.",
+                    "Someone published another change in the meantime. Make your changes again in the current profiles.",
                   )}
                 </p>
-                <pre>{JSON.stringify(panel.profiles, null, 2)}</pre>
+                <ChangeSummary title={t("Twój projekt względem aktualnych profili", "Your draft compared with the current profiles")}
+                  before={profiles} after={panel.profiles} reports={devices} />
+                <details>
+                  <summary>{t("Projekt w JSON", "Draft in JSON")}</summary>
+                  <pre>{JSON.stringify(panel.profiles, null, 2)}</pre>
+                </details>
               </>
             )}
             {panel.kind === "revision" && (
@@ -989,7 +1002,14 @@ function Dashboard({
                   {t("Rewizja #", "Revision #")}
                   {panel.id}
                 </h2>
-                <pre>{JSON.stringify(panel.profiles, null, 2)}</pre>
+                {panel.id !== revision && (
+                  <ChangeSummary title={t("Po przywróceniu tej rewizji", "After restoring this revision")}
+                    before={profiles} after={panel.profiles} reports={devices} />
+                )}
+                <details>
+                  <summary>{t("Cała rewizja w JSON", "Full revision in JSON")}</summary>
+                  <pre>{JSON.stringify(panel.profiles, null, 2)}</pre>
+                </details>
                 {admin && panel.id !== revision && (
                   <button
                     className="primary"

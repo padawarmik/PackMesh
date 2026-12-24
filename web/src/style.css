@@ -442,3 +442,14 @@ section > .operation ~ .link { margin: 12px 20px; }
 @media (prefers-reduced-motion: reduce) {
   *, ::backdrop { animation: none !important; transition: none !important; }
 }
+
+.change-summary { margin-top: 22px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); font-size: 13px; }
+.change-summary h3 { margin: 0 0 8px; }
+.change-summary p { margin: 6px 0; }
+.change-summary ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.change-summary li > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; }
+.found-packages input[type="search"] { width: min(420px, 100%); height: 42px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); }
+.found { border-top: 1px solid var(--line); padding: 14px 0; }
+.found h3 { margin: 0 0 8px; }
+.found ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.found li { display: flex; flex-wrap: wrap; gap: 4px 14px; }

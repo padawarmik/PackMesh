@@ -74,3 +74,43 @@ pub(super) async fn list(
     .map_err(|e| db(e))?;
     Ok(Json(serde_json::from_str(&text).map_err(|e| stored(e))?))
 }
+
+const FOUND: usize = 500;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Search {
+    q: String,
+}
+
+/// Find an installed package on every paired device, best matches first.
+pub(super) async fn find(State(f): State<Fleet>, Query(search): Query<Search>) -> Api<Json<Value>> {
+    let q = search.q.trim();
+    if !(2..=100).contains(&q.chars().count()) {
+        return Err(INVALID);
+    }
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT json_build_object('device', device, 'source', item->>'source', 'name', item->>'name',
+            'version', item->>'version', 'update', item->>'update',
+            'vulnerable', coalesce(item->'vulnerable' = 'true', false),
+            'dependency', coalesce(item->'dependency' = 'true', false))::text
+         FROM (SELECT d.name AS device, item, lower(item->>'name') AS name, lower($1) AS q
+               FROM device_access d CROSS JOIN LATERAL jsonb_array_elements(d.inventory) item
+               WHERE d.token_hash IS NOT NULL AND d.inventory IS NOT NULL) i
+         WHERE strpos(name, q) > 0
+         ORDER BY name <> q, strpos(name, q) <> 1, name, item->>'source', device LIMIT $2",
+    )
+    .bind(q)
+    .bind(FOUND as i64 + 1)
+    .fetch_all(&f.pool)
+    .await
+    .map_err(|e| db(e))?;
+    let more = rows.len() > FOUND;
+    let packages = rows
+        .iter()
+        .take(FOUND)
+        .map(|row| serde_json::from_str(row))
+        .collect::<Result<Vec<Value>, _>>()
+        .map_err(|e| stored(e))?;
+    Ok(Json(json!({"packages":packages,"more":more})))
+}

@@ -2,8 +2,9 @@ import { t } from "./i18n.ts";
 import { PackageSearch } from "./Catalog";
 import { PackageTable } from "./PackageTable";
 import { ask } from "./Confirm";
+import { ChangeSummary } from "./ChangeSummary";
 import type { api } from "./api";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { checkPackages } from "./agent-status";
 import {
   initialGroups, managed, type Device,
@@ -25,6 +26,8 @@ type Props = {
   panel: { kind: "group" | "device"; name?: string } | { kind: "json" };
   profiles: Profiles;
   report?: Device;
+  /** Every device, to show what a change does to each. */
+  reports?: Device[];
   publish: (draft: () => Profiles) => void;
 };
 const modeHints = {
@@ -42,7 +45,7 @@ function PackageHint() {
 }
 function DeviceChecks({ device, profiles, name, report, mode, plan, changed }: {
   device?: Profile; profiles: Profiles; name?: string; report?: Device; mode: Mode; plan: string[];
-  changed: (form: HTMLFormElement) => void;
+  changed: () => void;
 }) {
   const on = !!name && Object.hasOwn(profiles.devices, name) && checksEnabled(profiles, name);
   const tools = on && report ? checkPackages(report).filter(pkg => !plan.includes(pkg)) : [];
@@ -83,7 +86,7 @@ function DeviceChecks({ device, profiles, name, report, mode, plan, changed }: {
             const form = e.currentTarget.form!;
             const area = form.elements.namedItem("include") as HTMLTextAreaElement;
             area.value = [...new Set([...formPackages(new FormData(form), "include"), ...tools])].join("\n");
-            changed(form);
+            changed();
           }}>{t("Dodaj do profilu", "Add to profile")}</button>
         </div>
       )}
@@ -120,7 +123,8 @@ function GroupMaintenance({ window }: { window?: GroupWindow }) {
     </fieldset>
   );
 }
-export function ProfileForm({ panel, profiles, report, publish, search }: Props) {
+export function ProfileForm({ panel, profiles, report,
+  reports = [], publish, search }: Props) {
   const windows = report?.platform === "windows";
   const apt = isApt(report?.platform);
   const name = "name" in panel ? panel.name : undefined;
@@ -133,7 +137,19 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
   const groups = device && name ? initialGroups(profiles, name, report) : [];
   const [packages, setPackages] = useState(panel.kind === "group" && name ? profiles.groups[name] : []);
   const [preview, setPreview] = useState<Profiles>();
-  const draft = preview ?? (device && name ? { ...profiles, devices: { [name]: { ...device, groups } } } : profiles);
+  const form = useRef<HTMLFormElement>(null);
+  function update() {
+    if (!form.current) return;
+    try {
+      setPreview(save(new FormData(form.current)));
+    } catch {
+      setPreview(undefined);
+    }
+  }
+  // Buttons change the package table without a change event, so read the form after they render.
+  const updateLater = () => void setTimeout(update);
+  useEffect(update, []);
+  const draft = (device && preview) || (device && name ? { ...profiles, devices: { [name]: { ...device, groups } } } : profiles);
   const plan = device && name ? [...managed(draft, name, report?.platform)].sort() : [];
   function save(data: FormData): Profiles {
     const text = (key: string) => String(data.get(key) ?? "");
@@ -176,9 +192,9 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
   return (
     <form
       autoComplete="off"
-      onChange={(e) => {
-        if (device && name) setPreview(save(new FormData(e.currentTarget)));
-      }}
+      ref={form}
+      onChange={updateLater}
+      onClick={updateLater}
       onSubmit={async (e) => {
         e.preventDefault();
         const data = new FormData(e.currentTarget);
@@ -383,7 +399,7 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                 {Object.keys(profiles.groups).length === 0 && t("Brak grup", "No groups")}
               </div>
               {!windows && <DeviceChecks device={device} profiles={draft} name={name} report={report} mode={mode} plan={plan}
-                changed={form => setPreview(save(new FormData(form)))} />}
+                changed={updateLater} />}
               <h3>{t("Pakiety tego urządzenia", "Packages for this device")}</h3>
               {apt && <p>{t("Wpisz nazwy APT bez prefiksu, np.", "Enter APT names without a prefix, for example")} <code>libc6:i386</code>.
                 {t(
@@ -430,6 +446,7 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
           )}
         </>
       )}
+      <ChangeSummary title={t("Po publikacji", "After publishing")} before={profiles} after={preview} reports={reports} />
       <div className="row actions">
         {name && (
           <button type="button" className="danger" onClick={remove}>
@@ -445,21 +462,32 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
 export function BulkForm({
   profiles,
   publish,
-}: Pick<Props, "profiles" | "publish">) {
+  reports = [],
+}: Pick<Props, "profiles" | "publish" | "reports">) {
+  const [preview, setPreview] = useState<Profiles>();
+  const edit = (form: HTMLFormElement) => {
+    const data = new FormData(form);
+    return bulkEdit(
+      profiles,
+      data.getAll("devices").map(String),
+      data.get("mode") as Mode | "",
+      String(data.get("group")),
+      data.has("remove"),
+    );
+  };
   return (
     <form
+      onChange={event => {
+        try {
+          setPreview(edit(event.currentTarget));
+        } catch {
+          setPreview(undefined);
+        }
+      }}
       onSubmit={(event) => {
         event.preventDefault();
-        const data = new FormData(event.currentTarget);
-        publish(() =>
-          bulkEdit(
-            profiles,
-            data.getAll("devices").map(String),
-            data.get("mode") as Mode | "",
-            String(data.get("group")),
-            data.has("remove"),
-          ),
-        );
+        const form = event.currentTarget;
+        publish(() => edit(form));
       }}
     >
       <h2 id="title">{t("Zmień wiele urządzeń", "Edit multiple devices")}</h2>
@@ -496,6 +524,7 @@ export function BulkForm({
       <label>
         <input type="checkbox" name="remove" /> {t("Odłącz zamiast dodawać", "Remove instead of adding")}
       </label>
+      <ChangeSummary title={t("Po publikacji", "After publishing")} before={profiles} after={preview} reports={reports} />
       <button className="primary">{t("Opublikuj", "Publish")}</button>
     </form>
   );
