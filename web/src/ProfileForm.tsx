@@ -353,8 +353,8 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                 )}
               </p>
               {windows && <p>{t(
-                "Wymaga agenta 0.13.1 lub nowszego. Aktualizacja zamyka okno i ikonę PackMesh. Ikona wróci po ponownym zalogowaniu.",
-                "Requires agent 0.13.1 or later. An update closes the PackMesh window and tray icon. The icon returns at the next sign-in.",
+                "Wymaga agenta 0.13.1 lub nowszego. Aktualizacja zamyka okno i ikonę PackMesh. Od wersji 0.17.0 ikona wraca sama po synchronizacji.",
+                "Requires agent 0.13.1 or later. An update closes the PackMesh window and tray icon. From version 0.17.0, the icon returns after the next sync.",
               )}</p>}
               {apt && !updatesItself(report?.platform, report?.agent_version) && <p className="amber">{t(
                 "Wymaga agenta 0.16.0 lub nowszego. Tę wersję zainstaluj raz ręcznie: uruchom ponownie polecenie instalacji.",

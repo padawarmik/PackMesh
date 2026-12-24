@@ -441,8 +441,8 @@ export function updatesItself(platform?: Platform | null, version?: string | nul
 }
 export function windowsScope() {
   return t(
-    "Windows: tryb automatyczny dotyczy tylko pakietów WinGet i Chocolatey. Komputer musi na nie zezwolić w aplikacji PackMesh lub lokalnej polityce. Wpisy rejestru służą wyłącznie do odczytu.",
-    "Windows: automatic mode applies only to WinGet and Chocolatey packages. The computer must allow them in the PackMesh app or its local policy. Registry entries are read only.",
+    "Windows: tryb automatyczny dotyczy tylko pakietów WinGet i Chocolatey. Od agenta 0.17.0 instalacja nie wymaga zgody na komputerze. Wpisy rejestru służą wyłącznie do odczytu.",
+    "Windows: automatic mode applies only to WinGet and Chocolatey packages. From agent 0.17.0, installs need no permission on the computer. Registry entries are read only.",
   );
 }
 export function aptScope() {
