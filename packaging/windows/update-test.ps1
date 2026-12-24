@@ -89,12 +89,13 @@ Check-Running 'interrupted update'
 Write-Host 'PASS interrupted update'
 
 # Installs need no local permission. The service runs as SYSTEM, like on a real computer.
-function Request-Install($Package) {
+function Request-Install($Package, $Delay = 0) {
     # .NET asks for more than the pipe grants unless the exact rights are given.
     $rights = [IO.Pipes.PipeAccessRights]0x12008b
     $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', 'PackMeshInstaller', $rights, 'None', 'Identification', 'None')
     try {
         $pipe.Connect(10000)
+        Start-Sleep -Milliseconds $Delay
         $line = [Text.Encoding]::ASCII.GetBytes("$Package`n")
         $pipe.Write($line, 0, $line.Length)
         [IO.StreamReader]::new($pipe).ReadLine()
@@ -139,11 +140,10 @@ function Installed($Name) {
         Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -like "$Name*" }
 }
 Check (!(Installed 'WinDirStat')) 'The test package is already installed'
-# A read right after the connection can be empty. The service must wait for the request.
-for ($i = 0; $i -lt 300; $i++) { Check ((Request-Install 'choco:--invalid') -ceq 'ERROR') 'Invalid package accepted' }
-$early = @(Select-String -LiteralPath "$root\installer.log" -SimpleMatch 'closed the connection').Count
-Check ($early -eq 0) "$early of 300 requests were refused before they arrived"
-Write-Host 'PASS requests are read completely'
+# The service must wait for a request that arrives some time after the connection.
+Check ((Request-Install 'choco:--invalid' 500) -ceq 'ERROR') 'Invalid package accepted'
+Check (!(Select-String -LiteralPath "$root\installer.log" -SimpleMatch 'closed the connection')) 'A request was refused before it arrived'
+Write-Host 'PASS delayed request'
 $started = Get-Date
 $result = Request-Install 'winget:WinDirStat.WinDirStat'
 if ($result -cne 'OK') { Show-WinGetLog }
