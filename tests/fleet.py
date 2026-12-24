@@ -57,6 +57,26 @@ profiles = "/v1/admin/profiles"
 pair = "/v1/admin/devices/laptop/pair"
 device = "/v1/devices/laptop"
 api("/healthz")
+
+
+def served(path, status=200):
+    try:
+        response = http.open(origin + path, timeout=10)
+    except HTTPError as error:
+        response = error
+    with response:
+        assert response.status == status, (path, response.status, status)
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
+        assert response.headers["Strict-Transport-Security"] == "max-age=31536000"
+        assert response.headers["Permissions-Policy"]
+        return response.headers.get_all("Cache-Control")
+
+
+# Only hashed assets may be cached. A cached 404 would outlive the next release.
+asset = next(Path(os.environ["PACKMESH_WEB_DIR"], "assets").glob("*.js")).name
+assert served("/assets/" + asset) == ["public, max-age=31536000, immutable"]
+assert served("/assets/missing.js", 404) == ["no-store"]
+assert served("/") == served("/healthz") == served("/v1/admin/state", 401) == ["no-store"]
 events = "/v1/admin/events"
 api(events, status=401)
 
@@ -165,6 +185,15 @@ code = api(pair, admin, {})["code"]
 api("/v1/pair", body={"device": "laptop", "code": expired}, status=401)
 api("/v1/pair", body={"device": "desktop", "code": code}, status=401)
 credentials = {"device": "laptop", "code": code}
+# A client leaving mid-request must not return a connection with an open transaction to the pool.
+address = urlsplit(origin)
+for i in range(200):
+    with socket.create_connection((address.hostname, address.port)) as client:
+        client.sendall(f"GET {state} HTTP/1.1\r\nHost: {address.netloc}\r\nCookie: {session}\r\n\r\n".encode())
+        time.sleep(i % 40 / 10000)
+    # A plain query in a leaked transaction makes the next request on that connection fail.
+    for path in ["/healthz"] * 5 + [state] * 5:
+        api(path, admin)
 before_pairing = api(state, admin)["change"]
 with subscribe() as stream:
     paired = api("/v1/pair", body=credentials)

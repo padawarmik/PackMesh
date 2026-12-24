@@ -23,7 +23,10 @@ use std::{
     env,
     net::{IpAddr, Ipv4Addr},
 };
-use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
+use tower_http::{
+    services::ServeDir,
+    set_header::{SetResponseHeader, SetResponseHeaderLayer},
+};
 
 type Api<T> = Result<T, Status>;
 const DB: Status = Status::SERVICE_UNAVAILABLE;
@@ -824,6 +827,17 @@ async fn health(State(f): State<Fleet>) -> Api<Status> {
     Ok(Status::OK)
 }
 
+/// Run each request to completion, even if the client disconnects. Cancelling sqlx while it
+/// starts a transaction returns the connection to the pool with that transaction still open.
+async fn finish_request(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Api<axum::response::Response> {
+    tokio::spawn(next.run(request))
+        .await
+        .map_err(|_| Status::INTERNAL_SERVER_ERROR)
+}
+
 pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
     let bind: IpAddr = env::var("PACKMESH_BIND")
         .unwrap_or_else(|_| Ipv4Addr::LOCALHOST.to_string())
@@ -906,23 +920,33 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         if !std::path::Path::new(&root).join("index.html").is_file() {
             return Err("invalid PACKMESH_WEB_DIR".into());
         }
-        // Build output has a content hash in its name, so a changed file gets a new URL.
-        let assets = Router::new()
-            .fallback_service(ServeDir::new(format!("{root}/assets")))
-            .layer(SetResponseHeaderLayer::if_not_present(
-                header::CACHE_CONTROL,
-                |response: &axum::response::Response| {
-                    response.status().is_success().then(|| {
-                        header::HeaderValue::from_static("public, max-age=31536000, immutable")
-                    })
-                },
-            ));
+        // Vite puts a content hash in these names, so a changed file gets a new URL.
+        let assets = SetResponseHeader::overriding(
+            ServeDir::new(std::path::Path::new(&root).join("assets")),
+            header::CACHE_CONTROL,
+            |res: &axum::http::Response<_>| {
+                (res.status().is_success() || res.status() == Status::NOT_MODIFIED).then_some(
+                    header::HeaderValue::from_static("public, max-age=31536000, immutable"),
+                )
+            },
+        );
         app = app
-            .nest("/assets", assets)
+            .nest_service("/assets", assets)
             .fallback_service(ServeDir::new(root));
     }
+    app = app.layer(SetResponseHeaderLayer::if_not_present(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    ));
     for (name, value) in [
         (header::REFERRER_POLICY, "no-referrer"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        // Browsers ignore this over plain HTTP, so local runs are unaffected.
+        (header::STRICT_TRANSPORT_SECURITY, "max-age=31536000"),
+        (
+            header::HeaderName::from_static("permissions-policy"),
+            "camera=(), microphone=(), geolocation=()",
+        ),
         (
             header::CONTENT_SECURITY_POLICY,
             "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
@@ -933,10 +957,7 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
             header::HeaderValue::from_static(value),
         ));
     }
-    app = app.layer(SetResponseHeaderLayer::if_not_present(
-        header::CACHE_CONTROL,
-        header::HeaderValue::from_static("no-store"),
-    ));
+    app = app.layer(axum::middleware::from_fn(finish_request));
     tokio::select! {
         res=super::listen(app,bind,port)=>res,
         res=axum::serve(listener,metrics)=>Ok(res?),
