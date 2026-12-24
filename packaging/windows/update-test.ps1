@@ -100,11 +100,36 @@ function Request-Install($Package) {
         [IO.StreamReader]::new($pipe).ReadLine()
     } finally { $pipe.Dispose() }
 }
-# The service hides WinGet's output, so its own log is the only explanation of a failure.
+# The service hides WinGet's output, so repeat the call as SYSTEM and show everything.
 function Show-WinGetLog {
+    $script = {
+        "TEMP=$env:TEMP"
+        $apps = Get-ChildItem 'C:\Program Files\WindowsApps' -Directory | Where-Object Name -Match 'DesktopAppInstaller|VCLibs|WindowsAppRuntime'
+        $apps | ForEach-Object { "$($_.CreationTime.ToString('s')) $($_.Name) winget.exe=$(Test-Path "$($_.FullName)\winget.exe")" }
+        Get-AppxPackage -AllUsers Microsoft.DesktopAppInstaller | ForEach-Object { "registered $($_.PackageFullName) $($_.Status)" }
+        $libraries = $apps | Where-Object Name -Match '^Microsoft\.VCLibs\.140\.00(\.UWPDesktop)?_.*_x64__' | ForEach-Object FullName
+        $env:Path = (@($env:Path) + $libraries) -join ';'
+        foreach ($app in $apps | Where-Object Name -Match '^Microsoft\.DesktopAppInstaller_.*_x64__') {
+            "=== $($app.Name)"
+            & "$($app.FullName)\winget.exe" --version 2>&1
+            "version exit 0x$('{0:X8}' -f $LASTEXITCODE)"
+            & "$($app.FullName)\winget.exe" install --id WinDirStat.WinDirStat --exact --source winget --scope machine --silent --disable-interactivity --accept-package-agreements --accept-source-agreements --verbose-logs 2>&1
+            "install exit 0x$('{0:X8}' -f $LASTEXITCODE)"
+        }
+    }
+    $out = 'C:\Windows\Temp\packmesh-winget.txt'
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("& { $script } *> $out"))
+    $action = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -EncodedCommand $encoded"
+    Register-ScheduledTask PackMeshDiagnosis -Action $action -User SYSTEM -RunLevel Highest -Force | Out-Null
+    Start-ScheduledTask PackMeshDiagnosis
+    for ($i = 0; $i -lt 90; $i++) {
+        Start-Sleep 1
+        if ((Get-ScheduledTask PackMeshDiagnosis).State -ne 'Running') { break }
+    }
+    Get-Content $out -ErrorAction Continue | Out-Host
     Get-ChildItem C:\Windows\Temp, C:\Windows\SystemTemp, C:\Windows\System32\config\systemprofile\AppData\Local -Recurse -File -Filter 'WinGet*.log' -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime | Select-Object -Last 2 |
-        ForEach-Object { Write-Host "--- $($_.FullName)"; Get-Content $_.FullName -Tail 80 | Out-Host }
+        Sort-Object LastWriteTime | Select-Object -Last 4 |
+        ForEach-Object { Write-Host "--- $($_.FullName)"; Get-Content $_.FullName -Tail 60 | Out-Host }
 }
 function Installed($Name) {
     Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' |
