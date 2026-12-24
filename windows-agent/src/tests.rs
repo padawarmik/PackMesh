@@ -571,7 +571,7 @@ fn service_denial_reports_failed_operation_without_fallback() {
         },
     )
     .unwrap();
-    assert_eq!(attempts, 1);
+    assert_eq!(attempts, 2, "each package is tried once");
     assert_eq!(result.body["apply_failed"], true);
     assert_eq!(result.body["operation_id"], 7);
     assert_eq!(result.body["missing"].as_array().unwrap().len(), 2);
@@ -593,18 +593,13 @@ fn pipe_access_is_minimal() {
 }
 
 #[test]
-fn unapproved_packages_are_reported_and_do_not_stop_the_others() {
-    let approval = |json: &str| approval::Approval::parse(json.as_bytes()).unwrap();
-    let local = approval(r#"{"sid":"S","packages":["choco:vlc"],"removals":[]}"#);
-    assert!(local.allows(target("choco:vlc").unwrap()));
-    assert!(!local.allows(target("winget:Git.Git").unwrap()));
-
-    let consent = approval("\u{feff}{\"packages\":[],\"panel_winget\":true}");
+fn a_failed_package_does_not_stop_the_others() {
     let mut requested = Vec::new();
     let installed = std::cell::Cell::new(false);
-    // Ordered first, the refused Chocolatey package must not block WinGet.
-    let mut outcome = reconcile(
-        &plan("auto"),
+    let mut plan = plan("auto");
+    plan.packages = ["choco:broken", "winget:Git.Git"].map(Into::into).into();
+    let outcome = reconcile(
+        &plan,
         Action::Poll,
         Some(1),
         None,
@@ -616,20 +611,14 @@ fn unapproved_packages_are_reported_and_do_not_stop_the_others() {
             Ok(scan)
         },
         |t, _| {
-            if !consent.allows(t) {
-                return Ok(false);
-            }
             requested.push(t.line());
+            ensure!(t.source == "winget", "refused");
             installed.set(true);
             Ok(true)
         },
     )
     .unwrap();
-    assert_eq!(requested, ["winget:Git.Git\n"]);
-    assert!(!outcome.failed);
-    consent.attach(&mut outcome.body);
-    assert_eq!(
-        outcome.body["installs"],
-        json!({"panel_winget":true,"blocked":["choco:vlc"]})
-    );
+    assert_eq!(requested, ["choco:broken\n", "winget:Git.Git\n"]);
+    assert!(outcome.failed);
+    assert_eq!(outcome.body["missing"], json!(["choco:broken"]));
 }

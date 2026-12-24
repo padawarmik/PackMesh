@@ -8,7 +8,8 @@ last run, reporting settings and missing check tools. It can pair a new device,
 switch the timer and reports, and send a report. *Sync now* never installs or
 removes packages. Missing tools are shown as a command to run yourself.
 
-The tray icon is opt-in on Linux under *Settings* and starts at sign-in. Its dot is green
+The tray icon is on by default (0.17.0+). It appears within a minute of pairing or an
+update and at every sign-in; turn it off under *Settings*. Its dot is green
 when nothing needs attention, amber for missing configuration and red for
 problems. The status is checked every two minutes with the same read-only
 request as the interactive terminal. GNOME needs an AppIndicator extension.
@@ -23,7 +24,7 @@ packmesh-agent configure health panel   # follow the dashboard (0.13.1+)
 ```
 
 `status` prints JSON without credentials. The app needs a graphical session with
-OpenGL; servers need no extra packages.
+OpenGL (Direct3D 12 on Windows, also without a GPU); servers need no extra packages.
 
 ## Interactive terminal (0.9.0+)
 

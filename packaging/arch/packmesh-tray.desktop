@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=PackMesh
+Comment=Status icon of the PackMesh agent
+Comment[pl]=Ikona stanu agenta PackMesh
+Exec=/usr/bin/packmesh-gui --tray-auto
+TryExec=/usr/bin/packmesh-gui
+Icon=packmesh
+NoDisplay=true

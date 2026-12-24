@@ -12,20 +12,39 @@ mod imp {
         Ok(config.join("autostart/packmesh-tray.desktop"))
     }
 
+    /// The package starts the icon for everyone. A user file with the same name
+    /// replaces that entry, so only an opt-out is stored.
     pub fn enabled() -> bool {
-        path().is_ok_and(|p| p.exists())
+        path()
+            .and_then(fs::read_to_string)
+            .map_or(true, |entry| shown(&entry))
+    }
+
+    fn shown(entry: &str) -> bool {
+        !entry.lines().any(|line| line.trim() == "Hidden=true")
     }
 
     pub fn set(on: bool) -> io::Result<()> {
         let path = path()?;
-        if !on {
-            return fs::remove_file(path);
+        if on {
+            return match fs::remove_file(path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
         }
         fs::create_dir_all(path.parent().unwrap())?;
-        fs::write(
-            path,
-            "[Desktop Entry]\nType=Application\nName=PackMesh\nExec=/usr/bin/packmesh-gui --tray\nIcon=packmesh\nTryExec=/usr/bin/packmesh-gui\n",
-        )
+        fs::write(path, OFF)
+    }
+
+    const OFF: &str = "[Desktop Entry]\nType=Application\nName=PackMesh\nHidden=true\n";
+
+    #[test]
+    fn only_an_opt_out_hides_the_icon() {
+        assert!(!shown(OFF));
+        // Versions before 0.17.0 stored an opt-in here.
+        assert!(shown(
+            "[Desktop Entry]\nType=Application\nExec=/usr/bin/packmesh-gui --tray\n"
+        ));
     }
 }
 

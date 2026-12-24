@@ -1,6 +1,6 @@
 use super::{
-    acl, powershell, reply, setup_script, Package, Policy, Request, MAX_REQUEST, RESUME, ROOT,
-    UPDATE,
+    acl, powershell, reply, setup_script, Package, Policy, Request, CHOCO, CHOCOLATEY, MAX_REQUEST,
+    RESUME, ROOT, UPDATE,
 };
 use std::{
     ffi::OsString,
@@ -8,7 +8,7 @@ use std::{
     io::{self, Read, Write},
     mem::size_of_val,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    path::{Path, PathBuf},
+    path::Path,
     process::Child,
     ptr::null_mut,
     sync::{
@@ -131,18 +131,10 @@ fn load() -> io::Result<Policy> {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
     }
-    Ok(read_policy()?.1)
+    read_policy()
 }
 
-/// Run by an administrator. Written in place: a replacement file could belong to a
-/// personal account, which the service rejects.
-pub fn set_panel_winget(on: bool) -> io::Result<()> {
-    let (path, mut policy) = read_policy()?;
-    policy.panel_winget = on;
-    std::fs::write(path, serde_json::to_vec(&policy)?)
-}
-
-fn read_policy() -> io::Result<(PathBuf, Policy)> {
+fn read_policy() -> io::Result<Policy> {
     let exe = std::env::current_exe()?.canonicalize()?;
     let dir = exe.parent().ok_or(io::ErrorKind::InvalidInput)?;
     if !dir.starts_with(std::fs::canonicalize(r"C:\Program Files")?) {
@@ -160,8 +152,7 @@ fn read_policy() -> io::Result<(PathBuf, Policy)> {
     if bytes.len() > 65536 {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let policy = Policy::parse(&bytes).ok_or(io::ErrorKind::InvalidData)?;
-    Ok((path, policy))
+    Ok(Policy::parse(&bytes).ok_or(io::ErrorKind::InvalidData)?)
 }
 
 // Reject reparse points, untrusted owners and even conditional/unrecognized
@@ -336,7 +327,17 @@ fn execute(request: Request<'_>) -> bool {
     if stopping() {
         return false;
     }
+    let start = Instant::now();
     if matches!(request.package, Package::Choco(_)) {
+        if request.removal_version.is_none() && !Path::new(CHOCO).exists() {
+            let chocolatey = Request {
+                package: Package::Winget(CHOCOLATEY),
+                removal_version: None,
+            };
+            if !wait(chocolatey, start) {
+                return false;
+            }
+        }
         let root = std::path::Path::new(r"C:\ProgramData\chocolatey");
         if protected(root).is_err()
             || protected(&root.join("bin")).is_err()
@@ -353,7 +354,7 @@ fn execute(request: Request<'_>) -> bool {
             || updater
                 .as_mut()
                 .is_some_and(|child| !matches!(child.try_wait(), Ok(Some(_))))
-            || !wait(request)
+            || !wait(request, start)
         {
             return false;
         }
@@ -363,13 +364,13 @@ fn execute(request: Request<'_>) -> bool {
             .ok();
         return updater.is_some();
     }
-    wait(request)
+    wait(request, start)
 }
-fn wait(request: Request<'_>) -> bool {
+// The client waits for one time limit, also when Chocolatey is installed first.
+fn wait(request: Request<'_>, start: Instant) -> bool {
     let Ok(mut child) = request.command().spawn() else {
         return false;
     };
-    let start = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return status.success(),

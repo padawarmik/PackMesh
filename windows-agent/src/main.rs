@@ -1,7 +1,6 @@
 // Non-Windows builds expose only help and version; tests exercise the portable core.
 #![cfg_attr(not(any(windows, test)), allow(dead_code))]
 
-mod approval;
 mod removal;
 mod security;
 #[cfg(test)]
@@ -374,7 +373,6 @@ fn reconcile(
             if attempt.is_err() || !inventory.has(t) {
                 eprintln!("Installation failed or could not be verified: {package}");
                 failed = true;
-                break;
             }
         }
     }

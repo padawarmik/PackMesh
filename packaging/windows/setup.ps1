@@ -3,8 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Server,
     [Parameter(Mandatory)][string]$Device,
-    [Parameter(Mandatory, ParameterSetName='Install')][string]$UserSid,
-    [Parameter(ParameterSetName='Install')][string[]]$Packages = @()
+    [Parameter(Mandatory, ParameterSetName='Install')][string]$UserSid
 )
 $ErrorActionPreference = 'Stop'
 
@@ -110,22 +109,13 @@ function Confirm-Existing($Root, $Sid, $Arguments) {
     if ($task.Actions[0].Arguments -cne $Arguments) { throw 'PackMesh is installed for another server or device.' }
 }
 
-function New-Policy([string]$Sid, [string[]]$Packages) {
+function New-Policy([string]$Sid) {
     if ($Sid -cnotmatch '\AS-1-5-21-(?:[0-9]+-){3}[0-9]+\z') { throw 'Expected a local or domain user SID.' }
-    foreach ($package in $Packages) {
-        if ($package -cnotmatch '\A(winget|choco):([a-zA-Z0-9][a-zA-Z0-9_-]*(?:\.[a-zA-Z0-9][a-zA-Z0-9_-]*)*)\z') {
-            throw 'Invalid package target.'
-        }
-        $source = $Matches[1]
-        $id = $Matches[2]
-        if (($source -eq 'winget' -and (!$id.Contains('.') -or $id.Length -gt 255)) -or
-            ($source -eq 'choco' -and ($id -eq 'all' -or $id.Length -gt 100))) { throw 'Invalid package ID.' }
-    }
-    ConvertTo-Json -Compress -InputObject @{sid=$Sid; packages=@($Packages)}
+    ConvertTo-Json -Compress -InputObject @{sid=$Sid; packages=@()}
 }
 
 function Get-Version {
-    $version = 'v0.16.0'
+    $version = 'v0.17.0'
     $version
 }
 
@@ -148,9 +138,8 @@ if ($PSCmdlet.ParameterSetName -eq 'Pair') {
     return
 }
 if (!$admin) { throw 'Open an administrator terminal for initial machine setup.' }
-$policy = New-Policy $UserSid $Packages
+$policy = New-Policy $UserSid
 if (Test-Path -LiteralPath $root) {
-    if ($Packages) { throw 'Existing installation: edit policy.json to change package permissions.' }
     Confirm-Existing $root $UserSid "$Server $Device"
     Save-Release $root (Get-Version)
     Update-Release $root (Get-Pin) (Get-Version)

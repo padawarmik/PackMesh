@@ -1,6 +1,9 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
-use std::process::{Command, Stdio};
+use std::{
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
 
 // FILE_GENERIC_READ | FILE_WRITE_DATA; GENERIC_WRITE would include CREATE_PIPE_INSTANCE.
 fn acl(sid: &str) -> String {
@@ -22,9 +25,55 @@ foreach ($dir in [IO.Directory]::GetDirectories($root)) {
 }
 Import-Module -Name $manifest -ErrorAction Stop
 ";
-const INSTALL: &str = r"$r = Microsoft.WinGet.Client\Install-WinGetPackage -Id $env:PACKMESH_ID -MatchOption Equals -Source winget -Scope Machine -Mode Silent -AcceptPackageAgreements -AcceptSourceAgreements -Confirm:$false
-if ($r.Status -ne 'Ok' -or $r.Id -cne $env:PACKMESH_ID) { exit 1 }
-exit 0";
+/// Installed on demand, when a profile first needs a Chocolatey package.
+const CHOCOLATEY: &str = "Chocolatey.Chocolatey";
+const CHOCO: &str = r"C:\ProgramData\chocolatey\bin\choco.exe";
+// Windows lets only the system change this directory. The suffix is Microsoft's publisher ID.
+const APPS: &str = r"C:\Program Files\WindowsApps";
+const PUBLISHER: &str = "_x64__8wekyb3d8bbwe";
+
+/// The newest installed version of a Microsoft app package.
+fn newest(names: impl Iterator<Item = String>, package: &str) -> Option<String> {
+    names
+        .filter_map(|name| {
+            let version = name
+                .strip_prefix(package)?
+                .strip_prefix('_')?
+                .strip_suffix(PUBLISHER)?
+                .split('.')
+                .map(|part| part.parse().ok())
+                .collect::<Option<Vec<u32>>>()?;
+            Some((version, name))
+        })
+        .max()
+        .map(|(_, name)| name)
+}
+
+fn app(package: &str) -> Option<PathBuf> {
+    let names = std::fs::read_dir(APPS)
+        .ok()?
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok());
+    Some(Path::new(APPS).join(newest(names, package)?))
+}
+
+/// The user's `winget` alias does not exist for LocalSystem, so run the program itself.
+fn winget() -> Command {
+    let dir = app("Microsoft.DesktopAppInstaller").unwrap_or_else(|| APPS.into());
+    let mut cmd = isolated(dir.join("winget.exe"));
+    // Outside its app package WinGet does not find the libraries it depends on.
+    let mut path = std::ffi::OsString::from(PATH);
+    for library in [
+        "Microsoft.VCLibs.140.00.UWPDesktop",
+        "Microsoft.VCLibs.140.00",
+    ] {
+        if let Some(dir) = app(library) {
+            path.push(";");
+            path.push(dir);
+        }
+    }
+    cmd.env("Path", path);
+    cmd
+}
 
 // Get/Uninstall have no -Scope. WinGet maps installed Machine metadata to System.
 // Fail closed if the module no longer exposes the underlying catalog object.
@@ -86,7 +135,9 @@ struct Request<'a> {
     removal_version: Option<&'a str>,
 }
 
-fn isolated(program: &str) -> Command {
+const PATH: &str = r"C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0";
+
+fn isolated(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut cmd = Command::new(program);
     // Only the SCM's LocalSystem profile, not an interactive user's environment.
     cmd.env_clear()
@@ -123,7 +174,7 @@ fn isolated(program: &str) -> Command {
             cmd.env(name, value);
         }
     }
-    cmd.env("Path",r"C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0");
+    cmd.env("Path", PATH);
     cmd.env("ComSpec", r"C:\Windows\System32\cmd.exe");
     cmd.env("PSModulePath",r"C:\Windows\System32\WindowsPowerShell\v1.0\Modules;C:\Program Files\WindowsPowerShell\Modules");
     cmd
@@ -133,20 +184,19 @@ impl Request<'_> {
     fn command(&self) -> Command {
         match self.package {
             Package::Winget(id) => {
-                let action = if self.removal_version.is_some() {
-                    REMOVE
-                } else {
-                    INSTALL
-                };
-                let mut cmd = powershell(&format!("{IMPORT}{action}"));
-                cmd.env("PACKMESH_ID", id);
                 if let Some(version) = self.removal_version {
-                    cmd.env("PACKMESH_VERSION", version);
+                    let mut cmd = powershell(&format!("{IMPORT}{REMOVE}"));
+                    cmd.env("PACKMESH_ID", id).env("PACKMESH_VERSION", version);
+                    return cmd;
                 }
+                let mut cmd = winget();
+                cmd.args(["install", "--id", id, "--exact", "--source", "winget"])
+                    .args(["--scope", "machine", "--silent", "--disable-interactivity"])
+                    .args(["--accept-package-agreements", "--accept-source-agreements"]);
                 cmd
             }
             Package::Choco(id) => {
-                let mut cmd = isolated(r"C:\ProgramData\chocolatey\bin\choco.exe");
+                let mut cmd = isolated(CHOCO);
                 cmd.env("ChocolateyInstall", r"C:\ProgramData\chocolatey");
                 if let Some(version) = self.removal_version {
                     cmd.args(["uninstall", id])
@@ -178,16 +228,17 @@ fn main() {
     std::process::exit(1);
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Policy {
     sid: String,
-    packages: Vec<String>,
     #[serde(default)]
     removals: Vec<String>,
-    /// Permits installing any WinGet package. Never covers Chocolatey or removals.
-    #[serde(default)]
-    panel_winget: bool,
+    /// Ignored since 0.17.0: installs need no local permission. Older files still contain these.
+    #[serde(default, rename = "packages")]
+    _packages: serde::de::IgnoredAny,
+    #[serde(default, rename = "panel_winget")]
+    _panel_winget: serde::de::IgnoredAny,
 }
 fn valid_package(package: &str) -> bool {
     let Some((source, id)) = package.split_once(':') else {
@@ -230,12 +281,7 @@ impl Policy {
         {
             return None;
         }
-        if !policy
-            .packages
-            .iter()
-            .chain(&policy.removals)
-            .all(|package| valid_package(package))
-        {
+        if !policy.removals.iter().all(|package| valid_package(package)) {
             return None;
         }
         for package in &policy.removals {
@@ -276,15 +322,11 @@ impl Policy {
             {
                 return None;
             }
-            (key, Some(version), &self.removals)
+            (key, Some(version), self.removals.iter().any(|s| s == key))
         } else {
-            (request, None, &self.packages)
+            (request, None, valid_package(request))
         };
-        let from_panel = self.panel_winget
-            && removal_version.is_none()
-            && key.starts_with("winget:")
-            && valid_package(key);
-        if !from_panel && !allowed.iter().any(|s| s == key) {
+        if !allowed {
             return None;
         }
         let (source, id) = key.split_once(':')?;
@@ -304,12 +346,10 @@ mod service;
 #[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        [] => service::dispatch()?,
-        ["panel-winget", state @ ("on" | "off")] => service::set_panel_winget(state == "on")?,
-        _ => return Err("usage: packmesh-installer panel-winget on|off".into()),
+    if !args.is_empty() {
+        return Err("packmesh-installer runs as a Windows service and takes no arguments".into());
     }
-    Ok(())
+    Ok(service::dispatch()?)
 }
 
 fn reply(
@@ -377,21 +417,40 @@ mod tests {
             removal_version: None,
         }
         .command();
+        assert!(winget.get_program().to_str().unwrap().starts_with(APPS));
         assert_eq!(
-            winget.get_program(),
-            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+            winget.get_args().collect::<Vec<_>>(),
+            [
+                "install",
+                "--id",
+                "Vendor.App",
+                "--exact",
+                "--source",
+                "winget",
+                "--scope",
+                "machine",
+                "--silent",
+                "--disable-interactivity",
+                "--accept-package-agreements",
+                "--accept-source-agreements"
+            ]
         );
-        let script = winget.get_args().last().unwrap().to_str().unwrap();
-        for flag in [
-            "-Scope Machine",
-            "-Mode Silent",
-            "-Source winget",
-            "-MatchOption Equals",
-            "-Id $env:PACKMESH_ID",
-        ] {
-            assert!(script.contains(flag));
-        }
-        assert!(!script.contains("Vendor.App"));
+        assert!(valid_package(&format!("winget:{CHOCOLATEY}")));
+        let names = [
+            "Microsoft.DesktopAppInstaller_1.9.25200.0_x64__8wekyb3d8bbwe",
+            "Microsoft.DesktopAppInstaller_1.30.320.0_x64__8wekyb3d8bbwe",
+            "Microsoft.DesktopAppInstaller_2.0.0.0_neutral_~_8wekyb3d8bbwe",
+            "Microsoft.DesktopAppInstaller_9.0.0.0_x64__evil",
+            "Microsoft.DesktopAppInstallerX_9.0.0.0_x64__8wekyb3d8bbwe",
+        ];
+        assert_eq!(
+            newest(
+                names.iter().map(ToString::to_string),
+                "Microsoft.DesktopAppInstaller"
+            )
+            .as_deref(),
+            Some(names[1])
+        );
         let choco = Request {
             package: Package::Choco("git.install"),
             removal_version: None,
@@ -422,7 +481,7 @@ mod tests {
         let valid = "S-1-5-21-1-2-3-1001";
         let parse = |sid: &str, s: &str| {
             Policy::parse(
-                &serde_json::to_vec(&serde_json::json!({"sid":sid,"packages":[s]})).unwrap(),
+                &serde_json::to_vec(&serde_json::json!({"sid":sid,"removals":[s]})).unwrap(),
             )
         };
         for bad in [
@@ -448,11 +507,9 @@ mod tests {
             assert!(parse(bad, "choco:a").is_none());
         }
         let max = format!("winget:A.{}", "x".repeat(253));
-        assert!(parse(valid, &max)
-            .unwrap()
-            .authorize(format!("{max}\n").as_bytes())
-            .is_some());
-        assert!(parse(valid, &format!("{max}x")).is_none());
+        let policy = parse(valid, "choco:a").unwrap();
+        assert!(policy.authorize(format!("{max}\n").as_bytes()).is_some());
+        assert!(policy.authorize(format!("{max}x\n").as_bytes()).is_none());
     }
 
     #[test]
@@ -461,7 +518,7 @@ mod tests {
             Policy::parse(br#"{"sid":"S-1-5-21-1-2-3-1001","packages":["choco:app"]}"#).unwrap();
         let run = |mut data: &[u8], ok| reply(&mut data, &policy, || false, |_| ok);
         assert_eq!(run(b"choco:app\n", true), b"OK\n");
-        for bad in [b"choco:app".as_slice(), b"choco:other\n", &[b'x'; 265]] {
+        for bad in [b"choco:app".as_slice(), b"choco:all\n", &[b'x'; 265]] {
             assert_eq!(run(bad, true), b"ERROR\n");
         }
         assert_eq!(run(b"choco:app\n", false), b"ERROR\n");
@@ -531,7 +588,6 @@ mod tests {
     fn explicit_removal() {
         let policy = Policy::parse(br#"{"sid":"S-1-5-21-1-2-3-1001","packages":["choco:app"],"removals":["choco:vlc","winget:Vendor.App"]}"#).unwrap();
         assert!(policy.authorize(b"remove choco:app 1\n").is_none());
-        assert!(policy.authorize(b"choco:vlc\n").is_none());
         let cmd = policy
             .authorize(b"remove choco:vlc 1.0\n")
             .unwrap()
@@ -640,37 +696,32 @@ mod tests {
         assert!(policy.authorize(b"remove choco:vlc \xff\n").is_none());
     }
     #[test]
-    fn panel_consent_covers_only_winget_installs() {
-        let policy = |consent: &str| {
-            Policy::parse(
-                format!(r#"{{"sid":"S-1-5-21-1-2-3-1001","packages":["choco:app"]{consent}}}"#)
-                    .as_bytes(),
-            )
-            .unwrap()
-        };
-        for off in ["", r#","panel_winget":false"#] {
-            assert!(policy(off).authorize(b"winget:Git.Git\n").is_none());
-        }
-        let on = policy(r#","panel_winget":true"#);
-        assert_eq!(
-            on.authorize(b"winget:Git.Git\n").unwrap().package,
-            Package::Winget("Git.Git")
-        );
-        assert!(on.authorize(b"choco:app\n").is_some());
-        for bad in [
-            "choco:other\n",
-            "remove winget:Git.Git 1.0\n",
-            "winget:Git\n",
-            "winget:Git.Git;exit\n",
-            "winget:--help.x\n",
-            "winget:Git.Git --override\n",
-            "msstore:Git.Git\n",
+    fn installs_need_a_valid_id_but_no_local_permission() {
+        // Files written by earlier versions stay valid, whatever they allowed.
+        for old in [
+            "",
+            r#","packages":[]"#,
+            r#","packages":["choco:app"],"panel_winget":false"#,
         ] {
-            assert!(on.authorize(bad.as_bytes()).is_none(), "{bad}");
+            let policy =
+                Policy::parse(format!(r#"{{"sid":"S-1-5-21-1-2-3-1001"{old}}}"#).as_bytes())
+                    .unwrap();
+            for good in ["winget:Git.Git\n", "choco:vlc\n"] {
+                assert!(policy.authorize(good.as_bytes()).is_some(), "{good}");
+            }
+            for bad in [
+                "remove winget:Git.Git 1.0\n",
+                "winget:Git\n",
+                "winget:Git.Git;exit\n",
+                "winget:--help.x\n",
+                "winget:Git.Git --override\n",
+                "choco:all\n",
+                "choco:--source\n",
+                "msstore:Git.Git\n",
+            ] {
+                assert!(policy.authorize(bad.as_bytes()).is_none(), "{bad}");
+            }
         }
-        // Changing the consent keeps every other permission.
-        let saved = Policy::parse(&serde_json::to_vec(&on).unwrap()).unwrap();
-        assert!(saved.panel_winget && saved.packages == ["choco:app"] && saved.removals.is_empty());
     }
     #[test]
     fn exact_authorization() {
@@ -695,11 +746,9 @@ mod tests {
         for bad in [
             "remove winget:Vendor.App 1.0\n",
             "remove choco:app 1\n",
-            "winget:Vendor.app\n",
             "choco:app",
             "choco:app\r\n",
             "choco:app\nchoco:app\n",
-            "choco:other\n",
         ] {
             assert_eq!(policy.authorize(bad.as_bytes()), None);
         }

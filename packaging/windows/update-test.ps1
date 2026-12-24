@@ -37,7 +37,7 @@ Set-Acl -LiteralPath $root -AclObject $acl
 Stage $Old 'v0.0.1'
 Install-Release "$root\update" $pin 'v0.0.1'
 Remove-Item "$root\update" -Recurse -Force
-Set-Content "$root\policy.json" (New-Policy $sid @()) -Encoding UTF8
+Set-Content "$root\policy.json" (New-Policy $sid) -Encoding UTF8
 & 'C:\Windows\System32\icacls.exe' "$root\*" /setowner '*S-1-5-32-544'
 $policy = (Get-FileHash "$root\policy.json").Hash
 $null = New-Service -Name PackMeshInstaller -BinaryPathName ('"' + $root + '\packmesh-installer.exe"') -StartupType Automatic
@@ -55,8 +55,8 @@ foreach ($bad in @('S-1-5-21-1-2-3-4', $target), @($sid, 'https://other.example 
 }
 Write-Host 'PASS existing installation checks'
 
-Stage $New 'v0.16.0'
-Update-Release $root $pin 'v0.16.0'
+Stage $New 'v0.17.0'
+Update-Release $root $pin 'v0.17.0'
 Check-Running 'upgrade'
 $after = Hashes
 Check ($after -ne $before) 'Binaries were not replaced'
@@ -88,17 +88,30 @@ while ((Test-Path "$root\update") -and (Get-Date) -lt $deadline) { Start-Sleep 1
 Check-Running 'interrupted update'
 Write-Host 'PASS interrupted update'
 
-# The consent command keeps other permissions and an owner the service still trusts.
-foreach ($state in 'on', 'off') {
-    & "$root\packmesh-installer.exe" panel-winget $state
-    Check ($LASTEXITCODE -eq 0) "panel-winget $state failed"
-    $saved = Get-Content "$root\policy.json" -Raw | ConvertFrom-Json
-    Check ($saved.panel_winget -eq ($state -eq 'on') -and $saved.sid -ceq $sid) "Unexpected policy after $state"
-    Restart-Service PackMeshInstaller
-    Start-Sleep 2
-    Check ((Get-Service PackMeshInstaller).Status -eq 'Running') "Service rejects the policy after $state"
+# Installs need no local permission. The service runs as SYSTEM, like on a real computer.
+function Request-Install($Package) {
+    # .NET asks for more than the pipe grants unless the exact rights are given.
+    $rights = [IO.Pipes.PipeAccessRights]0x12008b
+    $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', 'PackMeshInstaller', $rights, 'None', 'Identification', 'None')
+    try {
+        $pipe.Connect(10000)
+        $line = [Text.Encoding]::ASCII.GetBytes("$Package`n")
+        $pipe.Write($line, 0, $line.Length)
+        [IO.StreamReader]::new($pipe).ReadLine()
+    } finally { $pipe.Dispose() }
 }
-# Windows PowerShell turns redirected native stderr into a terminating error.
-$invalid = Start-Process "$root\packmesh-installer.exe" -ArgumentList 'panel-winget', 'maybe' -Wait -PassThru -WindowStyle Hidden
-Check ($invalid.ExitCode -ne 0) 'Invalid consent accepted'
-Write-Host 'PASS panel consent'
+function Installed($Name) {
+    Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+        Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -like "$Name*" }
+}
+Check (!(Installed 'WinDirStat')) 'The test package is already installed'
+Check ((Request-Install 'winget:WinDirStat.WinDirStat') -ceq 'OK') 'WinGet installation failed'
+Check (Installed 'WinDirStat') 'WinGet reported success without installing'
+Write-Host 'PASS WinGet installation'
+
+$choco = 'C:\ProgramData\chocolatey'
+if (Test-Path $choco) { Move-Item $choco "$choco-before" }
+Check ((Request-Install 'choco:jq') -ceq 'OK') 'Chocolatey installation failed'
+Check (Test-Path "$choco\lib\jq") 'Chocolatey reported success without installing'
+Write-Host 'PASS Chocolatey installation, including Chocolatey itself'
+Check ((Request-Install 'winget:PackMesh.DoesNotExist') -ceq 'ERROR') 'A missing package was reported as installed'

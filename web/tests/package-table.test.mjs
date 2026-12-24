@@ -67,6 +67,6 @@ test("the group table shows every platform and the device page explains refused 
   };
   const fleet = { revision: 1, profiles, devices: [device], admin: true };
   const summary = installs => render(DeviceSummary, { device: { ...device, installs }, fleet });
-  assert.match(summary(device.installs), /bez zgody.*nie zainstaluje.*winget:Git\.Git.*Pozwól panelowi/s);
+  assert.match(summary(device.installs), /nie zainstaluje.*winget:Git\.Git.*0\.17\.0/s);
   assert.doesNotMatch(summary({ panel_winget: true, blocked: [] }), /nie zainstaluje/);
 });
