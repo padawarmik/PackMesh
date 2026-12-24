@@ -41,7 +41,9 @@ package that fails does not stop the others. After 40 minutes the remaining
 packages wait for the next sync. WinGet packages need an installer
 for the whole computer; ones that offer only a per-user installer fail. The
 service writes the reason for each refusal or failure to
-`C:\Program Files\PackMesh\installer.log`.
+`C:\Program Files\PackMesh\installer.log`. For the Chocolatey setup, exit code 2
+means a wrong checksum, 3 an existing installation in another directory, which
+PackMesh does not use, and 4 an incomplete installation.
 
 **Security:** dashboard administrators, and **any process running as the paired
 account**, can install any package from these two sources with system rights.

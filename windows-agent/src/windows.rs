@@ -479,7 +479,10 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
         // Last, so the updater only has to wait for this report. A failed package
         // must not block it, because the update may contain the fix.
         let failed = fs::read_to_string(r"C:\Program Files\PackMesh\update-failed").ok();
-        if let Some(status) = plan.update_status(action, failed.as_deref().map(str::trim), update) {
+        if may_start_package(started.elapsed())
+            && let Some(status) =
+                plan.update_status(action, failed.as_deref().map(str::trim), update)
+        {
             outcome.body["update_status"] = json!(status);
         }
         security::attach(&mut outcome.body, &plan, security::query);

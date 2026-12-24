@@ -31,6 +31,9 @@ const CHOCO_SETUP: &str = r"$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Set-ExecutionPolicy Bypass -Scope Process -Force
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+# An administrator's installation elsewhere must stay the only one.
+$custom = [Environment]::GetEnvironmentVariable('ChocolateyInstall', 'Machine')
+if ($custom -and $custom.TrimEnd('\') -ne 'C:\ProgramData\chocolatey') { exit 3 }
 $stage = 'C:\Program Files\PackMesh\chocolatey'
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 $null = New-Item -ItemType Directory -Path $stage
@@ -46,6 +49,7 @@ try {
 } finally {
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
 }
+if (!(Test-Path -LiteralPath 'C:\ProgramData\chocolatey\bin\choco.exe')) { exit 4 }
 exit 0";
 const CHOCO: &str = r"C:\ProgramData\chocolatey\bin\choco.exe";
 // Windows lets only the system change this directory. The suffix is Microsoft's publisher ID.
@@ -111,6 +115,7 @@ exit 0";
 // The installer script and the service share one signing key and one verified update path.
 const SETUP: &str = include_str!("../../packaging/windows/setup.ps1");
 const ROOT: &str = r"C:\Program Files\PackMesh";
+const TEMP: &str = r"C:\Program Files\PackMesh\temp";
 const PREPARE: &str = "Save-Release $root $version";
 const UPDATE: &str = "Update-Release $root (Get-Pin) $version";
 const RESUME: &str = "Resume-Polling $root";
@@ -183,8 +188,6 @@ fn isolated(program: impl AsRef<std::ffi::OsStr>) -> Command {
         "USERPROFILE",
         "APPDATA",
         "LOCALAPPDATA",
-        "TEMP",
-        "TMP",
         "PROCESSOR_ARCHITECTURE",
         "NUMBER_OF_PROCESSORS",
         "OS",
@@ -195,6 +198,7 @@ fn isolated(program: impl AsRef<std::ffi::OsStr>) -> Command {
         }
     }
     cmd.env("Path", PATH);
+    cmd.env("TEMP", TEMP).env("TMP", TEMP);
     cmd.env("ComSpec", r"C:\Windows\System32\cmd.exe");
     cmd.env("PSModulePath",r"C:\Windows\System32\WindowsPowerShell\v1.0\Modules;C:\Program Files\WindowsPowerShell\Modules");
     cmd

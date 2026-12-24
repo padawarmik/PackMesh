@@ -1,6 +1,6 @@
 use super::{
     acl, powershell, reply, setup_script, Package, Policy, Request, CHOCO, CHOCO_SETUP,
-    MAX_REQUEST, RESUME, ROOT, UPDATE,
+    MAX_REQUEST, RESUME, ROOT, TEMP, UPDATE,
 };
 use std::{
     ffi::OsString,
@@ -94,6 +94,7 @@ fn run(_: Vec<OsString>) {
         let mut pipe = create(&policy.sid)?;
         report(ServiceState::Running, 0).map_err(io::Error::other)?;
         // A reboot can interrupt the updater while it holds polling disabled.
+        let _ = prepare_temp();
         if Path::new(ROOT).join("update").exists() {
             let _ = powershell(&setup_script(RESUME)).spawn();
         }
@@ -365,15 +366,15 @@ fn serve(pipe: &mut Pipe, sid: &str) -> io::Result<()> {
 /// Clients only learn OK or ERROR. Administrators find the reason here.
 fn note(text: &str) {
     let path = Path::new(ROOT).join("installer.log");
-    let full = std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024);
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024) {
+        let _ = std::fs::rename(&path, Path::new(ROOT).join("installer.old.log"));
+    }
     let time = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |t| t.as_secs());
     let _ = std::fs::OpenOptions::new()
         .create(true)
-        .write(true)
-        .append(!full)
-        .truncate(full)
+        .append(true)
         .open(path)
         .and_then(|mut file| writeln!(file, "{time} {text}"));
 }
@@ -390,22 +391,34 @@ fn execute(request: Request<'_>) -> bool {
     }
     result.is_ok()
 }
+/// Any user may write to C:\Windows\Temp, where installers unpack and start programs.
+fn prepare_temp() -> io::Result<()> {
+    checked(Path::new(ROOT))?;
+    match std::fs::create_dir(TEMP) {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => Err(e),
+        _ => checked(Path::new(TEMP)),
+    }
+}
 fn run_request(request: Request<'_>) -> io::Result<()> {
     if stopping() {
         return Err(io::Error::other("service is stopping"));
     }
     let start = Instant::now();
+    prepare_temp()?;
     if matches!(request.package, Package::Choco(_)) {
         let root = Path::new(r"C:\ProgramData\chocolatey");
         if request.removal_version.is_none() && !Path::new(CHOCO).exists() {
             // Its setup runs scripts from this directory as SYSTEM.
             claim_chocolatey()?;
             protected_tree(root)?;
-            checked(Path::new(ROOT))?;
-            finish(powershell(CHOCO_SETUP), start)?;
+            if let Err(e) = finish(powershell(CHOCO_SETUP), start) {
+                // Only succeeds when empty. Other Chocolatey installers refuse an existing one.
+                let _ = std::fs::remove_dir(root);
+                return Err(io::Error::other(format!("Chocolatey setup: {e}")));
+            }
         }
         checked(root)?;
-        for path in ["bin", r"bin\choco.exe", "lib"] {
+        for path in ["choco.exe", "bin", r"bin\choco.exe", "lib"] {
             checked(&root.join(path))?;
         }
         protected_tree(&root.join("helpers"))?;
@@ -468,7 +481,8 @@ fn checked(path: &Path) -> io::Result<()> {
 }
 fn protected_tree(path: &Path) -> io::Result<()> {
     checked(path)?;
-    if path.is_dir() {
+    // Chocolatey lets users append to its log files, and nothing runs them.
+    if path.is_dir() && path != Path::new(r"C:\ProgramData\chocolatey\logs") {
         for entry in std::fs::read_dir(path)? {
             protected_tree(&entry?.path())?;
         }

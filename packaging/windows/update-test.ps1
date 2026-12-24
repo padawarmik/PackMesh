@@ -130,7 +130,7 @@ function Show-WinGetLog {
         if ((Get-ScheduledTask PackMeshDiagnosis).State -ne 'Running') { break }
     }
     Get-Content $out -ErrorAction Continue | Out-Host
-    Get-ChildItem C:\Windows\Temp, C:\Windows\SystemTemp, C:\Windows\System32\config\systemprofile\AppData\Local -Recurse -File -Filter 'WinGet*.log' -ErrorAction SilentlyContinue |
+    Get-ChildItem "$root\temp", C:\Windows\Temp, C:\Windows\SystemTemp, C:\Windows\System32\config\systemprofile\AppData\Local -Recurse -File -Filter 'WinGet*.log' -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime | Select-Object -Last 4 |
         ForEach-Object { Write-Host "--- $($_.FullName)"; Get-Content $_.FullName -Tail 60 | Out-Host }
 }
@@ -144,6 +144,7 @@ for ($i = 0; $i -lt 300; $i++) { Check ((Request-Install 'choco:--invalid') -ceq
 $early = @(Select-String -LiteralPath "$root\installer.log" -SimpleMatch 'closed the connection').Count
 Check ($early -eq 0) "$early of 300 requests were refused before they arrived"
 Write-Host 'PASS requests are read completely'
+$started = Get-Date
 $result = Request-Install 'winget:WinDirStat.WinDirStat'
 if ($result -cne 'OK') { Show-WinGetLog }
 Check ($result -ceq 'OK') 'WinGet installation failed'
@@ -164,4 +165,15 @@ if ($result -cne 'OK') { Show-WinGetLog }
 Check ($result -ceq 'OK') 'Chocolatey installation failed'
 Check (Test-Path "$choco\lib\jq") 'Chocolatey reported success without installing'
 Write-Host 'PASS Chocolatey installation, including Chocolatey itself'
+
+# Chocolatey has written log files by now, and users may append to them.
+Remove-Item "$choco\bin\choco.exe"
+$result = Request-Install 'choco:jq'
+if ($result -cne 'OK') { Show-WinGetLog }
+Check ($result -ceq 'OK') 'Chocolatey was not repaired'
+Write-Host 'PASS Chocolatey repair'
+$shared = @(Get-ChildItem C:\Windows\Temp\WinGet, C:\Windows\Temp\chocolatey -Recurse -File -ErrorAction SilentlyContinue | Where-Object LastWriteTime -GT $started)
+Check ($shared.Count -eq 0) "Installers used the shared temporary directory: $($shared.FullName)"
+Check (Test-Path "$root\temp\WinGet") 'WinGet did not use the protected temporary directory'
+Write-Host 'PASS protected temporary directory'
 Check ((Request-Install 'winget:PackMesh.DoesNotExist') -ceq 'ERROR') 'A missing package was reported as installed'
