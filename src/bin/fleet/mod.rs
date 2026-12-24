@@ -812,7 +812,8 @@ async fn report(
         platform,
         r.agent_version.as_deref(),
         r.update_status.as_deref(),
-        r.apply_failed,
+        // On Windows one unsuitable package fails on its own and says nothing about the agent.
+        r.apply_failed && platform != Platform::Windows,
     )
     .await?;
     tx.commit().await.map_err(|e| db(e))?;

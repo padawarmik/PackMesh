@@ -331,6 +331,11 @@ fn report_hint(code: Option<&str>) -> &'static str {
         _ => "",
     }
 }
+/// The server closes an operation after an hour and then rejects its report.
+/// One package may take 15 minutes, which leaves time for the last scan and report.
+fn may_start_package(elapsed: std::time::Duration) -> bool {
+    elapsed < std::time::Duration::from_secs(40 * 60)
+}
 struct Outcome {
     body: Value,
     failed: bool,

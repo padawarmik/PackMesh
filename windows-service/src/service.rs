@@ -31,8 +31,8 @@ use windows_sys::{
     core::w,
     Win32::{
         Foundation::{
-            LocalFree, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING,
-            INVALID_HANDLE_VALUE,
+            LocalFree, ERROR_ALREADY_EXISTS, ERROR_NO_DATA, ERROR_PIPE_CONNECTED,
+            ERROR_PIPE_LISTENING, INVALID_HANDLE_VALUE,
         },
         Security::{
             Authorization::{
@@ -41,7 +41,9 @@ use windows_sys::{
             GetTokenInformation, IsWellKnownSid, TokenUser, WinLocalSystemSid, SECURITY_ATTRIBUTES,
             TOKEN_QUERY, TOKEN_USER,
         },
-        Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX},
+        Storage::FileSystem::{
+            CreateDirectoryW, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX,
+        },
         System::{
             Pipes::*,
             Threading::{GetCurrentProcess, OpenProcessToken},
@@ -329,7 +331,12 @@ fn execute(request: Request<'_>) -> bool {
     }
     let start = Instant::now();
     if matches!(request.package, Package::Choco(_)) {
+        let root = Path::new(r"C:\ProgramData\chocolatey");
         if request.removal_version.is_none() && !Path::new(CHOCO).exists() {
+            // Its setup runs scripts from this directory as SYSTEM.
+            if claim_chocolatey().is_err() || protected_tree(root).is_err() {
+                return false;
+            }
             let chocolatey = Request {
                 package: Package::Winget(CHOCOLATEY),
                 removal_version: None,
@@ -338,10 +345,11 @@ fn execute(request: Request<'_>) -> bool {
                 return false;
             }
         }
-        let root = std::path::Path::new(r"C:\ProgramData\chocolatey");
         if protected(root).is_err()
             || protected(&root.join("bin")).is_err()
             || protected(&root.join(r"bin\choco.exe")).is_err()
+            || protected(&root.join("lib")).is_err()
+            || protected_tree(&root.join("helpers")).is_err()
         {
             return false;
         }
@@ -365,6 +373,45 @@ fn execute(request: Request<'_>) -> bool {
         return updater.is_some();
     }
     wait(request, start)
+}
+/// Any user may create folders in C:\ProgramData. Create this one with its final
+/// permissions, so nobody can put files in it before Chocolatey is installed.
+fn claim_chocolatey() -> io::Result<()> {
+    // SAFETY: the descriptor stays allocated until CreateDirectoryW has copied it.
+    unsafe {
+        let mut descriptor = null_mut();
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            w!("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)"),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            null_mut(),
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        let created = CreateDirectoryW(w!(r"C:\ProgramData\chocolatey"), &attributes);
+        let error = io::Error::last_os_error();
+        LocalFree(descriptor);
+        // The caller checks a directory that was already there.
+        if created == 0 && error.raw_os_error() != Some(ERROR_ALREADY_EXISTS as i32) {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+fn protected_tree(path: &Path) -> io::Result<()> {
+    protected(path)?;
+    if path.is_dir() {
+        for entry in std::fs::read_dir(path)? {
+            protected_tree(&entry?.path())?;
+        }
+    }
+    Ok(())
 }
 // The client waits for one time limit, also when Chocolatey is installed first.
 fn wait(request: Request<'_>, start: Instant) -> bool {

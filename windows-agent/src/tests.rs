@@ -593,6 +593,12 @@ fn pipe_access_is_minimal() {
 }
 
 #[test]
+fn the_last_package_still_leaves_time_to_report() {
+    let minutes = |n: u64| std::time::Duration::from_secs(n * 60);
+    assert!(may_start_package(minutes(39)));
+    assert!(!may_start_package(minutes(40)));
+}
+#[test]
 fn a_failed_package_does_not_stop_the_others() {
     let mut requested = Vec::new();
     let installed = std::cell::Cell::new(false);

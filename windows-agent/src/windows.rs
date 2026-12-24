@@ -413,6 +413,7 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
     }
     let mut c = store.load()?;
     c.check(base, device)?;
+    let started = std::time::Instant::now();
     let endpoint = format!("{base}/v1/devices/{device}");
     let post = |path: &str| device_request(client.post(format!("{endpoint}/{path}")), &c.token);
     let mut operation = None;
@@ -467,16 +468,19 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
                 }
                 Ok(inventory)
             },
-            install,
+            |t, confirm| {
+                if !may_start_package(started.elapsed()) {
+                    eprintln!("Left for the next sync: {}:{}", t.source, t.id);
+                    return Ok(false);
+                }
+                install(t, confirm)
+            },
         )?;
-        // Last, so the updater only has to wait for this report.
-        if !outcome.failed {
-            let failed = fs::read_to_string(r"C:\Program Files\PackMesh\update-failed").ok();
-            if let Some(status) =
-                plan.update_status(action, failed.as_deref().map(str::trim), update)
-            {
-                outcome.body["update_status"] = json!(status);
-            }
+        // Last, so the updater only has to wait for this report. A failed package
+        // must not block it, because the update may contain the fix.
+        let failed = fs::read_to_string(r"C:\Program Files\PackMesh\update-failed").ok();
+        if let Some(status) = plan.update_status(action, failed.as_deref().map(str::trim), update) {
+            outcome.body["update_status"] = json!(status);
         }
         security::attach(&mut outcome.body, &plan, security::query);
         println!("{}", outcome.body["missing"]);

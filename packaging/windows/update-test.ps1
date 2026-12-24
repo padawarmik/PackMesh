@@ -119,6 +119,13 @@ Write-Host 'PASS WinGet installation'
 
 $choco = 'C:\ProgramData\chocolatey'
 if (Test-Path $choco) { Move-Item $choco "$choco-before" }
+# Any user could have created this directory, so its content must never run as SYSTEM.
+New-Item -ItemType Directory "$choco\helpers" | Out-Null
+Check ((Request-Install 'choco:jq') -ceq 'ERROR') 'A writable Chocolatey directory was trusted'
+Check (!(Test-Path "$choco\bin")) 'Chocolatey was installed into a writable directory'
+Remove-Item $choco -Recurse
+Write-Host 'PASS writable Chocolatey directory'
+
 $result = Request-Install 'choco:jq'
 if ($result -cne 'OK') { Show-WinGetLog }
 Check ($result -ceq 'OK') 'Chocolatey installation failed'
