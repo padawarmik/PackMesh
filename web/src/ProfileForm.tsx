@@ -29,6 +29,8 @@ type Props = {
   /** Every device, to show what a change does to each. */
   reports?: Device[];
   publish: (draft: () => Profiles) => void;
+  /** The form is disabled. The preview is read once it is enabled. */
+  busy?: boolean;
 };
 const modeHints = {
   get read_only() { return t("Tylko raporty", "Reports only"); },
@@ -124,7 +126,7 @@ function GroupMaintenance({ window }: { window?: GroupWindow }) {
   );
 }
 export function ProfileForm({ panel, profiles, report,
-  reports = [], publish, search }: Props) {
+  reports = [], publish, search, busy }: Props) {
   const windows = report?.platform === "windows";
   const apt = isApt(report?.platform);
   const name = "name" in panel ? panel.name : undefined;
@@ -149,7 +151,7 @@ export function ProfileForm({ panel, profiles, report,
   }
   // Search results change the form without a change event, so read it after they render.
   const updateLater = () => void setTimeout(update);
-  useEffect(update, []);
+  useEffect(update, [busy]);
   const draft = (device && preview) || (device && name ? { ...profiles, devices: { [name]: { ...device, groups } } } : profiles);
   const plan = device && name ? [...managed(draft, name, report?.platform)].sort() : [];
   function save(data: FormData): Profiles {

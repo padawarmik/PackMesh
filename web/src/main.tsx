@@ -824,6 +824,7 @@ function Dashboard({
                   key={revision}
                   report={selected}
                   reports={devices}
+                  busy={busy}
                   search={client.catalog}
                   panel={{ kind: "device", name: selected.name }}
                   profiles={profiles}
@@ -951,6 +952,7 @@ function Dashboard({
                     profiles={profiles}
                     publish={publish}
                     reports={devices}
+                    busy={busy}
                   />
                 </div>
               )}

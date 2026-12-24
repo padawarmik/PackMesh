@@ -84,6 +84,21 @@ const path = require("node:path");
     await page.locator('nav [aria-label="Pakiety"]').click();
     await page.waitForFunction(() => document.querySelector("input[type=search]").value === "");
     assert.deepEqual(errors, []);
+    // The form can open during a refresh, while its controls are disabled.
+    await page.goto("http://packmesh.test/#overview");
+    let refreshed;
+    await page.route("**/v1/admin/state", async route => {
+      await new Promise(resolve => { refreshed = resolve; });
+      return route.fulfill({ json: fleet });
+    });
+    await page.getByRole("button", { name: "Odśwież" }).click();
+    await page.waitForTimeout(100);
+    await page.evaluate(() => { location.hash = "#device/lab"; });
+    await page.locator("fieldset.device-page:disabled").waitFor();
+    refreshed();
+    await settings();
+    await page.waitForTimeout(100);
+    assert.equal(await summary.count(), 1, "summary after a refresh");
     console.log("Change summary on device, group and template forms, failed publish and package search navigation passed");
   } finally {
     await browser.close();
