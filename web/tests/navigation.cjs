@@ -87,6 +87,7 @@ const path = require("node:path");
     await shot("confirm");
     await page.keyboard.press("Escape");
     await question.waitFor({ state: "detached" });
+    assert.match(await page.evaluate(() => document.activeElement.textContent), /Schedule in the next group window/);
     await shot("updates");
 
     await page.getByRole("link", { name: "Overview" }).click();

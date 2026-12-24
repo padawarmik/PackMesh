@@ -261,7 +261,7 @@ pub(super) async fn claim(
     .await
     .map_err(|e| db(e))?
     .ok_or(DENIED)?;
-    // Bit 0 wakes a newly opted-in agent once its first waiting report makes
+    // Bit 0 wakes a new agent once its first waiting report makes
     // it eligible. Bit 1 releases waiting peers only after canary confirmation.
     let stamp = packmesh::PollStamp {
         revision,

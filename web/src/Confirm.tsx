@@ -22,6 +22,8 @@ export function ConfirmHost() {
   }, [question]);
   if (!question) return null;
   function answer(confirmed: boolean) {
+    // Closing before unmounting returns focus to the button that asked.
+    ref.current!.close();
     question!.resolve(confirmed);
     setQuestion(undefined);
   }

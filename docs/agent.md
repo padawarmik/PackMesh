@@ -90,7 +90,7 @@ With 0.7.3 on both ends, scheduled claims include `since`: the global profile
 revision, server version and update generation from the last granted poll.
 A change starts a full sync on the next timer tick with 0–3 seconds of jitter.
 This includes unrelated profile edits. The generation reflects updater readiness
-and confirmed canary completion. First opt-in may need a second tick after the
+and confirmed canary completion. The first update may need a second tick after the
 agent reports updater support. No poll can authorize an update by itself.
 
 The agent atomically stores this non-secret stamp beside its credential before
