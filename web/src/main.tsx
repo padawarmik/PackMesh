@@ -5,7 +5,6 @@ import { createRoot } from "react-dom/client";
 import { api, Conflict } from "./api";
 import {
   results,
-  autoWarning,
   dashboardProfiles,
   validate,
   type Profiles,
@@ -35,6 +34,7 @@ import { ago, Attention, Card, Comparison, Reports, DeviceMeta, DeviceSummary, n
 import { Groups } from "./Groups";
 import { CopyCommand } from "./CopyCommand";
 import { Lazy } from "./Lazy";
+import { ask, ConfirmHost } from "./Confirm";
 
 const BulkForm = lazy(async () => ({ default: (await import("./ProfileForm")).BulkForm }));
 const ProfileForm = lazy(async () => ({ default: (await import("./ProfileForm")).ProfileForm }));
@@ -459,8 +459,6 @@ function Dashboard({
     if (!admin) return;
     void run(async () => {
       const draft = validate(getDraft());
-      const warning = autoWarning(draft, fleet.devices);
-      if (warning && !confirm(warning)) return;
       try {
         const result = await client.publish(revision, draft);
         await finish(
@@ -685,13 +683,14 @@ function Dashboard({
                   <button
                     className="danger"
                     disabled={busy}
-                    onClick={() => {
+                    onClick={async () => {
                       if (
-                        confirm(
+                        await ask(
                           t(
                             `Cofnąć dostęp dla ${selected.name}? Profil pozostanie.`,
                             `Revoke access for ${selected.name}? The profile will be kept.`,
                           ),
+                          t("Cofnij dostęp", "Revoke access"),
                         )
                       )
                         run(async () => {
@@ -994,13 +993,14 @@ function Dashboard({
                 {admin && panel.id !== revision && (
                   <button
                     className="primary"
-                    onClick={() => {
+                    onClick={async () => {
                       if (
-                        confirm(
+                        await ask(
                           t(
                             `Zastąpić wszystkie profile i pliki rewizją #${panel.id}? Pominięte urządzenia stracą dostęp.`,
                             `Replace all profiles and files with revision #${panel.id}? Omitted devices will lose access.`,
                           ),
+                          t("Przywróć", "Restore"),
                         )
                       )
                         publish(() => panel.profiles);
@@ -1021,4 +1021,4 @@ function Dashboard({
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(<><App /><ConfirmHost /></>);

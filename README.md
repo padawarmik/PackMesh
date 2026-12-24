@@ -131,7 +131,7 @@ sudo pacman -U ./packmesh-agent-*-x86_64.pkg.tar.zst
 ### 3. Pair and check the first report
 
 Choose PL or EN on the sign-in screen or dashboard. The browser remembers your choice.
-The new device form preselects automatic agent updates. Existing
+Agents always update themselves. Existing
 profiles retain their settings. After manual installation, run the wizard below.
 If you already ran the dashboard installer, skip the wizard and check the timer.
 
@@ -170,8 +170,8 @@ The `server` group or a `flatpak` exclusion blocks automatic Flatpak setup and a
 See [device modes](docs/agent.md#device-modes-030) for privileges and rollout.
 Full system upgrades use [signed dashboard schedules or local maintenance windows](docs/rollouts.md).
 
-**Debian/Ubuntu:** rerun the installer for agent updates. The Arch agent canary
-does not distribute `.deb` files. To remove, revoke access, disable the user
+**Debian/Ubuntu:** agents update themselves from 0.16.0. Rerun the installer once
+to move from an older version. To remove, revoke access, disable the user
 timer as below and use `sudo apt remove packmesh-agent`.
 
 **Arch update:** rerun the installer, or use your normal system upgrade if you opted into the repository. **Remove:** revoke the device in

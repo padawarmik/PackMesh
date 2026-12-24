@@ -18,28 +18,8 @@ test("profile labels, reports, validation and warnings switch language without c
   assert.match(policy.agentReport({ platform: "ubuntu" }), /cannot update itself/);
   assert.throws(() => validate({ ...profiles, groups: {} }), /unknown group.*base/);
   assert.throws(() => policy.bulkEdit(profiles, [], "", "", false), /Select devices/);
-  const warning = policy.autoWarning({ groups: {}, devices: { Reczny: { groups: [], mode: "auto", auto_update: true } } });
-  assert.match(warning, /Automatic mode: Reczny/);
-  assert.match(warning, /Automatic agent updates: Reczny/);
-  assert.match(warning, /Publish profiles\?/);
-  assert.doesNotMatch(warning, /Older agents/);
-  const auto = { groups: {}, devices: { box: { groups: [], mode: "auto" } } };
-  const reported = agent_version => policy.autoWarning(auto, [{ name: "box", platform: "arch", last_seen: 1, agent_version }]);
-  assert.match(reported(null), /Older agents/);
-  assert.doesNotMatch(reported("0.15.0"), /Older agents/);
 });
-test("only new device forms start with agent updates checked", () => {
-  assert.equal(policy.initialAutoUpdate(undefined), true);
-  assert.equal(policy.initialAutoUpdate({ groups: [] }), false);
-  for (const auto_update of [true, false])
-    assert.equal(policy.initialAutoUpdate({ groups: [], auto_update }), auto_update);
-  const data = new FormData();
-  data.set("mode", "read_only");
-  assert.equal(policy.deviceFromForm(data).auto_update, false, "new device can opt out");
-  data.set("auto_update", "on");
-  assert.equal(policy.deviceFromForm(data).auto_update, true);
-});
-test("JSON import validates independent agent updates and bulk edits preserve them", () => {
+test("older profiles with an agent update setting stay valid", () => {
   const profile = (auto_update) => ({ groups: {}, devices: { box: { groups: [], mode: "read_only", auto_update } } });
   for (const value of [true, false]) {
     const imported = validate(JSON.parse(JSON.stringify(profile(value))));
@@ -48,21 +28,12 @@ test("JSON import validates independent agent updates and bulk edits preserve th
   for (const value of [null, "false", 1, []])
     assert.throws(() => validate(profile(value)), /auto_update.*true.*false/);
 });
-test("read-only agent update opt-in warns before rollout and can be reverted", () => {
+test("saving a device drops the old agent update setting", () => {
   const data = new FormData();
   data.set("mode", "read_only");
-  const old = { groups: [], files: { shell: "test" } };
-  assert.equal(policy.deviceFromForm(data, old).auto_update, false);
-  data.set("auto_update", "on");
-  const box = policy.deviceFromForm(data, old);
-  assert.equal(box.mode, "read_only");
-  assert.equal(box.auto_update, true);
-  assert.deepEqual(box.files, old.files);
-  const warning = policy.autoWarning({ groups: {}, devices: { box } });
-  assert.match(warning, /box/);
-  assert.match(warning, /canary.*flot/);
-  data.delete("auto_update");
-  assert.equal(policy.deviceFromForm(data, box).auto_update, false);
+  const box = policy.deviceFromForm(data, { groups: [], auto_update: false, files: { shell: "test" } });
+  assert.ok(!("auto_update" in box));
+  assert.deepEqual(box.files, { shell: "test" });
 });
 test("last agent report distinguishes protocol blocks, old agents and missing results", () => {
   for (const [update_status, message] of Object.entries({
@@ -135,18 +106,6 @@ test("mode is optional but must be a supported string when supplied", () => {
     assert.equal(validate(withMode(mode)).devices.box.mode, mode);
   for (const mode of [null, "", "automatic", ["auto"], true])
     assert.throws(() => validate(withMode(mode)), /mode/);
-});
-test("publication checks the complete candidate revision, including restores", () => {
-  assert.equal(policy.autoWarning(profiles), null);
-  const devices = { ...profiles.devices, safe: { groups: [], mode: "manual" },
-    alpha: { groups: [], mode: "auto" }, beta: { groups: [], mode: "auto" } };
-  const warning = policy.autoWarning({ ...profiles, devices });
-  assert.match(warning, /alpha, beta/);
-  assert.doesNotMatch(warning, /safe|desktop/);
-  assert.match(warning, /Arch Linux/);
-  assert.match(warning, /Flathub Verified/);
-  assert.match(warning, /server/);
-  assert.match(warning, /AUR i pliki/);
 });
 test("starter groups are opt-in, editable copies and skip existing names", () => {
   const options = policy.availableTemplates(profiles.groups);
@@ -231,14 +190,6 @@ test("JSON validates native mappings and preserves them in drafts", () => {
     ...["aur:git", "flatpak:org.app.git", "Git", "g", "git:-", "git:ARM", "apt:amd64", "git:invalid", "git_2", null].map(debian => ({ git: { debian } }))])
     assert.throws(() => validate({ ...profiles, mappings: bad }), /mappings/);
 });
-test("APT warnings describe only applicable automation", () => {
-  const data = { groups: {}, devices: { box: { groups: [], mode: "auto", auto_update: true } } };
-  for (const platform of ["debian", "ubuntu"]) {
-    const warning = policy.autoWarning(data, [{ name: "box", platform }]);
-    assert.match(warning, /APT/);
-    assert.doesNotMatch(warning, /core|pacman/);
-  }
-});
 test("APT agents before 0.16.0 need one manual update", () => {
   const box = { platform: "debian", agent_version: "0.16.0" };
   assert.match(policy.agentReport({ ...box, agent_version: "0.15.9" }), /nie aktualizuje się sama/);
@@ -257,7 +208,7 @@ test("native APT suffix matches inventory and exclusions", () => {
   assert.deepEqual([...policy.managed(p, "pc", "debian")].sort(), ["libc6", "libc6:i386"]);
 });
 
-test("profile forms localize on render and check updates only for new devices", async ctx => {
+test("profile forms localize on render and explain agent updates", async ctx => {
   const server = await createServer({
     root: new URL("../", import.meta.url).pathname,
     server: { middlewareMode: true, hmr: false, watch: null },
@@ -275,11 +226,9 @@ test("profile forms localize on render and check updates only for new devices", 
   i18n.setLanguage("en");
   const form = render(panel);
   assert.match(form, /Add device/);
-  assert.match(form, /Automatically update the PackMesh agent/);
-  const checked = /<input(?=[^>]*name="auto_update")(?=[^>]*checked)/;
-  assert.match(form, checked);
-  assert.doesNotMatch(render({ ...panel, name: "desktop" }), checked);
-  assert.match(render(panel, { platform: "debian", agent_version: "0.15.0" }), /auto_update.*0\.16\.0 or later/);
+  assert.match(form, /always updates itself/);
+  assert.doesNotMatch(form, /name="auto_update"/);
+  assert.match(render(panel, { platform: "debian", agent_version: "0.15.0" }), /0\.16\.0 or later/);
   assert.doesNotMatch(render(panel, { platform: "debian", agent_version: "0.16.0" }), /0\.16\.0 or later/);
   assert.match(render({ kind: "group" }), /Group template/);
   assert.match(render({ kind: "json" }), /JSON editor/);

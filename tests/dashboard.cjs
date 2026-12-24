@@ -26,7 +26,8 @@ const [, , origin, home] = process.argv;
         await page.reload();
         await page.getByLabel("Language").selectOption("pl");
         await page.getByText("Dodaj urządzenie").click();
-        assert(await page.locator("input[name=auto_update]").isChecked());
+        await page.getByText("zawsze aktualizuje się sam").waitFor();
+        assert.equal(await page.locator("input[name=auto_update]").count(), 0);
         await page.keyboard.press("Escape");
       }
       const laptop = page.locator(".card").filter({ hasText: "laptop" });

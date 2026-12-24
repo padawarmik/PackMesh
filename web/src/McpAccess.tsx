@@ -1,3 +1,4 @@
+import { ask } from "./Confirm";
 import { useEffect, useState } from "react";
 import { Conflict, type api, type McpToken } from "./api";
 import { CopyCommand } from "./CopyCommand";
@@ -52,8 +53,8 @@ export function McpAccess({ client }: { client: ReturnType<typeof api> }) {
             </small>
           </div>
           <span className={`pill ${token.write ? "amber" : "muted"}`}>{token.write ? t("Zapis", "Write") : t("Odczyt", "Read")}</span>
-          <button className="danger" aria-label={t(`Unieważnij ${token.name}`, `Revoke ${token.name}`)} onClick={() => {
-            if (confirm(t(`Unieważnić token ${token.name}? Agent straci dostęp od razu.`, `Revoke token ${token.name}? The agent loses access immediately.`)))
+          <button className="danger" aria-label={t(`Unieważnij ${token.name}`, `Revoke ${token.name}`)} onClick={async () => {
+            if (await ask(t(`Unieważnić token ${token.name}? Agent straci dostęp od razu.`, `Revoke token ${token.name}? The agent loses access immediately.`), t("Unieważnij", "Revoke")))
               void run(async () => {
                 await client.revokeMcpToken(token.id);
                 if (created?.name === token.name) setCreated(undefined);

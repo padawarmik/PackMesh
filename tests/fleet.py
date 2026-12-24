@@ -208,7 +208,7 @@ api(state, token, status=401)
 api("/v1/devices/desktop/plan", token, status=401)
 assert api(device + "/packages", token) == ["firefox", "git", "mpv"]
 plan = api(device + "/plan", token)
-assert plan["protocol"] == 1 and plan["server_version"] == version and plan.get("auto_update") is None
+assert plan["protocol"] == 1 and plan["server_version"] == version and plan["auto_update"] is False
 assert plan["revision"] == 1 and not plan["files"]
 assert plan["mode"] == "read_only" and plan["flatpak_auto"] is False
 
@@ -369,7 +369,7 @@ projected = laptop_state()
 assert projected["missing"] == ["firefox-esr", "git", "nano"] and projected["projected"]
 for family, browser in [("debian", "firefox-esr"), ("ubuntu", "firefox")]:
     apt_plan = api(device + "/plan", token, platform=family)
-    assert apt_plan["platform"] == family and apt_plan["auto_update"] is None
+    assert apt_plan["platform"] == family and apt_plan["auto_update"] is False
     assert apt_plan["security_reports"] is True
     assert apt_plan["packages"] == [browser, "flatpak:org.example.App", "git", "nano", "vim"]
     assert api(device + "/packages", token, platform=family) == apt_plan["packages"]
@@ -564,7 +564,8 @@ print('enabled' if sys.argv[2] == 'is-enabled' else 'active')
     subprocess.check_output(sync, env=env)
     assert json.loads(cursor.read_text())['revision'] == 4
     assert json.loads(subprocess.check_output(poll, env=env)) == ['firefox', 'mpv']
-    sql("UPDATE device_access SET agent_version='0.7.1' WHERE name='laptop'")
+    # A newer version, so the server does not also offer an update and wake the agent again.
+    sql("UPDATE device_access SET agent_version='99.0.0' WHERE name='laptop'")
     assert json.loads(subprocess.check_output(poll, env=env)) == ["firefox", "mpv"]
     assert laptop_state()["agent_version"] == version
     assert not subprocess.check_output(poll, env=env)
@@ -621,7 +622,7 @@ schedule = window | {'devices': names}
 api(rollouts, admin, window | {'devices': ['laptop']}, 400)
 fleet: dict[str, dict[str, dict[str, object]]] = {'groups': {}, 'devices': {n: {'mode': 'auto', 'groups': []} for n in names}}
 fleet['mappings'] = {'browser': {'windows': 'winget:Mozilla.Firefox'}}
-fleet['devices']['pc4'].update(include=['linux-only', 'browser', 'choco:Git'], auto_update=True)
+fleet['devices']['pc4'].update(include=['linux-only', 'browser', 'choco:Git'])
 api(profiles, admin, {'revision': 5, 'profiles': fleet}, method='PUT')
 api(rollouts, admin, schedule, 400)
 
@@ -770,11 +771,10 @@ rid = api(rollouts, admin, schedule | {"devices": [names[1]], "starts": window["
 assert claim(1) is None
 # Agent updates are independent of package rollout mode. A legacy report without
 # update_status is not evidence that the agent understands self-updates.
-for name in names:
-    fleet['devices'][name]['auto_update'] = name != 'pc5'
+fleet['devices']['pc5']['auto_update'] = False  # Ignored: updates cannot be turned off.
 fleet['devices']['pc1']['mode'] = 'read_only'
 fleet['devices']['pc2']['mode'] = 'manual'
-fleet['devices']['absent'] = {'groups': [], 'auto_update': True}
+fleet['devices']['absent'] = {'groups': []}
 api(win + '/report', tokens[1], win_report, 204, platform='windows')
 fleet['devices']['pc4']['include'] = ['browser', 'choco:Git', 'winget:New.App', 'choco:vlc']
 api(profiles, admin, {'revision': 6, 'profiles': fleet}, method='PUT')
@@ -802,7 +802,7 @@ update_report('pc3', '9999.0.0')
 update_report('pc4', version, 'current')
 update_report('pc5')
 with ThreadPoolExecutor(6) as pool:
-    assert list(pool.map(offered, names)) == [None, False, False, False, True, False]
+    assert list(pool.map(offered, names)) == [False, False, False, False, True, False]
 update_report('pc0')  # Late arrival sorts before the chosen canary.
 update_report('pc1', status='updated')  # Installer success is not a new binary's sync.
 assert not offered('pc0') and not offered('pc2')
@@ -851,7 +851,7 @@ assert not offered('pc2')
 # No early wake before confirmation.
 assert generation_poll(before) == before | {'operation_id': None}
 update_report('pc0', version, 'current')
-assert offered('pc2') and not offered('pc0') and not offered('pc3') and not offered('pc5')
+assert offered('pc2') and not offered('pc0') and not offered('pc3') and offered('pc5')
 after = generation_poll(before)
 assert after['update_generation'] != before['update_generation'] and after['operation_id']
 assert generation_poll(before)['operation_id'] is None

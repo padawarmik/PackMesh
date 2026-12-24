@@ -15,12 +15,11 @@ test("only a known older version counts as outdated", () => {
   for (const version of ["0.12.0", "v0.13.9", "0.14.0"]) assert.equal(outdatedAgent(version, "0.14.1"), true, version);
   for (const version of ["0.14.1", "0.15.0", "1.0.0", "", "dev", null, undefined])
     assert.equal(outdatedAgent(version, "0.14.1"), false, String(version));
-  const note = (platform, auto) => outdatedAgentNote({ agent_version: "0.12.0", platform }, auto, "0.14.0");
-  assert.match(note("arch", false), /v0\.14\.0.*wyłączona/);
-  assert.match(note("arch", true), /włączona/);
-  for (const platform of ["debian", "ubuntu", "windows"]) assert.doesNotMatch(note(platform, false), /ustawieniach/);
-  assert.match(outdatedAgentNote({ agent_version: "0.16.0", platform: "ubuntu" }, false, "0.17.0"), /ustawieniach/);
-  assert.equal(outdatedAgentNote(device, false, "0.14.0"), null);
+  const note = platform => outdatedAgentNote({ agent_version: "0.12.0", platform }, "0.14.0");
+  assert.match(note("arch"), /v0\.14\.0.*automatycznie/);
+  for (const platform of ["debian", "ubuntu", "windows"]) assert.doesNotMatch(note(platform), /automatycznie/);
+  assert.match(outdatedAgentNote({ agent_version: "0.16.0", platform: "ubuntu" }, "0.17.0"), /automatycznie/);
+  assert.equal(outdatedAgentNote(device, "0.14.0"), null);
 });
 
 test("offline devices, empty profiles, counts and canary results say what is known", async t => {

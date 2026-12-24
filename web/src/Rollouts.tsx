@@ -5,6 +5,7 @@ import {
 import { upgradeLabel, modeLabels, type Device, type Fleet } from "./profiles";
 import { t, locale } from "./i18n.ts";
 import { CopyCommand } from "./CopyCommand";
+import { ask } from "./Confirm";
 import "./Rollouts.css";
 
 type Client = ReturnType<typeof api>;
@@ -87,10 +88,10 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
       const plan = rolloutPlan(fleet, selected, clock(), period);
       const order = selected.map((name, i) =>
         `${i + 1}. ${name} · ${upgradeLabel(fleet.devices.find(d => d.name === name)?.platform)} · ${t("fala", "wave")} ${wave(i)}`);
-      if (!window.confirm([
+      if (!await ask([
         title, range(plan), ...order,
         t("Instalator sprawdzi uprawnienia i termin. Potwierdzasz zlecenie?", "The installer will check permissions and timing. Confirm this rollout?"),
-      ].join("\n"))) return;
+      ].join("\n"), t("Zaplanuj", "Schedule"))) return;
       if (clock() >= plan.ends || (period && clock() > plan.starts))
         throw Error(t("Termin minął. Wybierz nowe okno.", "The scheduled time has passed. Choose a new window."));
       setBusy(true);

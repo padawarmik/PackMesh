@@ -11,7 +11,7 @@ const path = require("node:path");
     page.setDefaultTimeout(5000);
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
-    page.on("dialog", dialog => dialog.accept());
+    page.on("dialog", () => { throw Error("unexpected browser dialog"); });
     const fleet = { admin: true, user: "user", server_version: "0.15.0", devices: [], revision: 1, history: [1], operations: [],
       profiles: { groups: {}, devices: {} } };
     let tokens = [{ id: 1, name: "old", write: true, expires_at: 100, last_used: 50 }];
@@ -51,6 +51,9 @@ const path = require("node:path");
     await page.getByText(/Nieużywany/).waitFor();
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/mcp.png` });
     await page.getByRole("button", { name: "Unieważnij old" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Anuluj" }).click();
+    await page.getByRole("button", { name: "Unieważnij old" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Unieważnij" }).click();
     await page.getByRole("button", { name: "Unieważnij old" }).waitFor({ state: "detached" });
     for (const width of [860, 320]) {
       await page.setViewportSize({ width, height: 800 });

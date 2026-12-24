@@ -1,11 +1,12 @@
 import { t } from "./i18n.ts";
 import { PackageSearch } from "./Catalog";
 import { PackageTable } from "./PackageTable";
+import { ask } from "./Confirm";
 import type { api } from "./api";
 import { useState } from "react";
 import { checkPackages } from "./agent-status";
 import {
-  initialAutoUpdate, initialGroups, managed, type Device,
+  initialGroups, managed, type Device,
   deviceFromForm,
   updateGuide, updatesItself,
   bulkEdit, checksEnabled, dayLabels, followsChecks, formPackages, removeGroup, setGroup,
@@ -151,12 +152,13 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
     const updated = deviceFromForm(data, device);
     return { ...profiles, devices: { ...profiles.devices, [id]: updated } };
   }
-  function remove() {
+  async function remove() {
     if (!name || panel.kind === "json") return;
     if (panel.kind === "device") {
       if (
-        !confirm(
+        !await ask(
           t(`Usunąć ${name} wraz z plikami profilu? Urządzenie straci dostęp.`, `Delete ${name} and its profile files? The device will lose access.`),
+          t("Usuń", "Delete"),
         )
       )
         return;
@@ -165,7 +167,7 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
       publish(() => next);
     } else {
       if (
-        !confirm(t(`Odłączyć grupę ${name} od wszystkich urządzeń i ją usunąć?`, `Remove the group ${name} from all devices and delete it?`))
+        !await ask(t(`Odłączyć grupę ${name} od wszystkich urządzeń i ją usunąć?`, `Remove the group ${name} from all devices and delete it?`), t("Usuń", "Delete"))
       )
         return;
       publish(() => removeGroup(profiles, name));
@@ -177,16 +179,17 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
       onChange={(e) => {
         if (device && name) setPreview(save(new FormData(e.currentTarget)));
       }}
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
         const data = new FormData(e.currentTarget);
         if (
           panel.kind !== "json" ||
-          confirm(
+          await ask(
             t(
               "Opublikować profile i zastąpić wszystkie grupy, urządzenia oraz pliki? Pominięte urządzenia stracą dostęp.",
               "Publish profiles and replace all groups, devices and files? Omitted devices will lose access.",
             ),
+            t("Zastąp i opublikuj", "Replace and publish"),
           )
         )
           publish(() => save(data));
@@ -240,17 +243,18 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                   <select
                     name="template"
                     defaultValue=""
-                    onChange={(event) => {
-                      const { form, value } = event.currentTarget;
+                    onChange={async (event) => {
+                      const select = event.currentTarget;
+                      const { form, value } = select;
                       if (!form) return;
                       const id = form.elements.namedItem(
                         "id",
                       ) as HTMLInputElement;
                       if (
                         (id.value || packages.length) &&
-                        !confirm(t("Zastąpić wpisaną nazwę i pakiety?", "Replace the name and packages you entered?"))
+                        !await ask(t("Zastąpić wpisaną nazwę i pakiety?", "Replace the name and packages you entered?"), t("Zastąp", "Replace"))
                       ) {
-                        event.currentTarget.value = "";
+                        select.value = "";
                         return;
                       }
                       id.value = value;
@@ -341,14 +345,11 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                 ) : (
                   <p>{t("Wpisz identyfikator urządzenia, aby zobaczyć polecenie.", "Enter a device ID to see the command.")}</p>
                 ))}
-              <label>
-                <input type="checkbox" name="auto_update" defaultChecked={initialAutoUpdate(device)} />
-                {t("Automatycznie aktualizuj agenta PackMesh", "Automatically update the PackMesh agent")}
-              </label>
+              <h3>{t("Aktualizacje agenta", "Agent updates")}</h3>
               <p>
                 {t(
-                  "Także w trybie „Tylko odczyt”. Nie zmienia uprawnień do instalacji pakietów.",
-                  "This also applies in read-only mode. It does not change package installation permissions.",
+                  "Agent PackMesh zawsze aktualizuje się sam, także w trybie „Tylko odczyt”. Nie zmienia to uprawnień do instalacji pakietów.",
+                  "The PackMesh agent always updates itself, also in read-only mode. This does not change package installation permissions.",
                 )}
               </p>
               {windows && <p>{t(
@@ -480,6 +481,7 @@ export function BulkForm({
           ))}
         </select>
       </label>
+      <p>{t("Tryb automatyczny instaluje brakujące pakiety bez pytania.", "Automatic mode installs missing packages without asking.")}</p>
       <label>
         {t("Grupa do dodania lub odłączenia", "Group to add or remove")}
         <select name="group">

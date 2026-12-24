@@ -134,7 +134,7 @@ export function DeviceSummary({
 }) {
   const profile = fleet.profiles.devices[d.name];
   const empty = !managed(fleet.profiles, d.name, d.platform).size;
-  const outdated = outdatedAgentNote(d, profile.auto_update, fleet.server_version);
+  const outdated = outdatedAgentNote(d, fleet.server_version);
   // After a failed sync the mode is missing for a different reason, shown with the sync result.
   const awaitingMode = d.paired && !d.reported_mode && (d.last_seen === null || !!d.agent_version) &&
     (!d.operation?.finished_at || d.operation.result === "ok");

@@ -25,7 +25,6 @@ test("platform-specific profile previews, JSON help and rollout controls", async
   const form = render(ProfileForm, { panel, profiles, report });
   assert.match(form, /Plan pakietów .*firefox-esr/);
   assert.doesNotMatch(form, /core i extra/);
-  assert.match(render(ProfileForm, { panel, profiles }), /auto_update/);
   assert.match(render(ProfileForm, { panel: { kind: "json" }, profiles: { ...profiles, mappings: undefined } }), /mappings.*firefox-esr/s);
   const { schedulePeriod, groupWindow } = await server.ssrLoadModule("/src/Rollouts.tsx");
   const hours = ({ starts, ends }) => (ends - starts) / 3600;
@@ -66,7 +65,7 @@ test("platform-specific profile previews, JSON help and rollout controls", async
     } });
     assert.match(manual, /Program Files\\PackMesh\\packmesh-agent\.exe.*sync .*box.* --apply/);
     assert.match(manual, /<code>y<\/code>/);
-    assert.match(editor, /name="auto_update"/);
+    assert.doesNotMatch(editor, /name="auto_update"/);
     assert.doesNotMatch(editor, /Arch Linux|Flatpak/);
     const disabled = render(Rollouts, { fleet: { admin: true, devices: [windows], profiles, rollout_key: "key" } });
     assert.match(disabled, /checkbox[^>]*disabled/);

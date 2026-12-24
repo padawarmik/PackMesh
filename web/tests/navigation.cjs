@@ -11,6 +11,7 @@ const path = require("node:path");
     page.setDefaultTimeout(5000);
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
+    page.on("dialog", dialog => { errors.push(`browser dialog: ${dialog.message()}`); void dialog.dismiss(); });
     const device = { name: "BEAST", platform: "arch", paired: true, connection: "online", last_seen: 100, revision: 1,
       missing: [], operation: null, agent_version: "0.14.0", system: { os: "CachyOS", kernel: "7.3", kind: "desktop", packages: 3 } };
     const devices = [device, { ...device, name: "ready", maintenance: { device: "ready", public_key: "ab" }, next_window: [4102444800, 4102452000] }, { ...device, name: "new", paired: false }];
@@ -78,11 +79,14 @@ const path = require("node:path");
     await page.getByLabel("Język").selectOption("en");
     await page.getByText(`${d}/${m}/${y}, 18:30:00 – ${d}/${m}/${y}, 20:00:00`).waitFor();
     assert.equal(await page.locator("input[type=datetime-local]").count(), 0);
-    let scheduled;
-    page.once("dialog", dialog => { scheduled = dialog.message(); void dialog.dismiss(); });
     await page.getByLabel("ready", { exact: false }).check();
     await page.getByRole("button", { name: "Schedule in the next group window" }).click();
-    assert.match(scheduled, /1\. ready/);
+    const question = page.getByRole("alertdialog");
+    assert.match(await question.innerText(), /1\. ready/);
+    await question.evaluate(async dialog => { await Promise.all(dialog.getAnimations().map(a => a.finished)); });
+    await shot("confirm");
+    await page.keyboard.press("Escape");
+    await question.waitFor({ state: "detached" });
     await shot("updates");
 
     await page.getByRole("link", { name: "Overview" }).click();

@@ -8,6 +8,7 @@ export const modeLabels = {
 export type Mode = keyof typeof modeLabels;
 export type Profile = {
   mode?: Mode;
+  /** Ignored: agents always update. Older saved profiles may contain it. */
   auto_update?: boolean;
   // Overrides the groups when set.
   security_checks?: boolean;
@@ -404,15 +405,12 @@ export function outdatedAgent(version: string | null | undefined, server: string
 }
 
 /** How an outdated agent gets updated, or null when it is current. */
-export function outdatedAgentNote(d: Pick<Device, "agent_version" | "platform">, autoUpdate: boolean | undefined, server: string) {
+export function outdatedAgentNote(d: Pick<Device, "agent_version" | "platform">, server: string) {
   if (!outdatedAgent(d.agent_version, server)) return null;
   const note = t(`Agent jest starszy niż serwer (v${server}).`, `The agent is older than the server (v${server}).`);
   // agentReport already explains the one-time reinstall of these agents.
   if (!updatesItself(d.platform, d.agent_version)) return note;
-  return `${note} ${autoUpdate
-    ? t("Automatyczna aktualizacja agenta jest włączona.", "Automatic agent updates are on.")
-    : t("Automatyczna aktualizacja agenta jest wyłączona. Włącz ją w ustawieniach urządzenia.",
-      "Automatic agent updates are off. Turn them on in the device settings.")}`;
+  return `${note} ${t("Zaktualizuje się automatycznie.", "It will update automatically.")}`;
 }
 
 export const flatpakStatus = {
@@ -468,29 +466,9 @@ export function legacyWarning() {
 
 export function updateGuide() {
   return t(
-    "Serwer wybiera jedno urządzenie testowe (canary), osobno dla Arch, Debiana z Ubuntu i Windows. Reszta floty z włączoną opcją czeka na udaną synchronizację nowej wersji. Błąd urządzenia testowego wstrzymuje tę wersję.",
-    "The server selects one test device (canary), separately for Arch, Debian with Ubuntu, and Windows. Other devices with this option enabled wait for the canary to sync successfully on the new version. A canary failure pauses rollout of that version.",
+    "Serwer wybiera jedno urządzenie testowe (canary), osobno dla Arch, Debiana z Ubuntu i Windows. Reszta floty czeka na udaną synchronizację nowej wersji. Błąd urządzenia testowego wstrzymuje tę wersję.",
+    "The server selects one test device (canary), separately for Arch, Debian with Ubuntu, and Windows. Other devices wait for the canary to sync successfully on the new version. A canary failure pauses rollout of that version.",
   );
-}
-
-export function autoWarning({ devices }: Profiles, reports: Pick<Device, "name" | "platform" | "agent_version" | "last_seen">[] = []) {
-  const platforms = new Map(reports.map(d => [d.name, d.platform]));
-  const arch = (name: string) => (platforms.get(name) ?? "arch") === "arch";
-  const names = Object.keys(devices).filter((name) => devices[name].mode === "auto");
-  const updates = Object.keys(devices).filter((name) => devices[name].auto_update);
-  // An agent that sent a report without its version predates operating modes.
-  const legacy = new Set(reports.filter(d => d.last_seen != null && !d.agent_version).map(d => d.name));
-  const warnings = [];
-  for (const [group, scope] of [
-    [names.filter(arch), autoScope()],
-    [names.filter(n => isApt(platforms.get(n))), aptScope()],
-    [names.filter(n => platforms.get(n) === "windows"), windowsScope()],
-  ] as const) {
-    if (group.length) warnings.push(`${t("Tryb automatyczny", "Automatic mode")}: ${group.join(", ")}\n\n${scope}${group.some(n => legacy.has(n)) ? `\n${legacyWarning()}` : ""}`);
-  }
-  if (updates.length)
-    warnings.push(`${t("Automatyczne aktualizacje agenta", "Automatic agent updates")}: ${updates.join(", ")}\n${updateGuide()}`);
-  return warnings.length ? `${warnings.join("\n\n")}\n\n${t("Opublikować profile?", "Publish profiles?")}` : null;
 }
 
 export function formPackages(data: FormData, key: string) {
@@ -554,12 +532,8 @@ export function removeGroup(profiles: Profiles, id: string): Profiles {
   return next;
 }
 
-export function initialAutoUpdate(device?: Profile) {
-  return device === undefined || device.auto_update === true;
-}
-
 export function deviceFromForm(data: FormData, device?: Profile): Profile {
-  const { security_checks: saved, ...rest }: Partial<Profile> = device ?? {};
+  const { security_checks: saved, auto_update: _, ...rest }: Partial<Profile> = device ?? {};
   // Windows forms have no such field, so an existing value is kept.
   const choice = data.get("security_checks");
   const checks = choice === null ? saved : choice === "" ? undefined : choice === "on";
@@ -567,7 +541,6 @@ export function deviceFromForm(data: FormData, device?: Profile): Profile {
     ...rest,
     ...(checks === undefined ? {} : { security_checks: checks }),
     mode: data.get("mode") as Mode,
-    auto_update: data.has("auto_update"),
     groups: data.getAll("groups").map(String),
     include: formPackages(data, "include"),
     exclude: formPackages(data, "exclude"),

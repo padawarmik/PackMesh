@@ -30,7 +30,7 @@ pub(super) async fn offer(
     token: &[u8],
     platform: Platform,
 ) -> Api<Option<bool>> {
-    if !profiles.auto_update(name) {
+    if !profiles.contains(name) {
         return Ok(None);
     }
     let target = Version::parse(TARGET).map_err(|_| DB)?;
@@ -56,7 +56,7 @@ pub(super) async fn offer(
     .await
     .map_err(|e| db(e))?;
     let mut eligible = rows.iter().filter(|(device, version)| {
-        profiles.auto_update(device)
+        profiles.contains(device)
             && Version::parse(version).is_ok_and(|v| v.cmp_precedence(&target).is_lt())
     });
     let Some((first, _)) = eligible.next() else {

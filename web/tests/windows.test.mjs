@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { agentReport, autoWarning, compare, deviceFromForm, initialAutoUpdate, managed, validate } from "../src/profiles.ts";
+import { agentReport, compare, managed, validate } from "../src/profiles.ts";
 import { compareInstalled, explicitSelection, stage } from "../src/inventory.ts";
 import { rolloutBlock } from "../src/api.ts";
 
@@ -55,18 +55,9 @@ test("inventory separates Windows sources and excludes registry entries from pub
 });
 test("Windows updates its agent but cannot opt into Linux rollouts", () => {
   const box = { name: "box", platform: "windows", paired: true, maintenance: { starts: 1, ends: 100 } };
-  const profile = { groups: [], mode: "auto", auto_update: true };
+  const profile = { groups: [], mode: "auto" };
   const fleet = { groups: {}, devices: { box: profile } };
   assert.match(rolloutBlock(box, fleet, 10) ?? "", /Windows/);
-  assert.equal(initialAutoUpdate(profile, box.platform), true);
-  assert.equal(initialAutoUpdate({ groups: [] }, box.platform), false, "existing devices stay opted out");
   assert.match(agentReport({ ...box, agent_version: "0.13.0" }), /okna parowania/);
   assert.match(agentReport({ ...box, agent_version: "0.13.1", update_status: "waiting" }), /oczekuje/);
-  const data = new FormData();
-  data.set("auto_update", "on");
-  assert.equal(deviceFromForm(data, profile, box.platform).auto_update, true);
-  const warning = autoWarning(fleet, [box]);
-  assert.match(warning, /Windows/);
-  assert.doesNotMatch(warning, /pacman|APT/);
-  assert.match(warning, /canary/);
 });

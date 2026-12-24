@@ -124,7 +124,7 @@ The installer socket is for the local `sudo` group, not `wheel`. Trust all
 configured APT repositories and hooks before enabling Auto. Manual installation
 uses sudo after confirmation. The agent does not manage Snap inventory, add
 PPAs, or request a distribution release upgrade. Rerun the installer to fetch
-and verify the signed `.deb`, or enable agent updates as described below.
+and verify the signed `.deb`, or let the agent update itself as described below.
 
 ## Agent updates and protocol compatibility (0.7.1+)
 
@@ -132,8 +132,9 @@ Deploy the database migration and server first. Bootstrap existing agents once
 through a normal full system upgrade to 0.7.1 or later. No re-pairing is needed.
 Debian and Ubuntu agents update themselves from 0.16.0. Install that version once
 by running the install command again.
-Enable `auto_update` per device in the dashboard (off by default). This grants
-permission to replace the agent itself even in Read Only; it does not authorize
+From server 0.16.0, agent updates are always on and cannot be turned off. An
+`auto_update` value in an older profile is accepted and ignored. Updates replace
+the agent itself even in Read Only; they do not authorize
 other package installs or override the system maintenance window for full upgrades.
 
 Only protocol 1 permits changes. Missing or unsupported protocols force preview
