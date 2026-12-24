@@ -874,7 +874,9 @@ win_update('pc3', update_status='waiting')
 assert not win_offer('pc3')
 win_update('pc4', update_status='updated')
 assert not win_offer('pc3')
-win_update('pc4', version, update_status='current')
+# One package that cannot be installed must not stop agent updates for every Windows device.
+win_update('pc4', version, update_status='current', apply_failed=True,
+           operation_id=api('/v1/devices/pc4/claim', keys['pc4'], {'scheduled': False}, platform='windows'))
 assert win_offer('pc3') and not win_offer('pc4')
 sql("UPDATE operations SET canary_version='0.0.3/windows' WHERE canary_version LIKE '%/windows' AND result='confirmed'")
 win_update('pc4', update_status='waiting')

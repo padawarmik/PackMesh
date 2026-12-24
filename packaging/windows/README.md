@@ -36,9 +36,14 @@ setup script and Task Scheduler.
 A device in Auto installs the WinGet and Chocolatey packages of its profile
 without a local list, consent or UAC prompt. The service runs `winget.exe` from
 App Installer as SYSTEM, so App Installer must be present; Windows 11 includes
-it. Chocolatey is installed through WinGet when a profile first needs it. A
-package that fails does not stop the others. WinGet packages need an installer
-for the whole computer; ones that offer only a per-user installer fail.
+it. Chocolatey is installed when a profile first needs it. A
+package that fails does not stop the others. After 25 minutes the remaining
+packages wait for the next sync. WinGet packages need an installer
+for the whole computer; ones that offer only a per-user installer fail. The
+service writes the reason for each refusal or failure to
+`C:\Program Files\PackMesh\installer.log`. For the Chocolatey setup, exit code 2
+means a wrong checksum, 3 an existing installation in another directory, which
+PackMesh does not use, and 4 an incomplete installation.
 
 **Security:** dashboard administrators, and **any process running as the paired
 account**, can install any package from these two sources with system rights.
@@ -66,7 +71,7 @@ uninstall strings are executed. Different manager IDs may refer to the same prod
 
 From server 0.16.0, the agent always updates itself, in every mode and without an entry in `policy.json`. Polling must be active. Windows devices have their own canary: one device updates first and the others wait for its successful report.
 
-The agent asks PackMeshInstaller for the server's version. The service accepts only newer stable versions, downloads that release's MSI from GitHub into the protected installation directory and checks its RSA signature against the built-in key. A separate SYSTEM process then disables PackMeshPoll, waits for the running sync, stops the service, closes the PackMesh app, installs the MSI and restores the service and task. Policy, pairing and task settings stay. The tray icon returns at the next sign-in.
+The agent asks PackMeshInstaller for the server's version. The service accepts only newer stable versions, downloads that release's MSI from GitHub into the protected installation directory and checks its RSA signature against the built-in key. A separate SYSTEM process then disables PackMeshPoll, waits for the running sync, stops the service, closes the PackMesh app, installs the MSI and restores the service and task. Policy, pairing and task settings stay. The tray icon returns with the first sync of the new version. Failed packages do not block agent updates.
 
 If installation fails, Windows Installer rolls back, the old version keeps running and the version is written to `update-failed`. The agent does not retry that version. After fixing the cause, delete the file as an administrator or rerun setup. If a reboot interrupts the update, the service restores polling at startup.
 
