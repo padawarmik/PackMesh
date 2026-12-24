@@ -139,14 +139,15 @@ export function ProfileForm({ panel, profiles, report,
   const [preview, setPreview] = useState<Profiles>();
   const form = useRef<HTMLFormElement>(null);
   function update() {
-    if (!form.current) return;
+    // While publishing, the disabled controls are missing from the form data.
+    if (!form.current || form.current.closest("fieldset:disabled")) return;
     try {
       setPreview(save(new FormData(form.current)));
     } catch {
       setPreview(undefined);
     }
   }
-  // Buttons change the package table without a change event, so read the form after they render.
+  // Search results change the form without a change event, so read it after they render.
   const updateLater = () => void setTimeout(update);
   useEffect(update, []);
   const draft = (device && preview) || (device && name ? { ...profiles, devices: { [name]: { ...device, groups } } } : profiles);
@@ -308,7 +309,7 @@ export function ProfileForm({ panel, profiles, report,
           {panel.kind === "group" ? (
             <>
               {name && <h2 id="title">{t("Edytuj:", "Edit:")} {name}</h2>}
-              <PackageTable group={name} profiles={profiles} packages={packages} setPackages={setPackages} search={search} />
+              <PackageTable group={name} profiles={profiles} packages={packages} setPackages={setPackages} search={search} changed={updateLater} />
               <label>
                 <input type="checkbox" name="security_checks" defaultChecked={!!name && !!profiles.security_checks?.includes(name)} />
                 {t("Kontrola bezpieczeństwa na urządzeniach tej grupy", "Security checks on devices in this group")}

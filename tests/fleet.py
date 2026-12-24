@@ -1250,6 +1250,7 @@ assert {'device': 'laptop', 'source': 'pacman', 'name': 'jq'}.items() <= found['
 assert all('jq' in p['name'].lower() for p in found['packages'])
 assert api('/v1/admin/packages?q=%25%25', admin) == {'packages': [], 'more': False}, 'wildcards are plain text'
 api('/v1/admin/packages?q=j', admin, status=400)
+api('/v1/admin/packages?q=jq%00x', admin, status=400)
 api('/v1/admin/packages?q=jq', status=401)
 assert {op['device'] for op in tool(reader, 'list_operations', device='busy', routine=True)} == {'busy'}
 assert tool(reader, 'list_operations', typo=1) == 'Unknown argument: typo'

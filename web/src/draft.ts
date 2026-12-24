@@ -1,14 +1,18 @@
 import { t } from "./i18n.ts";
-import { managed, modeLabels, packageKey, type Device, type Profile, type Profiles } from "./profiles.ts";
+import { managed, modeLabels, packageKey, type Device, type Platform, type Profile, type Profiles } from "./profiles.ts";
 
 export type DeviceChange = {
   name: string;
   state?: "new" | "deleted";
+  /** New in the plan and installed by the agent on its own if missing. */
+  installs: string[];
+  /** New in the plan, but the agent will not install it on its own. */
   added: string[];
   dropped: string[];
-  /** Already missing packages that a switch to automatic mode installs too. */
+  /** Already missing packages that the agent will now start to install. */
   waiting: string[];
-  auto: boolean;
+  /** The system decides which packages apply, and this device has not reported one. */
+  unknown: boolean;
   notes: string[];
 };
 
@@ -23,15 +27,24 @@ function checks(profiles: Profiles, device: Profile) {
   return device.security_checks ?? device.groups.some(g => profiles.security_checks?.includes(g));
 }
 
+/** Same rules as the agents: flatpak_auto in src/lib.rs and native in src/bin/agent/installer.rs. */
+function automatic(device: Profile | undefined, pkg: string, platform?: Platform | null) {
+  if (device?.mode !== "auto") return false;
+  if (platform === "windows") return true;
+  if (pkg === "flatpak" || pkg.startsWith("flatpak:"))
+    return !device.groups.includes("server") && !device.exclude?.includes("flatpak");
+  return !pkg.startsWith("aur:");
+}
+
 /** What publishing `after` changes for each device. Both documents must be valid. */
 export function draftChanges(before: Profiles, after: Profiles, reports: Device[]) {
   const names = [...new Set([...Object.keys(before.devices), ...Object.keys(after.devices)])].sort();
   const devices = names.flatMap((name): DeviceChange[] => {
     const old = before.devices[name], next = after.devices[name];
     const report = reports.find(d => d.name === name);
-    const plan = (p: Profiles) => p.devices[name] ? [...managed(p, name, report?.platform)] : [];
+    const platform = report?.platform;
+    const plan = (p: Profiles) => p.devices[name] ? [...managed(p, name, platform)] : [];
     const was = plan(before), will = plan(after);
-    const auto = next?.mode === "auto";
     const added = without(will, was);
     const notes: string[] = [];
     if (old && next) {
@@ -44,13 +57,17 @@ export function draftChanges(before: Profiles, after: Profiles, reports: Device[
       if (files.length) notes.push(`${t("pliki", "files")}: ${files.join(", ")}`);
       if (!same(old.local_files, next.local_files)) notes.push(t("lista plików lokalnych", "local file list"));
     }
-    const missing = auto && old?.mode !== "auto" ? report?.missing ?? [] : [];
-    const waiting = without(will.filter(pkg => missing.some(m => packageKey(m) === packageKey(pkg))), added);
-    const change = {
-      name, state: !old ? "new" as const : !next ? "deleted" as const : undefined,
-      added, dropped: next ? without(was, will) : [], waiting, auto, notes,
-    };
-    return change.state || added.length || change.dropped.length || waiting.length || notes.length ? [change] : [];
+    const missing = new Set((report?.missing ?? []).map(packageKey));
+    const waiting = without(will, added).filter(pkg =>
+      missing.has(packageKey(pkg)) && automatic(next, pkg, platform) && !automatic(old, pkg, platform));
+    const dropped = next ? without(was, will) : [];
+    const state = !old ? "new" as const : !next ? "deleted" as const : undefined;
+    if (!state && !added.length && !dropped.length && !waiting.length && !notes.length) return [];
+    return [{
+      name, state, dropped, waiting, notes, unknown: !!next && !platform,
+      installs: added.filter(pkg => automatic(next, pkg, platform)),
+      added: added.filter(pkg => !automatic(next, pkg, platform)),
+    }];
   });
   const groups = [...new Set([...Object.keys(before.groups), ...Object.keys(after.groups)])].sort().flatMap(name => {
     const old = before.groups[name], next = after.groups[name];

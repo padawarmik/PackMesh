@@ -21,6 +21,20 @@ export function Packages({ find, initial, devices }: {
   const [found, setFound] = useState<Found>();
   const [error, setError] = useState("");
   const q = query.trim();
+  // The menu link and edits of the address change only the hash.
+  useEffect(() => {
+    const read = () => {
+      const [page, name = ""] = window.location.hash.split("/");
+      if (page !== "#packages") return;
+      try {
+        setQuery(decodeURIComponent(name));
+      } catch {
+        setQuery("");
+      }
+    };
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+  }, []);
   useEffect(() => {
     window.history.replaceState(window.history.state, "", `#packages${q ? `/${encodeURIComponent(q)}` : ""}`);
     setError("");

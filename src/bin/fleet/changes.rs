@@ -86,7 +86,7 @@ pub(super) struct Search {
 /// Find an installed package on every paired device, best matches first.
 pub(super) async fn find(State(f): State<Fleet>, Query(search): Query<Search>) -> Api<Json<Value>> {
     let q = search.q.trim();
-    if !(2..=100).contains(&q.chars().count()) {
+    if !(2..=100).contains(&q.chars().count()) || q.contains(char::is_control) {
         return Err(INVALID);
     }
     let rows: Vec<String> = sqlx::query_scalar(

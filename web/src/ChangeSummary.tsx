@@ -35,12 +35,22 @@ export function ChangeSummary({ title, before, after, reports }: {
             {d.state === "new" && <> · {t("nowe urządzenie", "new device")}</>}
             {d.state === "deleted" && <span className="danger"> · {t("zostanie usunięte i straci dostęp", "will be deleted and lose access")}</span>}
             {!!d.notes.length && <> · {d.notes.join(" · ")}</>}
+            {d.unknown && (
+              <div><small className="amber">{t(
+                "System nieznany przed pierwszym raportem. Pakiety pokazano jak dla Archa.",
+                "The system is unknown until the first report. Packages are shown as for Arch.",
+              )}</small></div>
+            )}
+            {!!d.installs.length && (
+              <div>
+                <Packages sign="+" list={d.installs} />{" "}
+                <small className="amber">{t("zainstaluje się samo, jeśli brakuje", "installs on its own if missing")}</small>
+              </div>
+            )}
             {!!d.added.length && (
               <div>
                 <Packages sign="+" list={d.added} />{" "}
-                <small className={d.auto ? "amber" : ""}>{d.auto
-                  ? t("zainstaluje się samo, jeśli brakuje", "installs on its own if missing")
-                  : t("bez automatycznej instalacji", "not installed automatically")}</small>
+                <small>{t("bez automatycznej instalacji", "not installed automatically")}</small>
               </div>
             )}
             {!!d.waiting.length && (

@@ -624,7 +624,9 @@ function Dashboard({
                   ? t("Wróć do bezpieczeństwa", "Back to security")
                   : from?.startsWith("#device/")
                     ? `${t("Wróć do", "Back to")} ${deviceName(from)}`
-                    : t("Wróć do przeglądu", "Back to overview")}
+                    : from?.startsWith("#packages")
+                      ? t("Wróć do pakietów", "Back to packages")
+                      : t("Wróć do przeglądu", "Back to overview")}
               </button>
             )}
             <h1>{page === "device"
@@ -821,6 +823,7 @@ function Dashboard({
                 <Lazy><ProfileForm
                   key={revision}
                   report={selected}
+                  reports={devices}
                   search={client.catalog}
                   panel={{ kind: "device", name: selected.name }}
                   profiles={profiles}
@@ -988,8 +991,9 @@ function Dashboard({
                     "Someone published another change in the meantime. Make your changes again in the current profiles.",
                   )}
                 </p>
-                <ChangeSummary title={t("Twój projekt względem aktualnych profili", "Your draft compared with the current profiles")}
-                  before={profiles} after={panel.profiles} reports={devices} />
+                {/* The same revision means that the current profiles have not loaded yet. */}
+                {panel.id !== revision && <ChangeSummary title={t("Twój projekt względem aktualnych profili", "Your draft compared with the current profiles")}
+                  before={profiles} after={panel.profiles} reports={devices} />}
                 <details>
                   <summary>{t("Projekt w JSON", "Draft in JSON")}</summary>
                   <pre>{JSON.stringify(panel.profiles, null, 2)}</pre>
