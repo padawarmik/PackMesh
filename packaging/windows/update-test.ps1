@@ -100,18 +100,28 @@ function Request-Install($Package) {
         [IO.StreamReader]::new($pipe).ReadLine()
     } finally { $pipe.Dispose() }
 }
+# The service hides WinGet's output, so its own log is the only explanation of a failure.
+function Show-WinGetLog {
+    Get-ChildItem C:\Windows\Temp, C:\Windows\SystemTemp, C:\Windows\System32\config\systemprofile\AppData\Local -Recurse -File -Filter 'WinGet*.log' -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime | Select-Object -Last 2 |
+        ForEach-Object { Write-Host "--- $($_.FullName)"; Get-Content $_.FullName -Tail 80 | Out-Host }
+}
 function Installed($Name) {
     Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' |
         Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -like "$Name*" }
 }
 Check (!(Installed 'WinDirStat')) 'The test package is already installed'
-Check ((Request-Install 'winget:WinDirStat.WinDirStat') -ceq 'OK') 'WinGet installation failed'
+$result = Request-Install 'winget:WinDirStat.WinDirStat'
+if ($result -cne 'OK') { Show-WinGetLog }
+Check ($result -ceq 'OK') 'WinGet installation failed'
 Check (Installed 'WinDirStat') 'WinGet reported success without installing'
 Write-Host 'PASS WinGet installation'
 
 $choco = 'C:\ProgramData\chocolatey'
 if (Test-Path $choco) { Move-Item $choco "$choco-before" }
-Check ((Request-Install 'choco:jq') -ceq 'OK') 'Chocolatey installation failed'
+$result = Request-Install 'choco:jq'
+if ($result -cne 'OK') { Show-WinGetLog }
+Check ($result -ceq 'OK') 'Chocolatey installation failed'
 Check (Test-Path "$choco\lib\jq") 'Chocolatey reported success without installing'
 Write-Host 'PASS Chocolatey installation, including Chocolatey itself'
 Check ((Request-Install 'winget:PackMesh.DoesNotExist') -ceq 'ERROR') 'A missing package was reported as installed'
