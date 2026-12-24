@@ -38,8 +38,10 @@ without a local list, consent or UAC prompt. The service runs `winget.exe` from
 App Installer as SYSTEM, so App Installer must be present; Windows 11 includes
 it. Chocolatey is installed through WinGet when a profile first needs it. A
 package that fails does not stop the others. After 40 minutes the remaining
-packages wait for the next sync. WinGet packages need an installer for the
-whole computer; ones that offer only a per-user installer fail.
+packages wait for the next sync. WinGet packages need an installer
+for the whole computer; ones that offer only a per-user installer fail. The
+service writes the reason for each refusal or failure to
+`C:\Program Files\PackMesh\installer.log`.
 
 **Security:** dashboard administrators, and **any process running as the paired
 account**, can install any package from these two sources with system rights.

@@ -102,6 +102,9 @@ function Request-Install($Package) {
 }
 # The service hides WinGet's output, so repeat the call as SYSTEM and show everything.
 function Show-WinGetLog {
+    Write-Host "answer: '$result'"
+    Get-Content "$root\installer.log" -ErrorAction Continue | Out-Host
+    if (Test-Path C:\ProgramData\chocolatey) { & icacls.exe C:\ProgramData\chocolatey 'C:\ProgramData\chocolatey\*' | Out-Host }
     $script = {
         "TEMP=$env:TEMP"
         $apps = Get-ChildItem 'C:\Program Files\WindowsApps' -Directory | Where-Object Name -Match 'DesktopAppInstaller|VCLibs|WindowsAppRuntime'

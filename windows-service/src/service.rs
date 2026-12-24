@@ -296,7 +296,14 @@ fn serve(pipe: &mut Pipe, sid: &str) -> io::Result<()> {
                             || stopping() || start.elapsed() >= Duration::from_secs(5),
                             execute,
                         ),
-                        _ => b"ERROR\n",
+                        Ok(_) => {
+                            note("policy.json now names another account; restart the service");
+                            b"ERROR\n"
+                        }
+                        Err(e) => {
+                            note(&format!("policy.json: {e}"));
+                            b"ERROR\n"
+                        }
                     };
                     // No blocking FlushFileBuffers: allow the reader to drain and close.
                     if pipe.0.write(response).is_ok_and(|n| n == response.len()) {
@@ -325,52 +332,78 @@ fn serve(pipe: &mut Pipe, sid: &str) -> io::Result<()> {
     }
     Ok(())
 }
+/// Clients only learn OK or ERROR. Administrators find the reason here.
+fn note(text: &str) {
+    let path = Path::new(ROOT).join("installer.log");
+    let full = std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024);
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |t| t.as_secs());
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(!full)
+        .truncate(full)
+        .open(path)
+        .and_then(|mut file| writeln!(file, "{time} {text}"));
+}
 fn execute(request: Request<'_>) -> bool {
+    let name = match request.package {
+        Package::Winget(id) => format!("winget:{id}"),
+        Package::Choco(id) => format!("choco:{id}"),
+        Package::Agent(version) => format!("update {version}"),
+    };
+    let result = run_request(request);
+    match &result {
+        Ok(()) => note(&format!("{name}: OK")),
+        Err(e) => note(&format!("{name}: {e}")),
+    }
+    result.is_ok()
+}
+fn run_request(request: Request<'_>) -> io::Result<()> {
     if stopping() {
-        return false;
+        return Err(io::Error::other("service is stopping"));
     }
     let start = Instant::now();
     if matches!(request.package, Package::Choco(_)) {
         let root = Path::new(r"C:\ProgramData\chocolatey");
         if request.removal_version.is_none() && !Path::new(CHOCO).exists() {
             // Its setup runs scripts from this directory as SYSTEM.
-            if claim_chocolatey().is_err() || protected_tree(root).is_err() {
-                return false;
-            }
-            let chocolatey = Request {
-                package: Package::Winget(CHOCOLATEY),
-                removal_version: None,
-            };
-            if !wait(chocolatey, start) {
-                return false;
-            }
+            claim_chocolatey()?;
+            protected_tree(root)?;
+            wait(
+                Request {
+                    package: Package::Winget(CHOCOLATEY),
+                    removal_version: None,
+                },
+                start,
+            )?;
         }
-        if protected(root).is_err()
-            || protected(&root.join("bin")).is_err()
-            || protected(&root.join(r"bin\choco.exe")).is_err()
-            || protected(&root.join("lib")).is_err()
-            || protected_tree(&root.join("helpers")).is_err()
-        {
-            return false;
+        checked(root)?;
+        for path in ["bin", r"bin\choco.exe", "lib"] {
+            checked(&root.join(path))?;
         }
+        protected_tree(&root.join("helpers"))?;
     }
     if let Package::Agent(version) = request.package {
-        let Ok(mut updater) = UPDATER.lock() else {
-            return false;
-        };
-        if protected(Path::new(ROOT)).is_err()
-            || updater
-                .as_mut()
-                .is_some_and(|child| !matches!(child.try_wait(), Ok(Some(_))))
-            || !wait(request, start)
+        let mut updater = UPDATER
+            .lock()
+            .map_err(|_| io::Error::other("updater state is unavailable"))?;
+        checked(Path::new(ROOT))?;
+        if updater
+            .as_mut()
+            .is_some_and(|child| !matches!(child.try_wait(), Ok(Some(_))))
         {
-            return false;
+            return Err(io::Error::other("an update is already running"));
         }
-        *updater = powershell(&setup_script(UPDATE))
-            .env("PACKMESH_VERSION", version)
-            .spawn()
-            .ok();
-        return updater.is_some();
+        wait(request, start)?;
+        *updater = None;
+        *updater = Some(
+            powershell(&setup_script(UPDATE))
+                .env("PACKMESH_VERSION", version)
+                .spawn()?,
+        );
+        return Ok(());
     }
     wait(request, start)
 }
@@ -404,8 +437,12 @@ fn claim_chocolatey() -> io::Result<()> {
     }
     Ok(())
 }
+/// Name the object, or the reason in the log would not help.
+fn checked(path: &Path) -> io::Result<()> {
+    protected(path).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+}
 fn protected_tree(path: &Path) -> io::Result<()> {
-    protected(path)?;
+    checked(path)?;
     if path.is_dir() {
         for entry in std::fs::read_dir(path)? {
             protected_tree(&entry?.path())?;
@@ -414,19 +451,25 @@ fn protected_tree(path: &Path) -> io::Result<()> {
     Ok(())
 }
 // The client waits for one time limit, also when Chocolatey is installed first.
-fn wait(request: Request<'_>, start: Instant) -> bool {
-    let Ok(mut child) = request.command().spawn() else {
-        return false;
-    };
+fn wait(request: Request<'_>, start: Instant) -> io::Result<()> {
+    let mut cmd = request.command();
+    let mut child = cmd.spawn().map_err(|e| {
+        let program = Path::new(cmd.get_program()).display();
+        io::Error::new(e.kind(), format!("{program}: {e}"))
+    })?;
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => {
+                let code = status.code().unwrap_or(-1);
+                return Err(io::Error::other(format!("exit code 0x{code:08X}")));
+            }
             Ok(None) if !stopping() && start.elapsed() < Duration::from_secs(840) => {
                 sleep(Duration::from_millis(200))
             }
             _ => {
                 let _ = child.kill();
-                return false;
+                return Err(io::Error::other("time limit reached or service stopped"));
             }
         }
     }
