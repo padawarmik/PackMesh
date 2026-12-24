@@ -5,6 +5,7 @@ import {
 import { upgradeLabel, modeLabels, type Device, type Fleet } from "./profiles";
 import { t, locale } from "./i18n.ts";
 import { CopyCommand } from "./CopyCommand";
+import { ask } from "./Confirm";
 import "./Rollouts.css";
 
 type Client = ReturnType<typeof api>;
@@ -14,15 +15,58 @@ const range = ({ starts, ends }: { starts: number; ends: number }) =>
   `${date(starts)} – ${date(ends)}`;
 const wave = (index: number) => index === 0 ? 1 : index < 4 ? 2 : 3;
 
-/** The browser picks the format of a native date field. Repeat the value in the dashboard's own format. */
-function Moment({ name, label }: { name: string; label: string }) {
-  const [value, setValue] = useState("");
-  const seconds = Date.parse(value) / 1000;
+/** Same fields as a group window, for a single day. An end before the start falls on the next day. */
+export function schedulePeriod(day: string, start: string, end: string) {
+  const starts = new Date(`${day}T${start}`);
+  const ends = new Date(`${day}T${end}`);
+  // Compare the entered times: a clock change can make a same-day period look reversed.
+  if (end <= start) ends.setDate(ends.getDate() + 1);
+  return { starts: starts.getTime() / 1000, ends: ends.getTime() / 1000 };
+}
+
+/** The next time every selected device's groups allow an upgrade. Undefined without such a limit. */
+export function groupWindow(devices: Device[], selected: string[]) {
+  const windows = devices.flatMap(d => selected.includes(d.name) && d.next_window ? [d.next_window] : []);
+  if (!windows.length) return;
+  const starts = Math.max(...windows.map(w => w[0]));
+  const ends = Math.min(...windows.map(w => w[1]));
+  return starts < ends ? { starts, ends } : undefined;
+}
+
+const DAYS = 30;
+function ScheduleForm({ disabled, submit }: {
+  disabled: boolean; submit: (period: { starts: number; ends: number }) => void;
+}) {
+  const days = Array.from({ length: DAYS }, (_, i) => {
+    const day = new Date();
+    day.setHours(12, 0, 0, 0);
+    day.setDate(day.getDate() + i);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return {
+      id: `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`,
+      label: day.toLocaleDateString(locale(), { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric" }),
+    };
+  });
+  const [day, setDay] = useState(days[1].id);
+  const [start, setStart] = useState("02:00");
+  const [end, setEnd] = useState("04:00");
+  const period = schedulePeriod(day, start, end);
   return (
-    <div>
-      <label>{label}<input name={name} type="datetime-local" required onChange={e => setValue(e.target.value)} /></label>
-      <small>{Number.isNaN(seconds) ? "—" : date(seconds)}</small>
-    </div>
+    <form onSubmit={e => { e.preventDefault(); submit(period); }}>
+      <div className="row">
+        <label>{t("Dzień", "Day")}
+          <select value={day} onChange={e => setDay(e.target.value)}>
+            {/* A page left open past midnight keeps the chosen day visible. */}
+            {!days.some(d => d.id === day) && <option>{day}</option>}
+            {days.map(d => <option key={d.id} value={d.id}>{d.label}</option>)}
+          </select>
+        </label>
+        <label>{t("Od", "From")}<input type="time" required value={start} onChange={e => setStart(e.target.value)} /></label>
+        <label>{t("Do", "To")}<input type="time" required value={end} onChange={e => setEnd(e.target.value)} /></label>
+        <button className="outline" disabled={disabled}>{t("Zaplanuj aktualizację", "Schedule upgrade")}</button>
+      </div>
+      {start && end && <p>{t("Termin:", "Scheduled for:")} <strong>{range(period)}</strong> ({Intl.DateTimeFormat().resolvedOptions().timeZone})</p>}
+    </form>
   );
 }
 
@@ -44,10 +88,10 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
       const plan = rolloutPlan(fleet, selected, clock(), period);
       const order = selected.map((name, i) =>
         `${i + 1}. ${name} · ${upgradeLabel(fleet.devices.find(d => d.name === name)?.platform)} · ${t("fala", "wave")} ${wave(i)}`);
-      if (!window.confirm([
+      if (!await ask([
         title, range(plan), ...order,
         t("Instalator sprawdzi uprawnienia i termin. Potwierdzasz zlecenie?", "The installer will check permissions and timing. Confirm this rollout?"),
-      ].join("\n"))) return;
+      ].join("\n"), t("Zaplanuj", "Schedule"))) return;
       if (clock() >= plan.ends || (period && clock() > plan.starts))
         throw Error(t("Termin minął. Wybierz nowe okno.", "The scheduled time has passed. Choose a new window."));
       setBusy(true);
@@ -70,6 +114,7 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
     const reason = rolloutBlock(d, fleet.profiles, now, fleet.rollout_key)!;
     reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
   }
+  const next = groupWindow(fleet.devices, selected);
   const target = (d: Device) => {
     const index = selected.indexOf(d.name);
     const block = rolloutBlock(d, fleet.profiles, now, fleet.rollout_key);
@@ -150,21 +195,13 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
           </button>
           <h3>{t("Zaplanuj centralnie", "Schedule centrally")}</h3>
           <p>{t(
-            "Wybierz okres do 24 godzin. Uwzględnij lokalne ograniczenia wybranych urządzeń. Daty w czasie lokalnym przeglądarki.",
-            "Choose a window of up to 24 hours. Account for local restrictions on the selected devices. Dates use the browser’s local time zone.",
+            "To jednorazowe zlecenie na wybrany dzień. Okno grupy powtarza się co tydzień, ale tylko ogranicza terminy i niczego nie uruchamia.",
+            "This is a one-time job for the chosen day. A group window repeats weekly, but it only limits when upgrades may run and starts nothing.",
           )}</p>
-          <form className="row" onSubmit={(e) => {
-            e.preventDefault();
-            const data = new FormData(e.currentTarget);
-            void submit({
-              starts: Date.parse(String(data.get("starts"))) / 1000,
-              ends: Date.parse(String(data.get("ends"))) / 1000,
-            });
-          }}>
-            <Moment name="starts" label={t("Od", "From")} />
-            <Moment name="ends" label={t("Do", "To")} />
-            <button className="outline" disabled={!selected.length}>{t("Zaplanuj aktualizację", "Schedule upgrade")}</button>
-          </form>
+          {next && next.starts > now && <button type="button" className="outline" onClick={() => void submit(next)}>
+            {t("Zaplanuj w najbliższym oknie grup:", "Schedule in the next group window:")} {range(next)}
+          </button>}
+          <ScheduleForm disabled={!selected.length} submit={period => void submit(period)} />
         </fieldset>
         {error && <p role="alert">{error}</p>}
         {created && <p role="status">{t("Przyjęto zlecenie", "Rollout accepted")} #{created}.</p>}

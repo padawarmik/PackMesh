@@ -1,9 +1,9 @@
-# Windows x64 setup (0.15.0)
+# Windows x64 setup (0.16.0)
 
-Use a Windows machine with Windows and Program Files on C:, and a PackMesh 0.15.0 HTTPS server. Review [the service requirements](../../windows-service/README.md) first, including WinGet for the user and Microsoft.WinGet.Client for LocalSystem, or optional Chocolatey 2.x. Never disable UAC or change execution policy for this installer.
+Use a Windows machine with Windows and Program Files on C:, and a PackMesh 0.16.0 HTTPS server. Review [the service requirements](../../windows-service/README.md) first, including WinGet for the user and Microsoft.WinGet.Client for LocalSystem, or optional Chocolatey 2.x. Never disable UAC or change execution policy for this installer.
 
 1. As the intended user, run `whoami /user` and note the local or domain user SID. Create and publish the device in the dashboard.
-2. Obtain `install.ps1` from release `v0.15.0` and compare it to [setup.ps1](setup.ps1) from a trusted checkout of that tag. The script is the trust anchor: do not pipe a download into PowerShell. Review it and keep the administrator's copy in an administrator-controlled directory. In elevated x64 Windows PowerShell, run the MSI installation once, substituting your actual values:
+2. Obtain `install.ps1` from release `v0.16.0` and compare it to [setup.ps1](setup.ps1) from a trusted checkout of that tag. The script is the trust anchor: do not pipe a download into PowerShell. Review it and keep the administrator's copy in an administrator-controlled directory. In elevated x64 Windows PowerShell, run the MSI installation once, substituting your actual values:
 
 ```powershell
 .\install.ps1 -Server https://fleet.example.org -Device laptop -UserSid 'S-1-5-21-1-2-3-1001'
@@ -69,7 +69,7 @@ uninstall strings are executed. Different manager IDs may refer to the same prod
 
 ## Agent updates (0.13.1+)
 
-Turn on "Automatically update the PackMesh agent" for the device in the dashboard. It works in every mode and needs no entry in `policy.json`. Polling must be active. Windows devices have their own canary: one device updates first and the others wait for its successful report.
+From server 0.16.0, the agent always updates itself, in every mode and without an entry in `policy.json`. Polling must be active. Windows devices have their own canary: one device updates first and the others wait for its successful report.
 
 The agent asks PackMeshInstaller for the server's version. The service accepts only newer stable versions, downloads that release's MSI from GitHub into the protected installation directory and checks its RSA signature against the built-in key. A separate SYSTEM process then disables PackMeshPoll, waits for the running sync, stops the service, closes the PackMesh app, installs the MSI and restores the service and task. Policy, pairing and task settings stay. The tray icon returns at the next sign-in.
 

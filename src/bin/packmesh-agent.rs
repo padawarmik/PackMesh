@@ -519,8 +519,7 @@ async fn sync(
         }
     }
     // A replacement is not a successful canary until the new binary reports.
-    if !plan.platform.is_apt()
-        && run.removal.is_none()
+    if run.removal.is_none()
         && !provision
         && let Some(status) = plan.update_status(apply, installer::update_agent)
     {

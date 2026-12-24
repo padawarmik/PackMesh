@@ -3,12 +3,20 @@ use semver::Version;
 
 pub(super) const TARGET: &str = env!("CARGO_PKG_VERSION");
 
-// An Arch success says nothing about the Windows package, so each has its own canary.
+/// Platforms that install the same package.
+fn family(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Arch => "arch",
+        Platform::Debian | Platform::Ubuntu => "apt",
+        Platform::Windows => "windows",
+    }
+}
+
+// A success on one package says nothing about the others, so each has its own canary.
 pub(super) fn canary(platform: Platform) -> String {
-    if platform == Platform::Windows {
-        format!("{TARGET}/windows")
-    } else {
-        TARGET.into()
+    match family(platform) {
+        "arch" => TARGET.into(),
+        family => format!("{TARGET}/{family}"),
     }
 }
 
@@ -22,7 +30,7 @@ pub(super) async fn offer(
     token: &[u8],
     platform: Platform,
 ) -> Api<Option<bool>> {
-    if !profiles.auto_update(name) {
+    if !profiles.contains(name) {
         return Ok(None);
     }
     let target = Version::parse(TARGET).map_err(|_| DB)?;
@@ -33,7 +41,8 @@ pub(super) async fn offer(
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT name, agent_version FROM device_access
          WHERE token_hash IS NOT NULL AND agent_version IS NOT NULL AND update_status IS NOT NULL
-           AND (platform IS NOT DISTINCT FROM 'windows')=$5
+           AND CASE WHEN platform='windows' THEN 'windows'
+                WHEN platform IN ('debian','ubuntu') THEN 'apt' ELSE 'arch' END=$5
            AND (name <> $1 OR token_hash=$2) AND $3=(SELECT max(revision) FROM profile_revisions)
            AND (name=$1 OR NOT EXISTS (SELECT FROM operations WHERE canary_version=$4))
          ORDER BY name COLLATE \"C\" FOR SHARE",
@@ -42,12 +51,12 @@ pub(super) async fn offer(
     .bind(token)
     .bind(revision)
     .bind(&canary)
-    .bind(platform == Platform::Windows)
+    .bind(family(platform))
     .fetch_all(&mut *tx)
     .await
     .map_err(|e| db(e))?;
     let mut eligible = rows.iter().filter(|(device, version)| {
-        profiles.auto_update(device)
+        profiles.contains(device)
             && Version::parse(version).is_ok_and(|v| v.cmp_precedence(&target).is_lt())
     });
     let Some((first, _)) = eligible.next() else {

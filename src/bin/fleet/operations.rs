@@ -33,7 +33,7 @@ pub(super) async fn sweep(f: Fleet) {
     loop {
         match expire(&f.pool).await {
             Ok(true) => {
-                f.changes.send_replace(());
+                f.changed();
             }
             Err(_) => eprintln!("could not expire sync requests"),
             _ => {}
@@ -62,7 +62,7 @@ pub(super) async fn enqueue(
     )
         .bind(name).bind(user.subject).fetch_optional(&mut *tx).await.map_err(|e| db(e))?.ok_or(Status::CONFLICT)?;
     tx.commit().await.map_err(|e| db(e))?;
-    f.changes.send_replace(());
+    f.changed();
     Ok(Json(id))
 }
 
@@ -138,7 +138,7 @@ pub(super) async fn remove(
     .map_err(|e| db(e))?
     .ok_or(Status::CONFLICT)?;
     tx.commit().await.map_err(|e| db(e))?;
-    f.changes.send_replace(());
+    f.changed();
     Ok(Json(id))
 }
 
@@ -261,7 +261,7 @@ pub(super) async fn claim(
     .await
     .map_err(|e| db(e))?
     .ok_or(DENIED)?;
-    // Bit 0 wakes a newly opted-in agent once its first waiting report makes
+    // Bit 0 wakes a new agent once its first waiting report makes
     // it eligible. Bit 1 releases waiting peers only after canary confirmation.
     let stamp = packmesh::PollStamp {
         revision,
@@ -371,7 +371,7 @@ pub(super) async fn claim(
     }
     tx.commit().await.map_err(|e| db(e))?;
     if id.is_some() || capability_changed {
-        f.changes.send_replace(());
+        f.changed();
     }
     // Older agents expect a bare number or null.
     Ok(Json(if p.since.is_some() {
@@ -457,7 +457,7 @@ pub(super) async fn fail(
         updates::observe(&mut tx, &name, requested_platform(&h)?, None, None, true).await?;
     }
     tx.commit().await.map_err(|e| db(e))?;
-    f.changes.send_replace(());
+    f.changed();
     Ok(Status::NO_CONTENT)
 }
 

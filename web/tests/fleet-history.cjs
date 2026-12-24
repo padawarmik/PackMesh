@@ -40,7 +40,7 @@ const path = require("node:path");
       return route.abort();
     });
     const fits = async (name) => assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name);
-    page.on("dialog", dialog => dialog.accept());
+    page.on("dialog", () => { throw Error("unexpected browser dialog"); });
     await page.goto("http://packmesh.test/");
     await page.locator(".card").getByText("Poza profilem: 1").waitFor();
     await page.locator(".card").click();

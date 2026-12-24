@@ -11,9 +11,10 @@ const path = require("node:path");
     page.setDefaultTimeout(5000);
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
+    page.on("dialog", dialog => { errors.push(`browser dialog: ${dialog.message()}`); void dialog.dismiss(); });
     const device = { name: "BEAST", platform: "arch", paired: true, connection: "online", last_seen: 100, revision: 1,
       missing: [], operation: null, agent_version: "0.14.0", system: { os: "CachyOS", kernel: "7.3", kind: "desktop", packages: 3 } };
-    const devices = [device, { ...device, name: "ready", maintenance: { device: "ready", public_key: "ab" } }, { ...device, name: "new", paired: false }];
+    const devices = [device, { ...device, name: "ready", maintenance: { device: "ready", public_key: "ab" }, next_window: [4102444800, 4102452000] }, { ...device, name: "new", paired: false }];
     const fleet = { admin: true, user: "751cc80c-0000-4000-8000-000000000000", user_name: "Piotr", server_version: "0.14.0", rollout_key: "ab",
       devices, revision: 1, history: [1], operations: [],
       profiles: { groups: {}, devices: Object.fromEntries(devices.map(d => [d.name, { groups: [], mode: d.name === "BEAST" ? "read_only" : "auto" }])) } };
@@ -30,6 +31,22 @@ const path = require("node:path");
     });
     const shot = async name => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }); };
     const active = () => page.locator("nav a.active").evaluateAll(all => all.map(a => [a.getAttribute("href"), a.getAttribute("aria-current")]));
+
+    const live = await context.newPage();
+    await live.addInitScript(() => {
+      window.EventSource = class { constructor() { window.events = this; } close() {} };
+    });
+    fleet.change = 7;
+    await live.goto("https://packmesh.test/#overview");
+    await live.locator(".card").first().waitFor();
+    online = false;
+    await live.evaluate(() => window.events.onerror());
+    await live.getByText("Nie udało się odświeżyć danych").waitFor();
+    online = true;
+    await live.evaluate(() => window.events.onmessage({ lastEventId: "7" }));
+    await live.getByText("Nie udało się odświeżyć danych").waitFor({ state: "detached" });
+    await live.close();
+    delete fleet.change;
 
     await page.goto("https://packmesh.test/#device/BEAST");
     await page.locator("main h1").filter({ hasText: "BEAST" }).waitFor();
@@ -54,16 +71,37 @@ const path = require("node:path");
     await page.getByRole("button", { name: "Kopiuj dla BEAST" }).click();
     await page.getByText("Skopiowano").waitFor();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "packmesh-agent trust-rollouts https://packmesh.test BEAST");
-    await page.getByLabel("Od", { exact: true }).fill("2026-12-24T18:30");
-    await page.getByText("24.12.2026, 18:30:00").waitFor();
+    const day = await page.getByLabel("Dzień").inputValue();
+    const [y, m, d] = day.split("-");
+    await page.getByLabel("Od", { exact: true }).fill("18:30");
+    await page.getByLabel("Do", { exact: true }).fill("20:00");
+    await page.getByText(`${Number(d)}.${m}.${y}, 18:30:00 – ${Number(d)}.${m}.${y}, 20:00:00`).waitFor();
     await page.getByLabel("Język").selectOption("en");
-    await page.getByText("24/12/2026, 18:30:00").waitFor();
+    await page.getByText(`${d}/${m}/${y}, 18:30:00 – ${d}/${m}/${y}, 20:00:00`).waitFor();
+    assert.equal(await page.locator("input[type=datetime-local]").count(), 0);
+    await page.getByLabel("ready", { exact: false }).check();
+    await page.getByRole("button", { name: "Schedule in the next group window" }).click();
+    const question = page.getByRole("alertdialog");
+    assert.match(await question.innerText(), /1\. ready/);
+    await question.evaluate(async dialog => { await Promise.all(dialog.getAnimations().map(a => a.finished)); });
+    await shot("confirm");
+    await page.keyboard.press("Escape");
+    await question.waitFor({ state: "detached" });
+    assert.match(await page.evaluate(() => document.activeElement.textContent), /Schedule in the next group window/);
     await shot("updates");
 
     await page.getByRole("link", { name: "Overview" }).click();
     await page.locator(".card").first().waitFor();
     assert.equal(await page.locator(".card").first().getAttribute("href"), "#device/BEAST");
     await shot("overview");
+    // Files of the previous build disappear after a deployment.
+    await context.route("**/assets/Changes-*.js", route => route.fulfill({ status: 404 }));
+    await page.goto("https://packmesh.test/#device/BEAST/changes");
+    await page.getByRole("button", { name: "Reload the page" }).waitFor();
+    await page.getByRole("button", { name: "Status", exact: true }).click();
+    await page.locator(".agent-status").waitFor();
+    await page.goto("https://packmesh.test/#overview");
+    await page.locator(".card").first().waitFor();
     online = false;
     await page.getByRole("button", { name: "Refresh" }).click();
     await page.getByRole("alert").waitFor();

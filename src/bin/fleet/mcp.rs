@@ -67,7 +67,7 @@ pub(super) async fn create(
     let action = audit("issue", id, &new.name, new.write);
     operations::record(&mut tx, &user.subject, &action, None).await?;
     tx.commit().await.map_err(|e| db(e))?;
-    f.changes.send_replace(());
+    f.changed();
     Ok(Json(json!({"token":token})))
 }
 
@@ -87,7 +87,7 @@ pub(super) async fn revoke(
     let action = audit("revoke", id, &name, write);
     operations::record(&mut tx, &user.subject, &action, None).await?;
     tx.commit().await.map_err(|e| db(e))?;
-    f.changes.send_replace(());
+    f.changed();
     Ok(Status::NO_CONTENT)
 }
 
@@ -341,6 +341,7 @@ async fn call(f: &Fleet, user: User, name: &str, args: &Value) -> Result<Value, 
                     "user",
                     "user_name",
                     "admin",
+                    "change",
                     "history",
                     "operations",
                     "rollout_key",
@@ -386,7 +387,7 @@ async fn call(f: &Fleet, user: User, name: &str, args: &Value) -> Result<Value, 
             let revision = publish(&f.pool, Some(revision), &user.subject, after)
                 .await
                 .map_err(explain)?;
-            f.changes.send_replace(());
+            f.changed();
             return Ok(json!({"revision":revision,"changed":true}));
         }
         "sync_device" => operations::enqueue(state, Path(arguments::<Device>(args)?.device), user)

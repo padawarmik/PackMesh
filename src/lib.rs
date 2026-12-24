@@ -131,8 +131,9 @@ impl GroupWindow {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Device {
-    #[serde(default)]
-    auto_update: bool,
+    /// Ignored: agents always update. Kept so that older saved profiles stay valid.
+    #[serde(default, rename = "auto_update")]
+    _auto_update: bool,
     /// Overrides the groups when set.
     security_checks: Option<bool>,
     #[serde(default)]
@@ -231,8 +232,8 @@ impl Profiles {
             .collect()
     }
 
-    pub fn auto_update(&self, name: &str) -> bool {
-        self.devices.get(name).is_some_and(|d| d.auto_update)
+    pub fn contains(&self, name: &str) -> bool {
+        self.devices.contains_key(name)
     }
 
     pub fn security_checks(&self, name: &str) -> bool {

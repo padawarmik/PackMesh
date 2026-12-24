@@ -78,7 +78,7 @@ pub(super) async fn schedule(
     }
     operations::record(&mut tx, &user.subject, &format!("rollout #{id}"), None).await?;
     tx.commit().await.map_err(|e| db(e))?;
-    f.changes.send_replace(());
+    f.changed();
     Ok(Json(json!({"id":id})))
 }
 

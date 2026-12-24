@@ -83,6 +83,12 @@ jobs:
           chmod 755 "$testdir"
           cd "$testdir"
           runuser -u nobody -- bash packaging/debian/install-test.sh ./*.deb
+      # Keep this last: it leaves a stub package installed in the job container.
+      - name: Test the agent self-update
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq gnupg >/dev/null
+          cargo test --locked --bin packmesh-agent deb_transaction -- --ignored
       - uses: actions/upload-artifact@v4
         with:
           name: debian-package

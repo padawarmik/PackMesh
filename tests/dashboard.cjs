@@ -26,7 +26,8 @@ const [, , origin, home] = process.argv;
         await page.reload();
         await page.getByLabel("Language").selectOption("pl");
         await page.getByText("Dodaj urządzenie").click();
-        assert(await page.locator("input[name=auto_update]").isChecked());
+        await page.getByText("zawsze aktualizuje się sam").waitFor();
+        assert.equal(await page.locator("input[name=auto_update]").count(), 0);
         await page.keyboard.press("Escape");
       }
       const laptop = page.locator(".card").filter({ hasText: "laptop" });
@@ -36,8 +37,19 @@ const [, , origin, home] = process.argv;
       await title.waitFor();
       assert.equal(new URL(page.url()).hash, "#device/laptop");
       assert.equal(await dialog.count(), 0);
+      const states = [];
+      page.on("request", request => { if (request.url().endsWith("/v1/admin/state")) states.push(request); });
+      const connected = page.waitForResponse(r => r.url().endsWith("/events") && r.ok());
       await page.reload();
       await title.waitFor();
+      await connected;
+      await page.waitForTimeout(1000);
+      assert.equal(states.length, 1, "opening the dashboard loads the state once");
+      const script = await page.locator("script[src]").getAttribute("src");
+      const cache = async path => (await page.request.get(origin + path)).headers()["cache-control"];
+      assert.match(await cache(script), /immutable/);
+      assert.equal(await cache("/assets/missing.js"), "no-store");
+      assert.equal(await cache("/"), "no-store");
       const sync = page.getByText("Synchronizuj teraz", { exact: true });
       for (const control of [
         sync,
