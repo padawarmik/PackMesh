@@ -257,6 +257,8 @@ pub(super) fn show_tray(dir: &super::files::Dir) {
     let desktop = || {
         systemctl()
             .args(["--quiet", "is-active", "graphical-session.target"])
+            // `poll` prints JSON, so nothing else may write to its output.
+            .stdout(std::process::Stdio::null())
             .status()
             .is_ok_and(|s| s.success())
     };
@@ -271,6 +273,7 @@ pub(super) fn show_tray(dir: &super::files::Dir) {
     // A unit of its own, because systemd ends this service's processes with it.
     let _ = user_manager("systemd-run")
         .args(["--quiet", "--collect", APP, "--tray-auto"])
+        .stdout(std::process::Stdio::null())
         .status();
 }
 
