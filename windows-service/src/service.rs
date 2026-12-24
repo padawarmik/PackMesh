@@ -284,7 +284,7 @@ impl Read for Pipe {
                 let open = unsafe {
                     PeekNamedPipe(pipe, null_mut(), 0, null_mut(), null_mut(), null_mut())
                 } != 0;
-                if open {
+                if false && open {
                     return Err(io::ErrorKind::WouldBlock.into());
                 }
                 note("the client closed the connection");
