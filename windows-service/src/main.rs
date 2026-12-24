@@ -25,8 +25,28 @@ foreach ($dir in [IO.Directory]::GetDirectories($root)) {
 }
 Import-Module -Name $manifest -ErrorAction Stop
 ";
-/// Installed on demand, when a profile first needs a Chocolatey package.
-const CHOCOLATEY: &str = "Chocolatey.Chocolatey";
+/// Installed on demand, when a profile first needs a Chocolatey package. The setup from the
+/// package accepts a directory prepared in advance; the MSI and install.ps1 refuse one.
+const CHOCO_SETUP: &str = r"$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+Set-ExecutionPolicy Bypass -Scope Process -Force
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$stage = 'C:\Program Files\PackMesh\chocolatey'
+if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+$null = New-Item -ItemType Directory -Path $stage
+try {
+    $file = $stage + '\chocolatey.zip'
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/chocolatey/choco/releases/download/2.8.0/chocolatey.2.8.0.nupkg' -OutFile $file
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne 'ee434a25ee80583a667647f117bd9d18dfce4aefbb3b17bf05f5a54a63641a93') { exit 2 }
+    Expand-Archive -LiteralPath $file -DestinationPath $stage
+    $ErrorActionPreference = 'Continue'
+    & ($stage + '\tools\chocolateyInstall.ps1')
+    $lib = New-Item -ItemType Directory -Force -Path 'C:\ProgramData\chocolatey\lib\chocolatey'
+    Copy-Item -LiteralPath $file -Destination ($lib.FullName + '\chocolatey.nupkg')
+} finally {
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+}
+exit 0";
 const CHOCO: &str = r"C:\ProgramData\chocolatey\bin\choco.exe";
 // Windows lets only the system change this directory. The suffix is Microsoft's publisher ID.
 const APPS: &str = r"C:\Program Files\WindowsApps";
@@ -435,7 +455,6 @@ mod tests {
                 "--accept-source-agreements"
             ]
         );
-        assert!(valid_package(&format!("winget:{CHOCOLATEY}")));
         let names = [
             "Microsoft.DesktopAppInstaller_1.9.25200.0_x64__8wekyb3d8bbwe",
             "Microsoft.DesktopAppInstaller_1.30.320.0_x64__8wekyb3d8bbwe",

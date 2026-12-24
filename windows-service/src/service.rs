@@ -1,6 +1,6 @@
 use super::{
-    acl, powershell, reply, setup_script, Package, Policy, Request, CHOCO, CHOCOLATEY, MAX_REQUEST,
-    RESUME, ROOT, UPDATE,
+    acl, powershell, reply, setup_script, Package, Policy, Request, CHOCO, CHOCO_SETUP,
+    MAX_REQUEST, RESUME, ROOT, UPDATE,
 };
 use std::{
     ffi::OsString,
@@ -9,7 +9,7 @@ use std::{
     mem::size_of_val,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::Path,
-    process::Child,
+    process::{Child, Command},
     ptr::null_mut,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -371,13 +371,8 @@ fn run_request(request: Request<'_>) -> io::Result<()> {
             // Its setup runs scripts from this directory as SYSTEM.
             claim_chocolatey()?;
             protected_tree(root)?;
-            wait(
-                Request {
-                    package: Package::Winget(CHOCOLATEY),
-                    removal_version: None,
-                },
-                start,
-            )?;
+            checked(Path::new(ROOT))?;
+            finish(powershell(CHOCO_SETUP), start)?;
         }
         checked(root)?;
         for path in ["bin", r"bin\choco.exe", "lib"] {
@@ -396,7 +391,7 @@ fn run_request(request: Request<'_>) -> io::Result<()> {
         {
             return Err(io::Error::other("an update is already running"));
         }
-        wait(request, start)?;
+        finish(request.command(), start)?;
         *updater = None;
         *updater = Some(
             powershell(&setup_script(UPDATE))
@@ -405,7 +400,7 @@ fn run_request(request: Request<'_>) -> io::Result<()> {
         );
         return Ok(());
     }
-    wait(request, start)
+    finish(request.command(), start)
 }
 /// Any user may create folders in C:\ProgramData. Create this one with its final
 /// permissions, so nobody can put files in it before Chocolatey is installed.
@@ -451,8 +446,7 @@ fn protected_tree(path: &Path) -> io::Result<()> {
     Ok(())
 }
 // The client waits for one time limit, also when Chocolatey is installed first.
-fn wait(request: Request<'_>, start: Instant) -> io::Result<()> {
-    let mut cmd = request.command();
+fn finish(mut cmd: Command, start: Instant) -> io::Result<()> {
     let mut child = cmd.spawn().map_err(|e| {
         let program = Path::new(cmd.get_program()).display();
         io::Error::new(e.kind(), format!("{program}: {e}"))
