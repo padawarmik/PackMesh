@@ -124,12 +124,14 @@ The installer socket is for the local `sudo` group, not `wheel`. Trust all
 configured APT repositories and hooks before enabling Auto. Manual installation
 uses sudo after confirmation. The agent does not manage Snap inventory, add
 PPAs, or request a distribution release upgrade. Rerun the installer to fetch
-and verify the signed `.deb`; the following canary workflow is Arch-only.
+and verify the signed `.deb`, or enable agent updates as described below.
 
 ## Agent updates and protocol compatibility (0.7.1+)
 
 Deploy the database migration and server first. Bootstrap existing agents once
 through a normal full system upgrade to 0.7.1 or later. No re-pairing is needed.
+Debian and Ubuntu agents update themselves from 0.16.0. Install that version once
+by running the install command again.
 Enable `auto_update` per device in the dashboard (off by default). This grants
 permission to replace the agent itself even in Read Only; it does not authorize
 other package installs or override the system maintenance window for full upgrades.
@@ -140,18 +142,22 @@ and disable all automatic installs, including system upgrades and agent updates.
 Compatibility is independent of release ordering. A newer agent never downgrades.
 
 Ordinary syncs (not interactive `--apply`) target the server's exact stable
-release. The first eligible device is the canary. `updated` means the installer
+release. The first eligible device is the canary, separately for Arch, for Debian
+with Ubuntu, and for Windows. `updated` means the installer
 finished; the running process still reports its old version. The next sync must
 confirm the new agent before the rest of the fleet proceeds. If the canary stops
 reporting, check the device before proceeding. Check the user service journal,
-installer socket permissions (wheel), release artifacts and signing key on failure.
+installer socket permissions (wheel, or sudo on APT systems), release artifacts and signing key on failure.
 Missing dependencies require a normal full system upgrade, not `pacman -Sy`.
+On Debian and Ubuntu, the installer downloads the release `.deb`, checks its
+signature against the pinned key and its version, and stops if APT would change
+any other package.
 The gate controls PackMesh-initiated agent updates only: a normal `pacman -Syu`
 can still upgrade the agent independently of the server.
 
 An unsuccessful canary (including an apply failure) or a change to its pairing
 halts that release. A new release gets its own canary. The socket is a local
-trust boundary: any wheel member can directly request a newer signed agent
+trust boundary: any wheel (or sudo) member can directly request a newer signed agent
 from an existing stable release, regardless of pairing or dashboard policy.
 The installer checks both signatures against the pinned primary key and local
 trust, then installs only the verified local package without sync repositories.

@@ -18,8 +18,8 @@ test("only a known older version counts as outdated", () => {
   const note = (platform, auto) => outdatedAgentNote({ agent_version: "0.12.0", platform }, auto, "0.14.0");
   assert.match(note("arch", false), /v0\.14\.0.*wyłączona/);
   assert.match(note("arch", true), /włączona/);
-  assert.match(note("debian", true), /ręcznie/);
-  assert.doesNotMatch(note("windows", false), /ustawieniach/);
+  for (const platform of ["debian", "ubuntu", "windows"]) assert.doesNotMatch(note(platform, false), /ustawieniach/);
+  assert.match(outdatedAgentNote({ agent_version: "0.16.0", platform: "ubuntu" }, false, "0.17.0"), /ustawieniach/);
   assert.equal(outdatedAgentNote(device, false, "0.14.0"), null);
 });
 
@@ -51,6 +51,16 @@ test("offline devices, empty profiles, counts and canary results say what is kno
     assert.doesNotMatch(html, /Bez braków/);
   }
   assert.match(render(DeviceSummary, { device, fleet: fleet(device, []), settings() {} }), /Pusty profil.*nie zawiera pakietów.*Uzupełnij profil/);
+
+  const mode = extra => render(DeviceSummary, { device: { ...device, reported_mode: null, ...extra }, fleet: fleet(device) });
+  for (const waiting of [{}, { revision: null, last_seen: null, agent_version: null }]) {
+    assert.match(mode(waiting), /Oczekuje na raport/);
+    assert.doesNotMatch(mode(waiting), /Starsze agenty|Brak potwierdzenia/);
+  }
+  assert.match(mode({ agent_version: null }), /Starsze agenty.*Brak potwierdzenia/);
+  const failed = mode({ operation: { id: 1, action: "sync", finished_at: "2026-12-24T01:00:00Z", result: "apply_failed" } });
+  assert.match(failed, /Brak potwierdzenia/);
+  assert.doesNotMatch(failed, /Starsze agenty|Oczekuje na raport/);
 
   const canary = result => render(OperationList, { operations: [{ id: 908, device: "box", actor: "server", action: "agent canary",
     canary_version: "0.14.0", requested_at: "2026-12-23T10:00:00Z", started_at: null, finished_at: null, result }] });

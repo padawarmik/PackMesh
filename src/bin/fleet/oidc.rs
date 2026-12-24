@@ -405,7 +405,7 @@ pub(super) async fn require_session(
 pub(super) async fn logout(State(f): State<Fleet>, h: HeaderMap) -> Api<Response> {
     let a = &f.auth;
     a.sessions.remove(a.key(&h, "session")?)?;
-    f.changes.send_replace(());
+    f.changed();
     Ok((
         Status::NO_CONTENT,
         [(header::SET_COOKIE, a.cookie("session", "", 0))],

@@ -63,7 +63,9 @@ api(events, status=401)
 
 def changed(stream):
     assert stream.readline().strip() == b"data: changed"
-    assert stream.readline() == b"\n"
+    label, change = stream.readline().split()
+    assert label == b"id:" and stream.readline() == b"\n"
+    return int(change)
 
 
 def subscribe():
@@ -163,10 +165,11 @@ code = api(pair, admin, {})["code"]
 api("/v1/pair", body={"device": "laptop", "code": expired}, status=401)
 api("/v1/pair", body={"device": "desktop", "code": code}, status=401)
 credentials = {"device": "laptop", "code": code}
+before_pairing = api(state, admin)["change"]
 with subscribe() as stream:
     paired = api("/v1/pair", body=credentials)
     token = paired["token"]
-    changed(stream)
+    assert changed(stream) == api(state, admin)["change"] > before_pairing
 assert paired["rollout_key"] == api(state, admin)["rollout_key"]
 assert api(device + "/rollout-key", token) == paired["rollout_key"]
 api(device + "/rollout-key", status=401)
@@ -849,7 +852,27 @@ win_update('pc4', update_status='waiting')
 assert win_offer('pc3') and not win_offer('pc4')
 win_update('pc3', update_status='failed')
 assert not win_offer('pc4')
-print('Agent updates: sticky canary, failure gate, separate Windows canary and release confirmation passed')
+
+
+def deb_update(name, installed='0.0.1', platform='debian', **status):
+    api(f'/v1/devices/{name}/report', keys[name],
+        {'revision': 7, 'missing': [], 'agent_version': installed} | status, 204, platform=platform)
+
+
+def deb_offer(name, platform='debian'):
+    return api(f'/v1/devices/{name}/plan', keys[name], platform=platform)['auto_update']
+
+
+# Debian and Ubuntu install the same package and share a canary, apart from Arch and Windows.
+deb_update('pc0')  # Agents before 0.16.0 do not report updater support.
+deb_update('pc1', update_status='waiting')
+deb_update('pc2', platform='ubuntu', update_status='waiting')
+assert not deb_offer('pc0') and deb_offer('pc1') and not deb_offer('pc2', 'ubuntu')
+deb_update('pc1', update_status='updated')
+assert not deb_offer('pc2', 'ubuntu')
+deb_update('pc1', version, update_status='current')
+assert deb_offer('pc2', 'ubuntu') and not deb_offer('pc0')
+print('Agent updates: sticky canary, failure gate, separate Windows and APT canaries and release confirmation passed')
 api(profiles, admin, {'revision': 7, 'profiles': json.loads(Path('profiles.example.json').read_text())}, method='PUT')
 if os.environ.get("BROWSER_TEST") == "1":
     key = enroll("laptop")

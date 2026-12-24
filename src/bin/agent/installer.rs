@@ -9,19 +9,7 @@ use std::{
 
 #[path = "agent_update.rs"]
 mod agent_update;
-fn allow_agent_update(apt: bool) -> io::Result<()> {
-    if apt {
-        return Err(io::Error::other(
-            "Arch agent updates are unavailable on APT systems",
-        ));
-    }
-    Ok(())
-}
-
-pub fn update_agent(version: &str) -> io::Result<()> {
-    allow_agent_update(super::platform()?.is_apt())?;
-    agent_update::update_agent(version)
-}
+pub use agent_update::update_agent;
 
 #[path = "apt_install.rs"]
 pub(super) mod apt_install;
@@ -121,8 +109,11 @@ pub fn serve() -> Result<()> {
             return Ok(());
         }
         if let Ok(request) = serde_json::from_slice::<agent_update::Request>(&data) {
-            allow_agent_update(apt)?;
-            agent_update::install(request.update_agent)?;
+            if apt {
+                agent_update::install_deb(request.update_agent)?;
+            } else {
+                agent_update::install(request.update_agent)?;
+            }
             socket.write_all(b"OK\n")?;
             return Ok(());
         }
@@ -183,8 +174,6 @@ mod tests {
                 "{name}"
             );
         }
-        assert!(allow_agent_update(true).is_err());
-        assert!(allow_agent_update(false).is_ok());
     }
 
     #[test]

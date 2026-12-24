@@ -7,7 +7,7 @@ import { checkPackages } from "./agent-status";
 import {
   initialAutoUpdate, initialGroups, managed, type Device,
   deviceFromForm,
-  updateGuide,
+  updateGuide, updatesItself,
   bulkEdit, checksEnabled, dayLabels, followsChecks, formPackages, removeGroup, setGroup,
   applyCommand,
   autoScope, aptScope, isApt, windowsScope,
@@ -148,7 +148,7 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
     if (!name && Object.hasOwn(profiles[field], id))
       throw Error(t(`„${id}” już istnieje.`, `“${id}” already exists.`));
     if (panel.kind === "group") return setGroup(profiles, id, data);
-    const updated = deviceFromForm(data, device, report?.platform);
+    const updated = deviceFromForm(data, device);
     return { ...profiles, devices: { ...profiles.devices, [id]: updated } };
   }
   function remove() {
@@ -341,32 +341,28 @@ export function ProfileForm({ panel, profiles, report, publish, search }: Props)
                 ) : (
                   <p>{t("Wpisz identyfikator urządzenia, aby zobaczyć polecenie.", "Enter a device ID to see the command.")}</p>
                 ))}
-              {apt ? (
-                <p>{t("Na Debianie i Ubuntu agenta PackMesh aktualizuj ręcznie.", "On Debian and Ubuntu, update the PackMesh agent manually.")}</p>
-              ) : <>
-                <label>
-                  <input
-                    type="checkbox"
-                    name="auto_update"
-                    defaultChecked={initialAutoUpdate(device, report?.platform)}
-                  />
-                  {t("Automatycznie aktualizuj agenta PackMesh", "Automatically update the PackMesh agent")}
-                </label>
-                <p>
-                  {t(
-                    "Także w trybie „Tylko odczyt”. Nie zmienia uprawnień do instalacji pakietów.",
-                    "This also applies in read-only mode. It does not change package installation permissions.",
-                  )}
-                </p>
-                {windows && <p>{t(
-                  "Wymaga agenta 0.13.1 lub nowszego. Aktualizacja zamyka okno i ikonę PackMesh. Ikona wróci po ponownym zalogowaniu.",
-                  "Requires agent 0.13.1 or later. An update closes the PackMesh window and tray icon. The icon returns at the next sign-in.",
-                )}</p>}
-                <details>
-                  <summary>{t("Jak przebiega aktualizacja agenta?", "How do agent updates work?")}</summary>
-                  <p>{updateGuide()}</p>
-                </details>
-              </>}
+              <label>
+                <input type="checkbox" name="auto_update" defaultChecked={initialAutoUpdate(device)} />
+                {t("Automatycznie aktualizuj agenta PackMesh", "Automatically update the PackMesh agent")}
+              </label>
+              <p>
+                {t(
+                  "Także w trybie „Tylko odczyt”. Nie zmienia uprawnień do instalacji pakietów.",
+                  "This also applies in read-only mode. It does not change package installation permissions.",
+                )}
+              </p>
+              {windows && <p>{t(
+                "Wymaga agenta 0.13.1 lub nowszego. Aktualizacja zamyka okno i ikonę PackMesh. Ikona wróci po ponownym zalogowaniu.",
+                "Requires agent 0.13.1 or later. An update closes the PackMesh window and tray icon. The icon returns at the next sign-in.",
+              )}</p>}
+              {apt && !updatesItself(report?.platform, report?.agent_version) && <p className="amber">{t(
+                "Wymaga agenta 0.16.0 lub nowszego. Tę wersję zainstaluj raz ręcznie: uruchom ponownie polecenie instalacji.",
+                "Requires agent 0.16.0 or later. Install that version manually once: run the install command again.",
+              )}</p>}
+              <details>
+                <summary>{t("Jak przebiega aktualizacja agenta?", "How do agent updates work?")}</summary>
+                <p>{updateGuide()}</p>
+              </details>
               <h3>{t("Przypisane grupy", "Assigned groups")}</h3>
               {device && !device.groups.length && groups.length > 0 && (
                 <p>{t("Dopasowano z raportu:", "Matched from the report:")} {groups.join(", ")}. {t("Sprawdź wybór przed publikacją.", "Check the selection before publishing.")}</p>

@@ -73,6 +73,10 @@ jobs:
           set -euo pipefail
           packaging/debian/build.sh
           packaging/debian/test.sh target/debian/*.deb
+          # The job container is disposable, so the self-update may really install a stub package.
+          apt-get update -qq
+          apt-get install -y -qq gnupg >/dev/null
+          cargo test --locked --bin packmesh-agent deb_transaction -- --ignored
           # Test in a readable temporary tree without granting access to the checkout.
           testdir=$(mktemp -d)
           mkdir -p "$testdir/packaging/debian" "$testdir/packaging/arch"

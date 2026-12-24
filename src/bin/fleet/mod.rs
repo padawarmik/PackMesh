@@ -62,10 +62,15 @@ struct Fleet {
     rollout_key: Option<Arc<ed25519_dalek::SigningKey>>,
     pool: PgPool,
     auth: Arc<oidc::Auth>,
-    changes: tokio::sync::watch::Sender<()>,
+    /// Number of the latest change. Clients skip notifications they already have.
+    changes: tokio::sync::watch::Sender<u64>,
 }
 
 impl Fleet {
+    /// Call after committing, so a reader of the new number also sees the data.
+    fn changed(&self) {
+        self.changes.send_modify(|n| *n += 1);
+    }
     fn rollout_public_key(&self) -> Option<String> {
         self.rollout_key
             .as_ref()
@@ -171,7 +176,7 @@ async fn save(
         change.profiles,
     )
     .await?;
-    f.changes.send_replace(());
+    f.changed();
     Ok(Json(json!({"revision":revision})))
 }
 async fn revision(State(f): State<Fleet>, Path(id): Path<i64>) -> Api<Json<Value>> {
@@ -194,20 +199,28 @@ async fn events(
     let stream = futures_util::stream::unfold((rx, f.auth), move |(mut rx, auth)| async move {
         let event =
             match tokio::time::timeout(std::time::Duration::from_secs(15), rx.changed()).await {
-                Ok(Ok(())) => Event::default().data("changed"),
+                Ok(Ok(())) => {
+                    let change = *rx.borrow_and_update();
+                    Event::default().data("changed").id(change.to_string())
+                }
                 Ok(Err(_)) => return None,
                 Err(_) => Event::default().comment("keep-alive"),
             };
         auth.session(&key).ok()?;
         Some((Ok::<_, std::convert::Infallible>(event), (rx, auth)))
     });
-    ([("x-accel-buffering", "no")], Sse::new(stream))
+    (
+        [("x-accel-buffering", "no"), ("cache-control", "no-store")],
+        Sse::new(stream),
+    )
 }
 
 async fn state(
     State(f): State<Fleet>,
     axum::Extension(user): axum::Extension<oidc::User>,
 ) -> Api<Json<Value>> {
+    // Read before the snapshot: a later change then has a higher number.
+    let change = *f.changes.borrow();
     let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
@@ -272,7 +285,7 @@ async fn state(
         summaries.push(device);
     }
     Ok(Json(
-        json!({"server_version":env!("CARGO_PKG_VERSION"),"revision":revision,"profiles":profiles,"devices":summaries,"history":history,"operations":operations,"user":user.subject,"user_name":user.name,"admin":user.admin,"rollout_key":f.rollout_public_key()}),
+        json!({"server_version":env!("CARGO_PKG_VERSION"),"change":change,"revision":revision,"profiles":profiles,"devices":summaries,"history":history,"operations":operations,"user":user.subject,"user_name":user.name,"admin":user.admin,"rollout_key":f.rollout_public_key()}),
     ))
 }
 
@@ -295,7 +308,7 @@ async fn issue(
         .bind(&name).bind(digest(&code).as_slice()).execute(&mut *tx).await.map_err(|e| db(e))?;
     operations::record(&mut tx, &user.subject, "issue code", Some(&name)).await?;
     tx.commit().await.map_err(|e| db(e))?;
-    f.changes.send_replace(());
+    f.changed();
     Ok(Json(json!({"code":code})))
 }
 async fn revoke(
@@ -311,7 +324,7 @@ async fn revoke(
         .map_err(|e| db(e))?;
     operations::record(&mut tx, &user.subject, "revoke", Some(&name)).await?;
     tx.commit().await.map_err(|e| db(e))?;
-    f.changes.send_replace(());
+    f.changed();
     Ok(Status::NO_CONTENT)
 }
 #[derive(Deserialize)]
@@ -330,7 +343,7 @@ async fn pair(State(f): State<Fleet>, Json(p): Json<Pair>) -> Api<Json<Value>> {
     }
     operations::record(&mut tx, "agent", "pair", Some(&p.device)).await?;
     tx.commit().await.map_err(|e| db(e))?;
-    f.changes.send_replace(());
+    f.changed();
     Ok(Json(
         json!({"token":token, "rollout_key":f.rollout_public_key()}),
     ))
@@ -371,11 +384,8 @@ async fn plan(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) ->
     let (revision, profiles, packages) = authorized(&f, &h, &name).await?;
     let platform = requested_platform(&h)?;
     let linux = platform != Platform::Windows;
-    let auto_update = if matches!(platform, Platform::Arch | Platform::Windows) {
-        updates::offer(&f.pool, &profiles, revision, &name, &bearer(&h)?, platform).await?
-    } else {
-        None
-    };
+    let auto_update =
+        updates::offer(&f.pool, &profiles, revision, &name, &bearer(&h)?, platform).await?;
     Ok(Json(
         json!({"platform":platform,"protocol":1,"security_reports":true,"server_version":updates::TARGET,"auto_update":auto_update,"security_checks":profiles.security_checks(&name),"revision":revision,"operations":true,"removals":true,"rollouts":linux,"central_rollouts":linux,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":linux && profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
     ))
@@ -721,8 +731,7 @@ async fn report(
     } else {
         r.missing
     };
-    if (!matches!(platform, Platform::Arch | Platform::Windows) && r.update_status.is_some())
-        || r.maintenance.as_ref().is_some_and(|window| !window.valid())
+    if r.maintenance.as_ref().is_some_and(|window| !window.valid())
         || (r.apply_failed && r.operation_id.is_none())
         || !matches!(
             r.flatpak_status.as_deref(),
@@ -794,19 +803,17 @@ async fn report(
     {
         return Ok(Status::NO_CONTENT); // Roll back a duplicate snapshot.
     }
-    if matches!(platform, Platform::Arch | Platform::Windows) {
-        updates::observe(
-            &mut tx,
-            &name,
-            platform,
-            r.agent_version.as_deref(),
-            r.update_status.as_deref(),
-            r.apply_failed,
-        )
-        .await?;
-    }
+    updates::observe(
+        &mut tx,
+        &name,
+        platform,
+        r.agent_version.as_deref(),
+        r.update_status.as_deref(),
+        r.apply_failed,
+    )
+    .await?;
     tx.commit().await.map_err(|e| db(e))?;
-    f.changes.send_replace(());
+    f.changed();
     Ok(Status::NO_CONTENT)
 }
 async fn health(State(f): State<Fleet>) -> Api<Status> {
@@ -834,7 +841,13 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
     let fleet = Fleet {
         rollout_key,
         pool,
-        changes: tokio::sync::watch::channel(()).0,
+        // Start from the clock, so numbers from before a restart are not reused.
+        changes: tokio::sync::watch::channel(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis() as u64,
+        )
+        .0,
         auth: Arc::new(oidc::Auth::load(bind)?),
     };
     let metrics_port = env::var("PACKMESH_METRICS_PORT")
@@ -893,11 +906,23 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         if !std::path::Path::new(&root).join("index.html").is_file() {
             return Err("invalid PACKMESH_WEB_DIR".into());
         }
-        app = app.fallback_service(ServeDir::new(root));
+        // Build output has a content hash in its name, so a changed file gets a new URL.
+        let assets = Router::new()
+            .fallback_service(ServeDir::new(format!("{root}/assets")))
+            .layer(SetResponseHeaderLayer::if_not_present(
+                header::CACHE_CONTROL,
+                |response: &axum::response::Response| {
+                    response.status().is_success().then(|| {
+                        header::HeaderValue::from_static("public, max-age=31536000, immutable")
+                    })
+                },
+            ));
+        app = app
+            .nest("/assets", assets)
+            .fallback_service(ServeDir::new(root));
     }
     for (name, value) in [
         (header::REFERRER_POLICY, "no-referrer"),
-        (header::CACHE_CONTROL, "no-store"),
         (
             header::CONTENT_SECURITY_POLICY,
             "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
@@ -908,6 +933,10 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
             header::HeaderValue::from_static(value),
         ));
     }
+    app = app.layer(SetResponseHeaderLayer::if_not_present(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    ));
     tokio::select! {
         res=super::listen(app,bind,port)=>res,
         res=axum::serve(listener,metrics)=>Ok(res?),

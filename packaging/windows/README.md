@@ -1,9 +1,9 @@
-# Windows x64 setup (0.15.0)
+# Windows x64 setup (0.16.0)
 
-Use a Windows machine with Windows and Program Files on C:, and a PackMesh 0.15.0 HTTPS server. Review [the service requirements](../../windows-service/README.md) first, including WinGet for the user and Microsoft.WinGet.Client for LocalSystem, or optional Chocolatey 2.x. Never disable UAC or change execution policy for this installer.
+Use a Windows machine with Windows and Program Files on C:, and a PackMesh 0.16.0 HTTPS server. Review [the service requirements](../../windows-service/README.md) first, including WinGet for the user and Microsoft.WinGet.Client for LocalSystem, or optional Chocolatey 2.x. Never disable UAC or change execution policy for this installer.
 
 1. As the intended user, run `whoami /user` and note the local or domain user SID. Create and publish the device in the dashboard.
-2. Obtain `install.ps1` from release `v0.15.0` and compare it to [setup.ps1](setup.ps1) from a trusted checkout of that tag. The script is the trust anchor: do not pipe a download into PowerShell. Review it and keep the administrator's copy in an administrator-controlled directory. In elevated x64 Windows PowerShell, run the MSI installation once, substituting your actual values:
+2. Obtain `install.ps1` from release `v0.16.0` and compare it to [setup.ps1](setup.ps1) from a trusted checkout of that tag. The script is the trust anchor: do not pipe a download into PowerShell. Review it and keep the administrator's copy in an administrator-controlled directory. In elevated x64 Windows PowerShell, run the MSI installation once, substituting your actual values:
 
 ```powershell
 .\install.ps1 -Server https://fleet.example.org -Device laptop -UserSid 'S-1-5-21-1-2-3-1001'

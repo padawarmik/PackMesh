@@ -240,3 +240,94 @@ fn prefer_scoped_keyring_for_new_installs() {
     fs::create_dir_all(&scoped).unwrap();
     assert_eq!(agent_keyring(etc).unwrap(), scoped);
 }
+
+#[test]
+fn deb_upgrade_may_only_touch_the_agent() {
+    let agent = "Inst packmesh-agent [0.15.0-1] (0.16.0-1 local-deb [amd64])\n";
+    let conf = "Conf packmesh-agent (0.16.0-1 local-deb [amd64])\n";
+    only_agent(&format!("Reading package lists...\n{agent}{conf}")).unwrap();
+    for bad in [
+        String::new(),
+        conf.into(),
+        format!("Inst libnew (1 stable [amd64])\n{agent}"),
+        format!("{agent}Remv other [1]\n"),
+        agent.replace("agent ", "agent-extra "),
+    ] {
+        assert!(only_agent(&bad).is_err(), "{bad}");
+    }
+}
+
+// Installs and removes a stub package. Run as root in a disposable Debian or Ubuntu container.
+#[test]
+#[ignore = "requires root on a disposable APT system"]
+fn deb_transaction() {
+    let tmp = private_dir(&std::env::temp_dir()).unwrap();
+    let root = tmp.path();
+    let home = root.join("keys");
+    fs::create_dir(&home).unwrap();
+    let key = test_key(&home);
+    checked(
+        gpg(&home)
+            .args(["--armor", "--output"])
+            .arg(root.join("packmesh-signing-key.asc"))
+            .arg("--export"),
+    )
+    .unwrap();
+    let build = |version: &str, name: &str, depends: &str| {
+        let tree = root.join("tree");
+        fs::create_dir_all(tree.join("DEBIAN")).unwrap();
+        fs::write(
+            tree.join("DEBIAN/control"),
+            format!(
+                "Package: packmesh-agent\nVersion: {version}-1\nArchitecture: amd64\nMaintainer: Test <test@example.invalid>\n{depends}Description: test\n"
+            ),
+        )
+        .unwrap();
+        let file = root.join(format!("packmesh-agent_{name}-1_amd64.deb"));
+        checked(
+            command("/usr/bin/dpkg-deb")
+                .args(["--root-owner-group", "--build"])
+                .arg(&tree)
+                .arg(&file),
+        )
+        .unwrap();
+        sign(&home, &file);
+        file
+    };
+    let old = build("1.0.0", "1.0.0", "");
+    build("1.10.0", "1.10.0", "");
+    build("1.10.0", "1.11.0", "");
+    build("1.12.0", "1.12.0", "Depends: packmesh-missing\n");
+    let tampered = build("1.13.0", "1.13.0", "");
+    let mut data = fs::read(&tampered).unwrap();
+    *data.last_mut().unwrap() ^= 1;
+    fs::write(&tampered, data).unwrap();
+    checked(
+        super::super::apt_install::command("/usr/bin/dpkg")
+            .arg("--install")
+            .arg(&old),
+    )
+    .unwrap();
+    let run = |version: &str, pin: &str| {
+        let work = private_dir(root).unwrap();
+        upgrade_deb(version, work.path(), pin, |name, dest, _| {
+            fs::copy(root.join(name), dest).map(|_| ())
+        })
+    };
+    let installed = || {
+        checked(command("/usr/bin/dpkg-query").args([
+            "--show",
+            "--showformat=${Version}",
+            "packmesh-agent",
+        ]))
+        .unwrap()
+    };
+    assert!(run("1.10.0", PIN).is_err(), "other signing key");
+    for bad in ["1.11.0", "1.12.0", "1.13.0", "0.9.0"] {
+        assert!(run(bad, &key).is_err(), "{bad}");
+    }
+    assert_eq!(installed(), "1.0.0-1");
+    run("1.10.0", &key).unwrap();
+    assert_eq!(installed(), "1.10.0-1");
+    run("1.10.0", &key).unwrap();
+}

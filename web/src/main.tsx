@@ -1,6 +1,6 @@
 import { windowsInstall } from "./windows-install.ts";
 import { language, locale, setLanguage, t } from "./i18n.ts";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { api, Conflict } from "./api";
 import {
@@ -12,11 +12,6 @@ import {
   type Device,
   type Fleet,
 } from "./profiles";
-import { BulkForm, ProfileForm } from "./ProfileForm";
-import { Security } from "./Security";
-import { Inventory } from "./Inventory";
-import { Changes } from "./Changes";
-import { Rollouts } from "./Rollouts";
 import "./style.css";
 
 import {
@@ -39,9 +34,17 @@ import {
 import { ago, Attention, Card, Comparison, Reports, DeviceMeta, DeviceSummary, needsAttention, status } from "./Devices";
 import { Groups } from "./Groups";
 import { CopyCommand } from "./CopyCommand";
-import { McpAccess } from "./McpAccess";
-import { Operations } from "./Operations";
-import { Revisions } from "./Revisions";
+import { Lazy } from "./Lazy";
+
+const BulkForm = lazy(async () => ({ default: (await import("./ProfileForm")).BulkForm }));
+const ProfileForm = lazy(async () => ({ default: (await import("./ProfileForm")).ProfileForm }));
+const Security = lazy(async () => ({ default: (await import("./Security")).Security }));
+const Inventory = lazy(async () => ({ default: (await import("./Inventory")).Inventory }));
+const Changes = lazy(async () => ({ default: (await import("./Changes")).Changes }));
+const Rollouts = lazy(async () => ({ default: (await import("./Rollouts")).Rollouts }));
+const McpAccess = lazy(async () => ({ default: (await import("./McpAccess")).McpAccess }));
+const Operations = lazy(async () => ({ default: (await import("./Operations")).Operations }));
+const Revisions = lazy(async () => ({ default: (await import("./Revisions")).Revisions }));
 const brand = (
   <div className="brand">
     <img src="/favicon.svg" alt="" />
@@ -324,6 +327,8 @@ function Dashboard({
   const [deferred, setDeferred] = useState(false);
   const [stale, setStale] = useState(false);
   const [updated, setUpdated] = useState(Date.now);
+  // The change already shown. The server announces the current one on every connection.
+  const shown = useRef(initial.change);
   useEffect(() => {
     if (busy) return;
     let active = true;
@@ -344,6 +349,7 @@ function Dashboard({
         // Keep the draft's base revision for optimistic concurrency checks.
         const hold = (!!panel || (!!selected && admin)) && next.revision !== revision;
         setDeferred(hold);
+        shown.current = hold ? undefined : next.change;
         if (!hold) setFleet(next);
         else
           setFleet((old) => ({
@@ -361,6 +367,8 @@ function Dashboard({
             }),
           }));
       } catch {
+        // Refresh on reconnect even if nothing changed, to clear the warning.
+        shown.current = undefined;
         if (active) setStale(true);
       } finally {
         loading = false;
@@ -372,7 +380,9 @@ function Dashboard({
     }
     const events = window.EventSource && new EventSource("/v1/admin/events");
     if (events) {
-      events.onmessage = refreshLive;
+      events.onmessage = ({ lastEventId }) => {
+        if (!lastEventId || lastEventId !== String(shown.current)) void refreshLive();
+      };
       events.onerror = refreshLive;
     } else void refreshLive();
     document.addEventListener("visibilitychange", refreshLive);
@@ -424,7 +434,9 @@ function Dashboard({
     }
   }
   async function refresh() {
-    setFleet(await client.state());
+    const next = await client.state();
+    shown.current = next.change;
+    setFleet(next);
     setStale(false);
     setUpdated(Date.now());
   }
@@ -767,7 +779,7 @@ function Dashboard({
                 {t("Odinstalowanie #", "Uninstall #")}{selected.operation.id} · {results[selected.operation.result]}
               </p>
             )}
-            {(tab === "packages" || tab === "changes") && <div className="box pad">
+            {(tab === "packages" || tab === "changes") && <div className="box pad"><Lazy key={tab}>
             {tab === "packages" && !selected.paired && (
               <p>{t("Lista pojawi się po sparowaniu urządzenia.", "The list appears once the device is paired.")}</p>
             )}
@@ -796,27 +808,27 @@ function Dashboard({
             {tab === "changes" && (
               <Changes name={selected.name} seen={selected.last_seen} load={client.changes} />
             )}
-            </div>}
+            </Lazy></div>}
             {tab === "status" && <DeviceSummary device={selected} fleet={fleet} load={client.inventory}
               settings={admin ? () => setTab("settings") : undefined} />}
             {tab === "compare" && <Comparison device={selected} fleet={fleet} edit={edit} />}
             {/* Stays mounted, so switching tabs never discards a draft. */}
             {admin && (
               <section className="box pad device-form" hidden={tab !== "settings"}>
-                <ProfileForm
+                <Lazy><ProfileForm
                   key={revision}
                   report={selected}
                   search={client.catalog}
                   panel={{ kind: "device", name: selected.name }}
                   profiles={profiles}
                   publish={publish}
-                />
+                /></Lazy>
               </section>
             )}
           </fieldset>
         )}
-        {page === "security" && <Security key={hash} device={deviceName(hash)} fleet={fleet} client={client} />}
-        {page === "updates" && <Rollouts client={client} fleet={fleet} />}
+        {page === "security" && <Lazy key="security"><Security key={hash} device={deviceName(hash)} fleet={fleet} client={client} /></Lazy>}
+        {page === "updates" && <Lazy key="updates"><Rollouts client={client} fleet={fleet} /></Lazy>}
         {page === "overview" && filter === "All" && !search && (
           <Attention fleet={fleet} showAll={() => setFilter("attention")} />
         )}
@@ -895,7 +907,7 @@ function Dashboard({
           <Groups profiles={profiles} admin={admin} busy={busy} edit={(name) => open({ kind: "group", name })} />
         )}
         {page === "history" && (
-          <div className="history-grid">
+          <Lazy key="history"><div className="history-grid">
             <Operations load={client.operations} devices={devices.map(d => d.name)} changed={fleet}
               actor={id => id === fleet.user ? user : id} />
             <Revisions
@@ -905,7 +917,7 @@ function Dashboard({
               open={id => run(async () => open({ kind: "revision", id, profiles: await client.revision(id) }))}
             />
             <Reports fleet={fleet} />
-          </div>
+          </div></Lazy>
         )}
       </main>
       {panel && (
@@ -914,7 +926,7 @@ function Dashboard({
           busy={busy}
           close={() => open()}
         >
-          <fieldset disabled={busy}>
+          <fieldset disabled={busy}><Lazy>
             {admin && panel.kind === "mcp" && <McpAccess client={client} />}
             {admin && panel.kind === "bulk" && (
               <BulkForm profiles={profiles} publish={publish} />
@@ -1002,7 +1014,7 @@ function Dashboard({
                 )}
               </>
             )}
-          </fieldset>
+          </Lazy></fieldset>
           {feedback}
         </Modal>
       )}

@@ -135,6 +135,9 @@ export function DeviceSummary({
   const profile = fleet.profiles.devices[d.name];
   const empty = !managed(fleet.profiles, d.name, d.platform).size;
   const outdated = outdatedAgentNote(d, profile.auto_update, fleet.server_version);
+  // After a failed sync the mode is missing for a different reason, shown with the sync result.
+  const awaitingMode = d.paired && !d.reported_mode && (d.last_seen === null || !!d.agent_version) &&
+    (!d.operation?.finished_at || d.operation.result === "ok");
   const system = d.system;
   const agent = agentStatus(d, fleet.revision);
   const blocked = blockedInstalls(d);
@@ -145,13 +148,16 @@ export function DeviceSummary({
         <h2>{t("Stan agenta", "Agent status")} <span className={`pill ${agent.tone}`}>{agent.label}</span></h2>
         {agent.notes.map(note => <p key={note}>{note}</p>)}
         {agent.checkTools && <ToolCheck key={`${d.name}:${d.last_seen}`} device={d} mode={profile.mode ?? "read_only"} load={load} settings={settings} />}
-        {d.paired && !d.reported_mode && <p className="amber">{legacyWarning()}</p>}
+        {awaitingMode
+          ? <p>{t("Agent potwierdzi tryb w następnym raporcie, zwykle w ciągu 15 minut. Pierwszy raport po instalacji go nie zawiera.",
+            "The agent confirms the mode in its next report, usually within 15 minutes. The first report after installation does not include it.")}</p>
+          : d.paired && !d.reported_mode && d.last_seen !== null && !d.agent_version && <p className="amber">{legacyWarning()}</p>}
         <p className={d.update_status === "blocked" || d.update_status === "failed" ? "amber" : ""}>{agentReport(d)}</p>
         {outdated && <p className="amber">{outdated}</p>}
         <dl>
           <div><dt>{t("Ostatni raport", "Last report")}</dt><dd>{d.revision === null ? t("Brak raportu", "No report") : t(`Rewizja #${d.revision}`, `Revision #${d.revision}`)}</dd></div>
           <div><dt>{t("Tryb w profilu", "Profile mode")}</dt><dd>{modeLabels[profile.mode ?? "read_only"]}</dd></div>
-          <div><dt>{t("Tryb zgłoszony", "Reported mode")}</dt><dd>{d.reported_mode ? modeLabels[d.reported_mode] : t("Brak potwierdzenia", "Not confirmed")}</dd></div>
+          <div><dt>{t("Tryb zgłoszony", "Reported mode")}</dt><dd>{d.reported_mode ? modeLabels[d.reported_mode] : awaitingMode ? t("Oczekuje na raport", "Awaiting report") : t("Brak potwierdzenia", "Not confirmed")}</dd></div>
         </dl>
         {d.paired && <a href="#security">{t("Zobacz raporty bezpieczeństwa", "View security reports")} <ArrowRight /></a>}
       </section>

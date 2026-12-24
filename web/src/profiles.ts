@@ -108,6 +108,8 @@ export type Device = {
   revision: number | null;
 };
 export type Fleet = {
+  // Matches the id of the change notification this state already includes.
+  change?: number;
   server_version: string;
   rollout_key?: string | null;
   user: string;
@@ -371,12 +373,11 @@ const updateLabels = {
 export function agentReport({ agent_version, update_status, platform }: Pick<Device, "agent_version" | "update_status" | "platform">) {
   const version = agent_version?.replace(/^v/, "");
   const label = `Agent ${version ? `v${version}` : t("(brak wersji)", "(no version)")}`;
-  if (!supportsSelfUpdate(platform) && !update_status) return `${label}: ${t("aktualizuj ręcznie", "update manually")}`;
   const match = version?.match(/^0\.(\d+)\.(\d+)(-.*)?(?:\+.*)?$/);
   const [, minor, patch, prerelease] = match ?? [];
   const legacy = match && (Number(minor) < 7 ||
     (minor === "7" && (patch === "0" || (patch === "1" && prerelease))));
-  if (platform === "windows" && !update_status && !followsChecks(version))
+  if (!update_status && !updatesItself(platform, version))
     return `${label}: ${t(
       "ta wersja nie aktualizuje się sama. Uruchom raz polecenie instalacji z okna parowania.",
       "this version cannot update itself. Run the install command from the pairing dialog once.",
@@ -406,14 +407,12 @@ export function outdatedAgent(version: string | null | undefined, server: string
 export function outdatedAgentNote(d: Pick<Device, "agent_version" | "platform">, autoUpdate: boolean | undefined, server: string) {
   if (!outdatedAgent(d.agent_version, server)) return null;
   const note = t(`Agent jest starszy niż serwer (v${server}).`, `The agent is older than the server (v${server}).`);
-  // agentReport already explains the one-time reinstall of old Windows agents.
-  if (d.platform === "windows" && !followsChecks(d.agent_version)) return note;
-  return `${note} ${!supportsSelfUpdate(d.platform)
-    ? t("Zaktualizuj go ręcznie na urządzeniu.", "Update it manually on the device.")
-    : autoUpdate
-      ? t("Automatyczna aktualizacja agenta jest włączona.", "Automatic agent updates are on.")
-      : t("Automatyczna aktualizacja agenta jest wyłączona. Włącz ją w ustawieniach urządzenia.",
-        "Automatic agent updates are off. Turn them on in the device settings.")}`;
+  // agentReport already explains the one-time reinstall of these agents.
+  if (!updatesItself(d.platform, d.agent_version)) return note;
+  return `${note} ${autoUpdate
+    ? t("Automatyczna aktualizacja agenta jest włączona.", "Automatic agent updates are on.")
+    : t("Automatyczna aktualizacja agenta jest wyłączona. Włącz ją w ustawieniach urządzenia.",
+      "Automatic agent updates are off. Turn them on in the device settings.")}`;
 }
 
 export const flatpakStatus = {
@@ -437,8 +436,10 @@ export function upgradeLabel(platform?: Platform | null) {
   if (platform === "windows") return "Windows";
   return isApt(platform) ? `${platform === "debian" ? "Debian" : "Ubuntu"} · APT` : "Arch Linux · pacman -Syu";
 }
-export function supportsSelfUpdate(platform?: Platform | null) {
-  return !platform || platform === "arch" || platform === "windows";
+/** Windows and APT agents gained updates later than Arch. Older ones need one manual install. */
+export function updatesItself(platform?: Platform | null, version?: string | null) {
+  if (platform === "windows") return atLeast(version, 0, 13, 1);
+  return !isApt(platform) || atLeast(version, 0, 16, 0);
 }
 export function windowsScope() {
   return t(
@@ -467,23 +468,25 @@ export function legacyWarning() {
 
 export function updateGuide() {
   return t(
-    "Serwer wybiera jedno urządzenie testowe (canary), osobno dla Windows i Arch. Reszta floty z włączoną opcją czeka na udaną synchronizację nowej wersji. Błąd urządzenia testowego wstrzymuje tę wersję.",
-    "The server selects one test device (canary), separately for Windows and Arch. Other devices with this option enabled wait for the canary to sync successfully on the new version. A canary failure pauses rollout of that version.",
+    "Serwer wybiera jedno urządzenie testowe (canary), osobno dla Arch, Debiana z Ubuntu i Windows. Reszta floty z włączoną opcją czeka na udaną synchronizację nowej wersji. Błąd urządzenia testowego wstrzymuje tę wersję.",
+    "The server selects one test device (canary), separately for Arch, Debian with Ubuntu, and Windows. Other devices with this option enabled wait for the canary to sync successfully on the new version. A canary failure pauses rollout of that version.",
   );
 }
 
-export function autoWarning({ devices }: Profiles, reports: Pick<Device, "name" | "platform">[] = []) {
+export function autoWarning({ devices }: Profiles, reports: Pick<Device, "name" | "platform" | "agent_version" | "last_seen">[] = []) {
   const platforms = new Map(reports.map(d => [d.name, d.platform]));
   const arch = (name: string) => (platforms.get(name) ?? "arch") === "arch";
   const names = Object.keys(devices).filter((name) => devices[name].mode === "auto");
-  const updates = Object.keys(devices).filter((name) => devices[name].auto_update && supportsSelfUpdate(platforms.get(name)));
+  const updates = Object.keys(devices).filter((name) => devices[name].auto_update);
+  // An agent that sent a report without its version predates operating modes.
+  const legacy = new Set(reports.filter(d => d.last_seen != null && !d.agent_version).map(d => d.name));
   const warnings = [];
   for (const [group, scope] of [
     [names.filter(arch), autoScope()],
     [names.filter(n => isApt(platforms.get(n))), aptScope()],
     [names.filter(n => platforms.get(n) === "windows"), windowsScope()],
   ] as const) {
-    if (group.length) warnings.push(`${t("Tryb automatyczny", "Automatic mode")}: ${group.join(", ")}\n\n${scope}\n${legacyWarning()}`);
+    if (group.length) warnings.push(`${t("Tryb automatyczny", "Automatic mode")}: ${group.join(", ")}\n\n${scope}${group.some(n => legacy.has(n)) ? `\n${legacyWarning()}` : ""}`);
   }
   if (updates.length)
     warnings.push(`${t("Automatyczne aktualizacje agenta", "Automatic agent updates")}: ${updates.join(", ")}\n${updateGuide()}`);
@@ -518,8 +521,13 @@ export function checksEnabled(profiles: Profiles, name: string) {
 
 /** Older agents ignore the dashboard setting. */
 export function followsChecks(version?: string | null) {
-  const [major, minor, patch] = (version ?? "").replace(/^v/, "").split(/[.+-]/).map(Number);
-  return major > 0 || minor > 13 || (minor === 13 && patch >= 1);
+  return atLeast(version, 0, 13, 1);
+}
+
+function atLeast(version: string | null | undefined, ...wanted: number[]) {
+  const actual = (version ?? "").replace(/^v/, "").split(/[.+-]/).map(Number);
+  const i = wanted.findIndex((n, k) => actual[k] !== n);
+  return i < 0 || actual[i] > wanted[i];
 }
 
 export function setGroup(profiles: Profiles, id: string, data: FormData): Profiles {
@@ -546,11 +554,11 @@ export function removeGroup(profiles: Profiles, id: string): Profiles {
   return next;
 }
 
-export function initialAutoUpdate(device?: Profile, platform?: Platform | null) {
-  return supportsSelfUpdate(platform) && (device === undefined || device.auto_update === true);
+export function initialAutoUpdate(device?: Profile) {
+  return device === undefined || device.auto_update === true;
 }
 
-export function deviceFromForm(data: FormData, device?: Profile, platform?: Platform | null): Profile {
+export function deviceFromForm(data: FormData, device?: Profile): Profile {
   const { security_checks: saved, ...rest }: Partial<Profile> = device ?? {};
   // Windows forms have no such field, so an existing value is kept.
   const choice = data.get("security_checks");
@@ -559,7 +567,7 @@ export function deviceFromForm(data: FormData, device?: Profile, platform?: Plat
     ...rest,
     ...(checks === undefined ? {} : { security_checks: checks }),
     mode: data.get("mode") as Mode,
-    auto_update: supportsSelfUpdate(platform) && data.has("auto_update"),
+    auto_update: data.has("auto_update"),
     groups: data.getAll("groups").map(String),
     include: formPackages(data, "include"),
     exclude: formPackages(data, "exclude"),

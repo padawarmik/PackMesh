@@ -224,6 +224,109 @@ pub(super) fn install(version: &str) -> io::Result<()> {
     })
 }
 
+pub(super) fn install_deb(version: &str) -> io::Result<()> {
+    stable(version)?;
+    let work = private_dir(Path::new("/run"))?;
+    upgrade_deb(version, work.path(), PIN, |name, dest, limit| {
+        checked(&mut download(version, name, dest, limit)).map(|_| ())
+    })
+}
+
+/// Replace only packmesh-agent, with a newer release signed by the pinned key.
+fn upgrade_deb(
+    version: &str,
+    work: &Path,
+    pin: &str,
+    fetch: impl Fn(&str, &Path, u64) -> io::Result<()>,
+) -> io::Result<()> {
+    use super::apt_install::apt_get;
+    let query = || {
+        checked(command("/usr/bin/dpkg-query").args([
+            "--show",
+            "--showformat=${Package} ${Version}\\n",
+            "packmesh-agent",
+        ]))
+    };
+    if upgrade(version, &query()?)?.is_none() {
+        return Ok(());
+    }
+    // APT hosts keep no PackMesh keyring. The pin decides which key counts,
+    // so the key itself can come from the release.
+    let home = work.join("gnupg");
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(&home)?;
+    }
+    let key = work.join("packmesh-signing-key.asc");
+    fetch("packmesh-signing-key.asc", &key, 65536)?;
+    checked(gpg(&home).arg("--import").arg(&key))?;
+    let trust = work.join("trust");
+    fs::write(&trust, format!("{pin}:6:\n"))?;
+    checked(gpg(&home).arg("--import-ownertrust").arg(&trust))?;
+    let name = format!("packmesh-agent_{version}-1_amd64.deb");
+    let package = work.join(&name);
+    fetch(&name, &package, 64 << 20)?;
+    fetch(
+        &format!("{name}.sig"),
+        &package.with_added_extension("sig"),
+        65536,
+    )?;
+    verify(&home, pin, &package)?;
+    // The signature does not cover the file name, so an older release could pose as this one.
+    let metadata = checked(
+        command("/usr/bin/dpkg-deb")
+            .args([
+                "--show",
+                "--showformat=${Package} ${Version} ${Architecture}\\n",
+            ])
+            .arg(&package),
+    )?;
+    if metadata != format!("packmesh-agent {version}-1 amd64\n") {
+        return Err(Error::other("package does not match the requested release"));
+    }
+    let transaction = |simulate: bool| {
+        let mut cmd = apt_get(false);
+        // On Ubuntu, needrestart would restart this very service: its binary was just replaced.
+        cmd.env("NEEDRESTART_SUSPEND", "1");
+        if simulate {
+            cmd.arg("--simulate");
+        }
+        // Unattended upgrades can hold the lock for a while.
+        cmd.args([
+            "-o",
+            "DPkg::Lock::Timeout=300",
+            "--no-install-recommends",
+            "install",
+            "--",
+        ])
+        .arg(&package);
+        checked(&mut cmd)
+    };
+    // This permission covers the agent only, never new dependencies.
+    only_agent(&transaction(true)?)?;
+    transaction(false)?;
+    if query()? != format!("packmesh-agent {version}-1\n") {
+        return Err(Error::other("agent upgrade not confirmed"));
+    }
+    Ok(())
+}
+
+fn only_agent(simulation: &str) -> io::Result<()> {
+    let mut actions = simulation
+        .lines()
+        .filter(|line| line.starts_with("Inst ") || line.starts_with("Remv "));
+    if !actions
+        .next()
+        .is_some_and(|line| line.starts_with("Inst packmesh-agent "))
+        || actions.next().is_some()
+    {
+        return Err(Error::other(
+            "agent upgrade would change other packages; upgrade the system first",
+        ));
+    }
+    Ok(())
+}
+
 struct System<'a> {
     root: &'a Path,
     home: &'a Path,

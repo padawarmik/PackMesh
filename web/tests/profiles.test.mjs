@@ -15,31 +15,29 @@ test("profile labels, reports, validation and warnings switch language without c
   assert.equal(policy.results.running, "In progress");
   assert.equal(policy.connectionLabels.never, "No report");
   assert.match(policy.flatpakStatus.failed, /installation failed/);
-  assert.match(policy.agentReport({ platform: "ubuntu" }), /update manually/);
+  assert.match(policy.agentReport({ platform: "ubuntu" }), /cannot update itself/);
   assert.throws(() => validate({ ...profiles, groups: {} }), /unknown group.*base/);
   assert.throws(() => policy.bulkEdit(profiles, [], "", "", false), /Select devices/);
   const warning = policy.autoWarning({ groups: {}, devices: { Reczny: { groups: [], mode: "auto", auto_update: true } } });
   assert.match(warning, /Automatic mode: Reczny/);
   assert.match(warning, /Automatic agent updates: Reczny/);
   assert.match(warning, /Publish profiles\?/);
+  assert.doesNotMatch(warning, /Older agents/);
+  const auto = { groups: {}, devices: { box: { groups: [], mode: "auto" } } };
+  const reported = agent_version => policy.autoWarning(auto, [{ name: "box", platform: "arch", last_seen: 1, agent_version }]);
+  assert.match(reported(null), /Older agents/);
+  assert.doesNotMatch(reported("0.15.0"), /Older agents/);
 });
-test("only new non-APT device forms start with agent updates checked", () => {
-  for (const platform of [undefined, null, "arch"]) {
-    assert.equal(policy.initialAutoUpdate(undefined, platform), true);
-    assert.equal(policy.initialAutoUpdate({ groups: [] }, platform), false);
-    for (const auto_update of [true, false])
-      assert.equal(policy.initialAutoUpdate({ groups: [], auto_update }, platform), auto_update);
-  }
+test("only new device forms start with agent updates checked", () => {
+  assert.equal(policy.initialAutoUpdate(undefined), true);
+  assert.equal(policy.initialAutoUpdate({ groups: [] }), false);
+  for (const auto_update of [true, false])
+    assert.equal(policy.initialAutoUpdate({ groups: [], auto_update }), auto_update);
   const data = new FormData();
   data.set("mode", "read_only");
   assert.equal(policy.deviceFromForm(data).auto_update, false, "new device can opt out");
   data.set("auto_update", "on");
   assert.equal(policy.deviceFromForm(data).auto_update, true);
-  for (const platform of ["debian", "ubuntu"]) {
-    assert.equal(policy.initialAutoUpdate(undefined, platform), false);
-    assert.equal(policy.initialAutoUpdate({ groups: [], auto_update: true }, platform), false);
-    assert.equal(policy.deviceFromForm(data, undefined, platform).auto_update, false);
-  }
 });
 test("JSON import validates independent agent updates and bulk edits preserve them", () => {
   const profile = (auto_update) => ({ groups: {}, devices: { box: { groups: [], mode: "read_only", auto_update } } });
@@ -238,12 +236,13 @@ test("APT warnings describe only applicable automation", () => {
   for (const platform of ["debian", "ubuntu"]) {
     const warning = policy.autoWarning(data, [{ name: "box", platform }]);
     assert.match(warning, /APT/);
-    assert.doesNotMatch(warning, /core|pacman|canary/);
+    assert.doesNotMatch(warning, /core|pacman/);
   }
 });
-test("APT agent reports distinguish manual updates from protocol blocks", () => {
-  const box = { platform: "debian", agent_version: "1.0.0" };
-  assert.match(policy.agentReport(box), /ręcznie/);
+test("APT agents before 0.16.0 need one manual update", () => {
+  const box = { platform: "debian", agent_version: "0.16.0" };
+  assert.match(policy.agentReport({ ...box, agent_version: "0.15.9" }), /nie aktualizuje się sama/);
+  assert.doesNotMatch(policy.agentReport(box), /nie aktualizuje się sama/);
   assert.match(policy.agentReport({ ...box, update_status: "blocked" }), /zablokowane/);
 });
 test("APT architecture suffixes are restricted and never treated as source prefixes", () => {
@@ -258,7 +257,7 @@ test("native APT suffix matches inventory and exclusions", () => {
   assert.deepEqual([...policy.managed(p, "pc", "debian")].sort(), ["libc6", "libc6:i386"]);
 });
 
-test("profile forms localize on render and check updates only for new non-APT devices", async ctx => {
+test("profile forms localize on render and check updates only for new devices", async ctx => {
   const server = await createServer({
     root: new URL("../", import.meta.url).pathname,
     server: { middlewareMode: true, hmr: false, watch: null },
@@ -280,7 +279,8 @@ test("profile forms localize on render and check updates only for new non-APT de
   const checked = /<input(?=[^>]*name="auto_update")(?=[^>]*checked)/;
   assert.match(form, checked);
   assert.doesNotMatch(render({ ...panel, name: "desktop" }), checked);
-  assert.doesNotMatch(render(panel, { platform: "debian" }), /auto_update/);
+  assert.match(render(panel, { platform: "debian", agent_version: "0.15.0" }), /auto_update.*0\.16\.0 or later/);
+  assert.doesNotMatch(render(panel, { platform: "debian", agent_version: "0.16.0" }), /0\.16\.0 or later/);
   assert.match(render({ kind: "group" }), /Group template/);
   assert.match(render({ kind: "json" }), /JSON editor/);
   assert.match(render(null, null, BulkForm), /Edit multiple devices/);

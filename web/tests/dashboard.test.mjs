@@ -24,9 +24,27 @@ test("platform-specific profile previews, JSON help and rollout controls", async
   const report = { name: "box", platform: "debian" };
   const form = render(ProfileForm, { panel, profiles, report });
   assert.match(form, /Plan pakietów .*firefox-esr/);
-  assert.doesNotMatch(form, /auto_update|core i extra/);
+  assert.doesNotMatch(form, /core i extra/);
   assert.match(render(ProfileForm, { panel, profiles }), /auto_update/);
   assert.match(render(ProfileForm, { panel: { kind: "json" }, profiles: { ...profiles, mappings: undefined } }), /mappings.*firefox-esr/s);
+  const { schedulePeriod, groupWindow } = await server.ssrLoadModule("/src/Rollouts.tsx");
+  const hours = ({ starts, ends }) => (ends - starts) / 3600;
+  assert.equal(schedulePeriod("2027-01-10", "02:00", "04:00").starts, new Date(2027, 0, 10, 2).getTime() / 1000);
+  assert.equal(hours(schedulePeriod("2027-01-10", "02:00", "04:00")), 2);
+  assert.equal(hours(schedulePeriod("2027-01-10", "23:00", "01:00")), 2, "ends on the next day");
+  const zone = process.env.TZ;
+  process.env.TZ = "Europe/Warsaw";
+  try {
+    assert.equal(hours(schedulePeriod("2027-03-28", "02:30", "03:15")), -0.25, "a skipped hour is rejected, not moved to the next day");
+    assert.equal(hours(schedulePeriod("2027-03-28", "01:00", "04:00")), 2);
+    assert.equal(hours(schedulePeriod("2027-10-30", "23:00", "04:00")), 6);
+  } finally {
+    if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+  }
+  const open = [{ name: "a", next_window: [10, 30] }, { name: "b", next_window: [20, 40] }, { name: "free" }, { name: "c", next_window: [50, 60] }];
+  assert.deepEqual(groupWindow(open, ["a", "b", "free"]), { starts: 20, ends: 30 });
+  assert.equal(groupWindow(open, ["a", "c"]), undefined);
+  assert.equal(groupWindow(open, ["free"]), undefined);
   const rollout = render(Rollouts, { fleet: { admin: true, devices: [report], profiles } });
   assert.match(rollout, /APT/);
   assert.doesNotMatch(rollout, /pacman/);

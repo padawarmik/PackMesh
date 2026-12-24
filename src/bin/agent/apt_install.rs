@@ -30,7 +30,7 @@ pub(crate) fn apt_upgrade() -> Vec<Command> {
     vec![refresh, upgrade]
 }
 
-fn apt_get(manual: bool) -> Command {
+pub(super) fn apt_get(manual: bool) -> Command {
     let mut cmd = if manual {
         let mut sudo = command("/usr/bin/sudo");
         sudo.args(["--", "/usr/bin/apt-get"])
