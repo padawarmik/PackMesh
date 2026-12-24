@@ -277,7 +277,16 @@ impl Read for Pipe {
                 Err(e)
             }
             Ok(0) => {
-                note("the client closed the connection or sent an empty request");
+                // Right after the connection an empty read can also mean "nothing yet".
+                let pipe = self.0.as_raw_handle();
+                // SAFETY: the handle is valid and every output pointer may be null.
+                let open = unsafe {
+                    PeekNamedPipe(pipe, null_mut(), 0, null_mut(), null_mut(), null_mut())
+                } != 0;
+                if open {
+                    return Err(io::ErrorKind::WouldBlock.into());
+                }
+                note("the client closed the connection");
                 Ok(0)
             }
             other => other,
