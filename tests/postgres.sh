@@ -43,6 +43,7 @@ docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -c '
     GRANT SELECT, INSERT ON package_changes TO packmesh;
     GRANT SELECT, INSERT, UPDATE, DELETE ON mcp_tokens TO packmesh;
     GRANT SELECT, INSERT, UPDATE, DELETE ON agent_problems TO packmesh;
+    GRANT SELECT, INSERT, DELETE ON notifications TO packmesh;
     GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO packmesh;
     GRANT SELECT, INSERT, UPDATE, DELETE ON device_access TO packmesh;' >/dev/null
 export DATABASE_URL="postgresql://packmesh@localhost/postgres?host=$work/socket&sslmode=disable"
@@ -64,6 +65,11 @@ for _ in {1..100}; do
     sleep 0.1
 done
 read -r PACKMESH_OIDC_ISSUER <"$work/issuer"
+# tests/fleet.py listens here later. Until then messages must wait, not get lost.
+NTFY_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+export NTFY_PORT PACKMESH_NTFY_URL="http://127.0.0.1:$NTFY_PORT/fleet" PACKMESH_NTFY_INTERVAL=1
+export PACKMESH_NTFY_TOKEN
+PACKMESH_NTFY_TOKEN=$(openssl rand -hex 16)
 export PACKMESH_ROLLOUT_SIGNING_KEY
 PACKMESH_ROLLOUT_SIGNING_KEY=$(openssl rand -hex 32)
 "$server" serve "$port" >"$work/address" &

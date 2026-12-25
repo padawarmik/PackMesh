@@ -15,6 +15,7 @@ import "./style.css";
 
 import {
   ArrowLeft,
+  Bell,
   Bot,
   ShieldCheck,
   LayoutDashboard,
@@ -44,6 +45,7 @@ const Security = lazy(async () => ({ default: (await import("./Security")).Secur
 const Inventory = lazy(async () => ({ default: (await import("./Inventory")).Inventory }));
 const Changes = lazy(async () => ({ default: (await import("./Changes")).Changes }));
 const Problems = lazy(async () => ({ default: (await import("./Problems")).Problems }));
+const Notifications = lazy(async () => ({ default: (await import("./Notifications")).Notifications }));
 const Packages = lazy(async () => ({ default: (await import("./Packages")).Packages }));
 const Rollouts = lazy(async () => ({ default: (await import("./Rollouts")).Rollouts }));
 const McpAccess = lazy(async () => ({ default: (await import("./McpAccess")).McpAccess }));
@@ -61,6 +63,7 @@ type Panel =
   | { kind: "code"; name: string; code: string }
   | { kind: "json" }
   | { kind: "mcp" }
+  | { kind: "notifications" }
   | { kind: "bulk" };
 function message(e: unknown) {
   return e instanceof Error
@@ -592,6 +595,16 @@ function Dashboard({
             )}
             {admin && (
               <button
+                title={t("Powiadomienia (ntfy)", "Notifications (ntfy)")}
+                aria-label={t("Powiadomienia (ntfy)", "Notifications (ntfy)")}
+                disabled={busy}
+                onClick={() => open({ kind: "notifications" })}
+              >
+                <Bell />
+              </button>
+            )}
+            {admin && (
+              <button
                 title={t("Edytor JSON", "JSON editor")}
                 aria-label={t("Edytor JSON", "JSON editor")}
                 disabled={busy}
@@ -943,6 +956,7 @@ function Dashboard({
         >
           <fieldset disabled={busy}><Lazy>
             {admin && panel.kind === "mcp" && <McpAccess client={client} />}
+            {admin && panel.kind === "notifications" && <Notifications enabled={fleet.notifications} client={client} />}
             {admin && panel.kind === "bulk" && (
               <BulkForm profiles={profiles} publish={publish} reports={devices} />
             )}

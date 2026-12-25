@@ -114,6 +114,8 @@ export type Fleet = {
   // Matches the id of the change notification this state already includes.
   change?: number;
   server_version: string;
+  /** The server has an ntfy topic. Absent before server 0.19.0. */
+  notifications?: boolean;
   rollout_key?: string | null;
   user: string;
   // Display name from the identity provider, if it sends one.

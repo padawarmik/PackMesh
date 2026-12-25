@@ -81,7 +81,8 @@ grant the runtime role SELECT and INSERT on `package_changes` and USAGE on its
 identity sequence. AI agent access needs migration 0022 and its
 [grants](mcp.md#security); `/healthz` fails without them.
 Agent problems (0.18.0) need migration 0023 and SELECT, INSERT, UPDATE and DELETE
-on `agent_problems`.
+on `agent_problems`. [Notifications](notifications.md) (0.19.0) need migration
+0024 and SELECT, INSERT and DELETE on `notifications`, even when they are off.
 
 Upgrade the server before agents. Run migration 0009; if runtime and migration
 roles differ, grant the runtime role SELECT, INSERT and UPDATE on `operations`

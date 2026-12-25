@@ -1,0 +1,389 @@
+//! Push notifications through ntfy. Each check compares what is wrong now with what was
+//! already sent, so an outage of ntfy or a restart neither loses nor repeats a message.
+use super::*;
+use reqwest::Url;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
+
+const MAX_ITEMS: usize = 10;
+/// ntfy turns messages over 4096 bytes into attachments.
+const MAX_MESSAGE: usize = 3500;
+
+pub(super) struct Ntfy {
+    server: Url,
+    topic: String,
+    token: Option<String>,
+    dashboard: String,
+    interval: Duration,
+    http: reqwest::Client,
+}
+
+/// Kind, device and item, as stored.
+type Alert = (String, String, String);
+
+fn setting(name: &str) -> Option<String> {
+    env::var(name).ok().filter(|value| !value.trim().is_empty())
+}
+
+/// The topic can work like a password, so errors never quote the URL.
+fn target(url: &str) -> Option<(Url, String)> {
+    let mut server = Url::parse(url.trim()).ok()?;
+    let topic = server.path().strip_prefix('/')?.to_owned();
+    if !matches!(server.scheme(), "http" | "https")
+        || !server.username().is_empty()
+        || server.password().is_some()
+        || server.query().is_some()
+        || server.fragment().is_some()
+        || !(1..=64).contains(&topic.len())
+        || !topic
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
+    {
+        return None;
+    }
+    server.set_path("/");
+    Some((server, topic))
+}
+
+impl Ntfy {
+    pub(super) fn load() -> crate::Result<Option<Self>> {
+        let Some(url) = setting("PACKMESH_NTFY_URL") else {
+            return Ok(None);
+        };
+        let (server, topic) = target(&url).ok_or(
+            "invalid PACKMESH_NTFY_URL: expected a server and a topic, like https://ntfy.sh/topic",
+        )?;
+        let interval = match setting("PACKMESH_NTFY_INTERVAL") {
+            Some(value) => value
+                .parse()
+                .ok()
+                .filter(|seconds| (1..=3600).contains(seconds))
+                .ok_or("invalid PACKMESH_NTFY_INTERVAL: expected 1 to 3600 seconds")?,
+            None => 60,
+        };
+        Ok(Some(Self {
+            server,
+            topic,
+            token: setting("PACKMESH_NTFY_TOKEN").map(|token| token.trim().into()),
+            dashboard: setting("PACKMESH_PUBLIC_URL").unwrap_or_default(),
+            interval: Duration::from_secs(interval),
+            http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(10))
+                .build()?,
+        }))
+    }
+
+    async fn send(&self, message: &Message) -> reqwest::Result<()> {
+        let mut request = self.http.post(self.server.clone()).json(&json!({
+            "topic": self.topic,
+            "title": message.title,
+            "message": message.text,
+            "priority": message.priority,
+            "tags": [message.tag],
+            "click": format!("{}/{}", self.dashboard, message.page),
+        }));
+        if let Some(token) = &self.token {
+            request = request.bearer_auth(token);
+        }
+        let reply = request.send().await.map_err(reqwest::Error::without_url)?;
+        // Redirects are not followed, so they also mean that nothing was sent.
+        if reply.status().is_redirection() {
+            eprintln!("ntfy answered with a redirect; check PACKMESH_NTFY_URL");
+        }
+        reply
+            .error_for_status()
+            .map(drop)
+            .map_err(reqwest::Error::without_url)
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct Message {
+    title: String,
+    text: String,
+    priority: u8,
+    tag: &'static str,
+    page: String,
+}
+
+fn list(items: &[&str]) -> String {
+    let mut text = items
+        .iter()
+        .take(MAX_ITEMS)
+        .map(|item| item.chars().take(200).collect())
+        .collect::<Vec<String>>()
+        .join("\n");
+    let mut end = text.len().min(MAX_MESSAGE);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    if items.len() > MAX_ITEMS {
+        text += &format!("\n+{} more", items.len() - MAX_ITEMS);
+    }
+    text
+}
+
+fn raised(kind: &str, device: &str, items: &[&str]) -> Message {
+    let page = format!("#device/{device}");
+    let (title, text, priority, page) = match kind {
+        "offline" => (
+            format!("{device} stopped reporting"),
+            "No report within the expected time. The device may be off, or its agent may not work."
+                .into(),
+            3,
+            page,
+        ),
+        "problem" => (
+            format!("{device}: agent problems"),
+            list(items),
+            3,
+            page + "/problems",
+        ),
+        "critical" => (
+            format!("{device}: critical vulnerabilities"),
+            list(items),
+            4,
+            format!("#security/{device}"),
+        ),
+        "agent" => (
+            format!("Agent update stopped on {device}"),
+            format!(
+                "The first device did not confirm agent {}. Other devices of this kind wait for it.",
+                items.join(", ")
+            ),
+            4,
+            page,
+        ),
+        _ => (
+            format!("System upgrade failed on {device}"),
+            format!(
+                "Rollout #{}. Devices that have not started are skipped.",
+                items.join(", #")
+            ),
+            4,
+            page,
+        ),
+    };
+    Message {
+        title,
+        text,
+        priority,
+        tag: "warning",
+        page,
+    }
+}
+
+/// Only for conditions whose end is news. The others simply disappear.
+fn cleared(kind: &str, device: &str) -> Option<Message> {
+    let (title, text) = match kind {
+        "offline" => (
+            format!("{device} reports again"),
+            "The device is back online.",
+        ),
+        "problem" => (
+            format!("{device}: problems resolved"),
+            "The latest report has no recurring problems.",
+        ),
+        _ => return None,
+    };
+    Some(Message {
+        title,
+        text: text.into(),
+        priority: 2,
+        tag: "white_check_mark",
+        page: format!("#device/{device}"),
+    })
+}
+
+/// Items by kind and device that are in `these` but not in `those`.
+fn difference<'a>(
+    these: &'a BTreeSet<Alert>,
+    those: &'a BTreeSet<Alert>,
+) -> BTreeMap<(&'a str, &'a str), Vec<&'a str>> {
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    for (kind, device, item) in these.difference(those) {
+        groups
+            .entry((kind.as_str(), device.as_str()))
+            .or_default()
+            .push(item.as_str());
+    }
+    groups
+}
+
+/// Everything that is wrong now. A problem counts from its second occurrence: one failed
+/// download is not worth a message. Servers are expected to run all the time.
+async fn active(pool: &PgPool) -> sqlx::Result<BTreeSet<Alert>> {
+    let rows: Vec<Alert> = sqlx::query_as(
+        "WITH paired AS (SELECT * FROM device_access WHERE token_hash IS NOT NULL),
+         servers AS (
+            SELECT d.key AS name FROM (SELECT profiles FROM profile_revisions ORDER BY revision DESC LIMIT 1) p,
+                jsonb_each(p.profiles->'devices') d WHERE d.value->'groups' ? 'server')
+         SELECT 'offline', name, '' FROM paired
+            WHERE last_seen < now() - CASE WHEN name IN (SELECT name FROM servers)
+                THEN interval '1 hour' ELSE interval '1 day' END
+         UNION SELECT 'problem', p.device, p.summary FROM agent_problems p JOIN paired a ON a.name=p.device
+            WHERE p.count > 1 AND (a.last_seen IS NULL OR p.last_at >= a.last_seen)
+         UNION SELECT 'critical', a.name, concat(v->>'cve', ' (', item->>'name', ')') FROM paired a,
+            jsonb_array_elements(CASE jsonb_typeof(a.inventory) WHEN 'array' THEN a.inventory ELSE '[]' END) item,
+            jsonb_array_elements(CASE jsonb_typeof(item->'advisories') WHEN 'array' THEN item->'advisories' ELSE '[]' END) v
+            WHERE v->>'severity'='Critical'
+         UNION SELECT 'critical', a.name, v->>'name' FROM paired a,
+            jsonb_array_elements(CASE jsonb_typeof(a.system_info->'security'->'patches')
+                WHEN 'array' THEN a.system_info->'security'->'patches' ELSE '[]' END) v
+            WHERE v->>'severity'='Critical'
+         UNION SELECT 'agent', device, canary_version FROM operations
+            WHERE split_part(canary_version,'/',1)=$1 AND result<>'confirmed'
+                AND (result NOT IN ('selected','offered') OR requested_at < now()-interval '1 day')
+         UNION SELECT 'rollout', name, rollout::text FROM rollout_targets
+            WHERE state='failed' AND ends > extract(epoch FROM now())-86400",
+    )
+    .bind(updates::TARGET)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+async fn check(pool: &PgPool, ntfy: &Ntfy, settled: bool) -> sqlx::Result<()> {
+    let known: BTreeSet<Alert> = sqlx::query_as("SELECT kind, device, item FROM notifications")
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .collect();
+    let active = active(pool).await?;
+    let paired: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM device_access WHERE token_hash IS NOT NULL")
+            .fetch_all(pool)
+            .await?;
+    for ((kind, device), items) in difference(&active, &known) {
+        // After an outage of this server every device looks silent. Let them report first.
+        if kind == "offline" && !settled {
+            continue;
+        }
+        match ntfy.send(&raised(kind, device, &items)).await {
+            Ok(()) => {}
+            Err(e) => {
+                eprintln!("could not send a notification: {e}");
+                // A rejected message must not hold back the others.
+                if e.status().is_some() {
+                    continue;
+                }
+                return Ok(());
+            }
+        }
+        sqlx::query(
+            "INSERT INTO notifications(kind,device,item) SELECT $1,$2,unnest($3::text[]) ON CONFLICT DO NOTHING",
+        )
+        .bind(kind)
+        .bind(device)
+        .bind(&items)
+        .execute(pool)
+        .await?;
+    }
+    for ((kind, device), items) in difference(&known, &active) {
+        let remains = active.iter().any(|(k, d, _)| k == kind && d == device);
+        if !remains
+            && paired.iter().any(|name| name == device)
+            && let Some(message) = cleared(kind, device)
+            && let Err(e) = ntfy.send(&message).await
+        {
+            eprintln!("could not send a notification: {e}");
+            if e.status().is_some() {
+                continue;
+            }
+            return Ok(());
+        }
+        sqlx::query("DELETE FROM notifications WHERE kind=$1 AND device=$2 AND item=ANY($3)")
+            .bind(kind)
+            .bind(device)
+            .bind(&items)
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn run(pool: PgPool, ntfy: Arc<Ntfy>) {
+    let start = Instant::now();
+    loop {
+        // Twice the time between reports with the default interval.
+        let settled = start.elapsed() >= ntfy.interval * 30;
+        if let Err(e) = check(&pool, &ntfy, settled).await {
+            db(e);
+        }
+        tokio::time::sleep(ntfy.interval).await;
+    }
+}
+
+pub(super) async fn test(
+    State(f): State<Fleet>,
+    axum::Extension(user): axum::Extension<oidc::User>,
+) -> Api<Status> {
+    let ntfy = f.ntfy.as_ref().ok_or(Status::NOT_FOUND)?;
+    let message = Message {
+        title: "PackMesh test".into(),
+        text: format!(
+            "Notifications work. Sent by {}.",
+            user.name.as_deref().unwrap_or(&user.subject)
+        ),
+        priority: 3,
+        tag: "bell",
+        page: String::new(),
+    };
+    ntfy.send(&message).await.map_err(|e| {
+        eprintln!("could not send a test notification: {e}");
+        Status::BAD_GATEWAY
+    })?;
+    Ok(Status::NO_CONTENT)
+}
+
+#[test]
+fn targets_need_a_server_and_one_topic() {
+    let (server, topic) = target("https://ntfy.example:8443/pack_mesh-1\n").unwrap();
+    assert_eq!(
+        (server.as_str(), topic.as_str()),
+        ("https://ntfy.example:8443/", "pack_mesh-1")
+    );
+    assert!(target("http://ntfy-main.ntfy:8080/packmesh").is_some());
+    for bad in [
+        "",
+        "ntfy.sh/topic",
+        "https://ntfy.sh",
+        "https://ntfy.sh/",
+        "https://ntfy.sh/a/b",
+        "https://ntfy.sh/a%20b",
+        "https://ntfy.sh/topic?auth=x",
+        "https://user:password@ntfy.sh/topic",
+        "ftp://ntfy.sh/topic",
+    ] {
+        assert!(target(bad).is_none(), "{bad}");
+    }
+}
+
+#[test]
+fn messages_group_new_items_and_stay_small() {
+    let set = |rows: &[(&str, &str, &str)]| -> BTreeSet<Alert> {
+        rows.iter()
+            .map(|(k, d, i)| (k.to_string(), d.to_string(), i.to_string()))
+            .collect()
+    };
+    let known = set(&[("problem", "a", "old"), ("offline", "b", "")]);
+    let now = set(&[
+        ("problem", "a", "old"),
+        ("problem", "a", "x"),
+        ("problem", "a", "y"),
+    ]);
+    assert_eq!(
+        difference(&now, &known),
+        BTreeMap::from([(("problem", "a"), vec!["x", "y"])])
+    );
+    assert_eq!(
+        difference(&known, &now),
+        BTreeMap::from([(("offline", "b"), vec![""])])
+    );
+    let long = "ż".repeat(300);
+    let text = raised("problem", "a", &[long.as_str(); 12]).text;
+    assert!(text.len() <= MAX_MESSAGE + 20 && text.ends_with("\n+2 more"));
+    assert!(cleared("critical", "a").is_none());
+}

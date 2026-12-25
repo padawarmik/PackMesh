@@ -2,6 +2,7 @@ mod catalog;
 mod changes;
 mod maintenance;
 mod mcp;
+mod notify;
 mod oidc;
 mod operations;
 mod problems;
@@ -66,6 +67,7 @@ struct Fleet {
     rollout_key: Option<Arc<ed25519_dalek::SigningKey>>,
     pool: PgPool,
     auth: Arc<oidc::Auth>,
+    ntfy: Option<Arc<notify::Ntfy>>,
     /// Number of the latest change. Clients skip notifications they already have.
     changes: tokio::sync::watch::Sender<u64>,
 }
@@ -290,7 +292,7 @@ async fn state(
         summaries.push(device);
     }
     Ok(Json(
-        json!({"server_version":env!("CARGO_PKG_VERSION"),"change":change,"revision":revision,"profiles":profiles,"devices":summaries,"history":history,"operations":operations,"user":user.subject,"user_name":user.name,"admin":user.admin,"rollout_key":f.rollout_public_key()}),
+        json!({"server_version":env!("CARGO_PKG_VERSION"),"change":change,"revision":revision,"profiles":profiles,"devices":summaries,"history":history,"operations":operations,"user":user.subject,"user_name":user.name,"admin":user.admin,"notifications":f.ntfy.is_some(),"rollout_key":f.rollout_public_key()}),
     ))
 }
 
@@ -832,7 +834,7 @@ async fn report(
     Ok(Status::NO_CONTENT)
 }
 async fn health(State(f): State<Fleet>) -> Api<Status> {
-    sqlx::query("SELECT device_access.platform, device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, device_access.removal_supported, device_access.installs, rollout_targets.wake_sent, operations.canary_version, operations.removal, operations.removal_revision, package_changes.new_version, mcp_tokens.last_used, agent_problems.last_at FROM device_access, profile_revisions, operations, rollout_targets, package_changes, mcp_tokens, agent_problems LIMIT 0")
+    sqlx::query("SELECT device_access.platform, device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, device_access.removal_supported, device_access.installs, rollout_targets.wake_sent, operations.canary_version, operations.removal, operations.removal_revision, package_changes.new_version, mcp_tokens.last_used, agent_problems.last_at, notifications.sent_at FROM device_access, profile_revisions, operations, rollout_targets, package_changes, mcp_tokens, agent_problems, notifications LIMIT 0")
         .execute(&f.pool)
         .await
         .map_err(|e| db(e))?;
@@ -875,6 +877,7 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         )
         .0,
         auth: Arc::new(oidc::Auth::load(bind)?),
+        ntfy: notify::Ntfy::load()?.map(Arc::new),
     };
     let metrics_port = env::var("PACKMESH_METRICS_PORT")
         .unwrap_or_else(|_| "9090".into())
@@ -884,6 +887,9 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .with_state(fleet.pool.clone());
     let listener = tokio::net::TcpListener::bind((bind, metrics_port)).await?;
     tokio::spawn(operations::sweep(fleet.clone()));
+    if let Some(ntfy) = &fleet.ntfy {
+        tokio::spawn(notify::run(fleet.pool.clone(), ntfy.clone()));
+    }
     let admin = Router::new()
         .route(
             "/v1/admin/rollouts",
@@ -906,6 +912,7 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .route("/v1/admin/devices/{name}", delete(revoke))
         .route("/v1/admin/mcp-tokens", get(mcp::tokens).post(mcp::create))
         .route("/v1/admin/mcp-tokens/{id}", delete(mcp::revoke))
+        .route("/v1/admin/notifications/test", post(notify::test))
         .route("/auth/logout", post(oidc::logout))
         .route_layer(axum::middleware::from_fn_with_state(
             fleet.clone(),
