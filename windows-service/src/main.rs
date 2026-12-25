@@ -11,6 +11,9 @@ fn acl(sid: &str) -> String {
 }
 
 const MAX_REQUEST: usize = 540;
+/// The whole response must fit into the pipe buffer: the service never waits for a client.
+const MAX_REPLY: usize = 16384;
+const MAX_OUTPUT: usize = 8192;
 const IMPORT: &str = r"$ErrorActionPreference = 'Stop'
 $PSModuleAutoLoadingPreference = 'None'
 $root = 'C:\Program Files\WindowsPowerShell\Modules\Microsoft.WinGet.Client'
@@ -380,8 +383,8 @@ fn reply(
     reader: &mut impl std::io::Read,
     policy: &Policy,
     expired: impl Fn() -> bool,
-    execute: impl FnOnce(Request<'_>) -> bool,
-) -> &'static [u8] {
+    execute: impl FnOnce(Request<'_>) -> Result<(), String>,
+) -> Vec<u8> {
     let mut buf = [0; MAX_REQUEST];
     let mut used = 0;
     while used < buf.len() && !expired() {
@@ -396,13 +399,51 @@ fn reply(
         };
         used += n;
         if buf[..used].contains(&b'\n') {
-            if !expired() && policy.authorize(&buf[..used]).is_some_and(execute) {
-                return b"OK\n";
+            if expired() {
+                break;
             }
-            break;
+            return match policy.authorize(&buf[..used]).map(execute) {
+                Some(Ok(())) => b"OK\n".into(),
+                Some(Err(reason)) => refusal(&reason),
+                None => refusal("not a valid request, or not allowed on this computer"),
+            };
         }
     }
-    b"ERROR\n"
+    refusal("incomplete request")
+}
+
+/// Older agents stop at the first line. The zero byte marks the end for newer ones.
+fn refusal(reason: &str) -> Vec<u8> {
+    let mut reply = format!("ERROR\n{}", reason.replace('\0', ""));
+    let mut end = reply.len().min(MAX_REPLY - 1);
+    while !reply.is_char_boundary(end) {
+        end -= 1;
+    }
+    reply.truncate(end);
+    reply.push('\0');
+    reply.into()
+}
+
+/// The end of a program's output, without blank lines and overwritten progress.
+fn tail(output: &[u8]) -> String {
+    let text = String::from_utf8_lossy(output);
+    let lines: Vec<_> = text
+        .split('\n')
+        .filter_map(|line| line.trim_end().rsplit('\r').next())
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let text = lines.join("\n");
+    let mut start = text.len().saturating_sub(MAX_OUTPUT);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    if start == 0 {
+        return text;
+    }
+    // Half a line could hide the start of a URL whose password the server must remove.
+    text[start..]
+        .split_once('\n')
+        .map_or(String::new(), |(_, rest)| rest.into())
 }
 
 fn trusted_writer(sid: &str) -> bool {
@@ -539,23 +580,43 @@ mod tests {
     fn exchange_contract() {
         let policy =
             Policy::parse(br#"{"sid":"S-1-5-21-1-2-3-1001","packages":["choco:app"]}"#).unwrap();
-        let run = |mut data: &[u8], ok| reply(&mut data, &policy, || false, |_| ok);
+        let run = |mut data: &[u8], ok: bool| {
+            reply(
+                &mut data,
+                &policy,
+                || false,
+                |_| ok.then_some(()).ok_or("exit code 1\nżółw".into()),
+            )
+        };
         assert_eq!(run(b"choco:app\n", true), b"OK\n");
         for bad in [b"choco:app".as_slice(), b"choco:all\n", &[b'x'; 265]] {
-            assert_eq!(run(bad, true), b"ERROR\n");
+            let reply = run(bad, true);
+            assert!(reply.starts_with(b"ERROR\n") && reply.ends_with(b"\0"));
         }
-        assert_eq!(run(b"choco:app\n", false), b"ERROR\n");
-        let mut chunks = std::io::Read::chain(b"choco:".as_slice(), b"app\n".as_slice());
-        assert_eq!(reply(&mut chunks, &policy, || false, |_| true), b"OK\n");
         assert_eq!(
-            reply(
-                &mut b"choco:app\n".as_slice(),
-                &policy,
-                || true,
-                |_| panic!()
-            ),
-            b"ERROR\n"
+            run(b"choco:app\n", false),
+            "ERROR\nexit code 1\nżółw\0".as_bytes()
         );
+        let long = refusal(&"ż".repeat(MAX_REPLY));
+        assert!(long.len() <= MAX_REPLY && std::str::from_utf8(&long).is_ok());
+        let mut chunks = std::io::Read::chain(b"choco:".as_slice(), b"app\n".as_slice());
+        assert_eq!(reply(&mut chunks, &policy, || false, |_| Ok(())), b"OK\n");
+        assert!(reply(
+            &mut b"choco:app\n".as_slice(),
+            &policy,
+            || true,
+            |_| panic!()
+        )
+        .starts_with(b"ERROR\n"));
+    }
+    #[test]
+    fn output_keeps_the_end_without_progress() {
+        assert_eq!(
+            tail(b" 1%\r 99%\r100%\r\n\r\n  \nfailed\r\n"),
+            "100%\nfailed"
+        );
+        let long = tail(format!("{}cut\nżend\n", "ż".repeat(MAX_OUTPUT)).as_bytes());
+        assert_eq!(long, "żend", "a cut line is left out");
     }
     #[test]
     fn agent_update_accepts_only_newer_releases() {
@@ -671,7 +732,10 @@ mod tests {
                 &mut line.as_bytes(),
                 &policy,
                 || false,
-                |req| req.removal_version == Some(version.as_str())
+                |req| {
+                    assert_eq!(req.removal_version, Some(version.as_str()));
+                    Ok(())
+                }
             ),
             b"OK\n"
         );
@@ -711,10 +775,8 @@ mod tests {
             "remove choco:vlc  1\n",
             "remove choco:vlc 1\nchoco:vlc\n",
         ] {
-            assert_eq!(
-                reply(&mut bad.as_bytes(), &policy, || false, |_| panic!()),
-                b"ERROR\n"
-            );
+            let reply = reply(&mut bad.as_bytes(), &policy, || false, |_| panic!());
+            assert!(reply.starts_with(b"ERROR\n"), "{bad}");
         }
         assert!(policy.authorize(b"remove choco:vlc \xff\n").is_none());
     }

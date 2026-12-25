@@ -304,11 +304,14 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
     if !run.reported
         && let Some(id) = run.id
     {
-        // Never forward arbitrary command output, paths or HTTP errors to history.
+        // History gets a fixed reason. Only administrators can read the problems.
+        if let Err(error) = &outcome {
+            run.problems.insert(0, error.to_string());
+        }
         let _ = client
             .post(format!("{endpoint}/failure"))
             .bearer_auth(&token)
-            .json(&json!({"operation_id":id,"reason":if run.apply_failed {"apply_failed"} else {run.failure}}))
+            .json(&json!({"operation_id":id,"reason":if run.apply_failed {"apply_failed"} else {run.failure},"problems":run.problems}))
             .send()
             .await;
     }
@@ -339,6 +342,8 @@ struct Run {
     apply_failed: bool,
     reported: bool,
     failure: &'static str,
+    /// A summary line each, then optional output.
+    problems: Vec<String>,
 }
 
 async fn sync(
@@ -398,6 +403,7 @@ async fn sync(
         );
     }
     let mut flatpak_status = None;
+    let mut requested = Packages::new();
     let mut result = if let Some(target) = &run.removal {
         if automatic && run.id.is_some_and(|id| id > 0) {
             let rows = inventory::read(plan.platform.is_apt(), Some(target))?;
@@ -417,6 +423,15 @@ async fn sync(
             Ok(status) => *status,
             Err(_) => Some("failed"),
         };
+        for error in [native.as_ref().err(), apps.as_ref().err()]
+            .into_iter()
+            .flatten()
+        {
+            run.problems.push(error.to_string());
+        }
+        if native.is_ok() {
+            requested = native_targets;
+        }
         native.and(apps.map(|_| ()))
     } else {
         Ok(())
@@ -447,6 +462,14 @@ async fn sync(
     }
     if apply || automatic {
         scan = scan_packages(&plan.packages, None)?;
+        // The service skips names that no repository offers and still succeeds.
+        for name in installer::supported(&requested, plan.platform.is_apt()) {
+            if scan.missing.contains(name) {
+                run.problems.push(format!(
+                    "{name} was not installed: the package repositories of this device do not offer it under this name"
+                ));
+            }
+        }
     }
     let rows = inventory::read(plan.platform.is_apt(), run.removal.as_ref())?;
     if let Some(target) = &run.removal
@@ -455,6 +478,10 @@ async fn sync(
     {
         result = Err("package still present after removal".into());
         run.apply_failed = true;
+    }
+    if let (Some(target), Err(error)) = (&run.removal, &result) {
+        run.problems
+            .push(format!("Removal of {} failed: {error}", target.name));
     }
     println!("{}", serde_json::to_string(&scan.missing)?);
     let mut report = json!({"agent_version":env!("CARGO_PKG_VERSION"),"revision":plan.revision,"missing":scan.missing});
@@ -522,9 +549,18 @@ async fn sync(
     // A replacement is not a successful canary until the new binary reports.
     if run.removal.is_none()
         && !provision
-        && let Some(status) = plan.update_status(apply, installer::update_agent)
+        && let Some(status) = plan.update_status(apply, |version| {
+            installer::update_agent(version).inspect_err(|error| {
+                // First: the server keeps a limited number of problems per report.
+                run.problems
+                    .insert(0, format!("Agent update to {version} failed: {error}"));
+            })
+        })
     {
         report["update_status"] = json!(status);
+    }
+    if !run.problems.is_empty() {
+        report["problems"] = json!(run.problems);
     }
     run.failure = "report_failed";
     const MAX_REPORT_BYTES: usize = 8 * 1024 * 1024;
@@ -562,6 +598,9 @@ fn report_body(mut report: serde_json::Value, limit: usize) -> Result<Vec<u8>> {
     let mut body = serde_json::to_vec(&report)?;
     if body.len() > limit {
         strip_security_details(&mut report);
+        report
+            .as_object_mut()
+            .map(|fields| fields.remove("problems"));
         body.clear();
         serde_json::to_writer(&mut body, &report)?;
     }

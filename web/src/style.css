@@ -332,6 +332,7 @@ dialog .actions { margin: 24px -24px -24px; bottom: -24px; padding-inline: 24px;
 .group:first-child { border-top: 0; }
 .change { padding-inline: 0; }
 .change div { font: 13px var(--mono); margin: 4px 0; }
+.problem strong { overflow-wrap: anywhere; }
 
 /* History ────────────────────────────────────────────── */
 .history-grid { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); gap: 18px; align-items: start; }

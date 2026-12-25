@@ -4,6 +4,7 @@ mod maintenance;
 mod mcp;
 mod oidc;
 mod operations;
+mod problems;
 mod rollouts;
 mod updates;
 use axum::{
@@ -243,6 +244,7 @@ async fn state(
     let devices:Vec<Row>=sqlx::query_as("SELECT json_build_object('name', d.name, 'paired', a.token_hash IS NOT NULL,
         'connection', CASE WHEN a.last_seen IS NULL THEN 'never' WHEN a.last_seen < now()-make_interval(secs=>2*$2::int) THEN 'offline' ELSE 'online' END,
         'removal_supported', coalesce(a.removal_supported,false),
+        'problems', (SELECT count(*) FROM agent_problems p WHERE p.device=d.name AND a.token_hash IS NOT NULL AND (a.last_seen IS NULL OR p.last_at >= a.last_seen)),
         'operation', (SELECT to_json(o) FROM operations o WHERE device=d.name AND action IN ('sync','scheduled','cli','remove') ORDER BY id DESC LIMIT 1),
         'platform', a.platform, 'maintenance', a.maintenance, 'update_status', a.update_status, 'flatpak_status', a.flatpak_status, 'installs', a.installs, 'agent_version', a.agent_version, 'reported_mode', a.reported_mode, 'system', a.system_info, 'last_seen', extract(epoch from a.last_seen), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text,
         CASE WHEN a.token_hash IS NOT NULL AND a.revision <> $3 AND a.inventory IS NOT NULL THEN
@@ -344,6 +346,12 @@ async fn pair(State(f): State<Fleet>, Json(p): Json<Pair>) -> Api<Json<Value>> {
     if result.rows_affected() != 1 {
         return Err(DENIED);
     }
+    // Earlier problems belong to the previous installation, or another computer.
+    sqlx::query("DELETE FROM agent_problems WHERE device=$1")
+        .bind(&p.device)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| db(e))?;
     operations::record(&mut tx, "agent", "pair", Some(&p.device)).await?;
     tx.commit().await.map_err(|e| db(e))?;
     f.changed();
@@ -701,6 +709,8 @@ struct Report {
     system: Option<SystemInfo>,
     revision: i64,
     missing: Packages,
+    #[serde(default)]
+    problems: Vec<String>,
 }
 async fn report(
     State(f): State<Fleet>,
@@ -806,6 +816,7 @@ async fn report(
     {
         return Ok(Status::NO_CONTENT); // Roll back a duplicate snapshot.
     }
+    problems::record(&mut tx, &name, &r.problems).await?;
     updates::observe(
         &mut tx,
         &name,
@@ -821,7 +832,7 @@ async fn report(
     Ok(Status::NO_CONTENT)
 }
 async fn health(State(f): State<Fleet>) -> Api<Status> {
-    sqlx::query("SELECT device_access.platform, device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, device_access.removal_supported, device_access.installs, rollout_targets.wake_sent, operations.canary_version, operations.removal, operations.removal_revision, package_changes.new_version, mcp_tokens.last_used FROM device_access, profile_revisions, operations, rollout_targets, package_changes, mcp_tokens LIMIT 0")
+    sqlx::query("SELECT device_access.platform, device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, device_access.removal_supported, device_access.installs, rollout_targets.wake_sent, operations.canary_version, operations.removal, operations.removal_revision, package_changes.new_version, mcp_tokens.last_used, agent_problems.last_at FROM device_access, profile_revisions, operations, rollout_targets, package_changes, mcp_tokens, agent_problems LIMIT 0")
         .execute(&f.pool)
         .await
         .map_err(|e| db(e))?;
@@ -890,6 +901,7 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .route("/v1/admin/profiles", put(save))
         .route("/v1/admin/devices/{name}/inventory", get(inventory))
         .route("/v1/admin/devices/{name}/changes", get(changes::list))
+        .route("/v1/admin/devices/{name}/problems", get(problems::list))
         .route("/v1/admin/devices/{name}/pair", post(issue))
         .route("/v1/admin/devices/{name}", delete(revoke))
         .route("/v1/admin/mcp-tokens", get(mcp::tokens).post(mcp::create))

@@ -135,10 +135,13 @@ fn patch(update: Update) -> Option<Value> {
 // Do not lose a mandatory inventory report to optional patch metadata.
 pub(super) fn encode(mut body: Value, limit: usize) -> Result<Vec<u8>> {
     let mut bytes = serde_json::to_vec(&body)?;
-    if bytes.len() > limit
-        && let Some(system) = body.get_mut("system").and_then(Value::as_object_mut)
-        && system.remove("security").is_some()
-    {
+    if bytes.len() > limit {
+        if let Some(system) = body.get_mut("system").and_then(Value::as_object_mut) {
+            system.remove("security");
+        }
+        if let Some(fields) = body.as_object_mut() {
+            fields.remove("problems");
+        }
         bytes = serde_json::to_vec(&body)?;
     }
     anyhow::ensure!(bytes.len() <= limit, "report exceeds size limit");

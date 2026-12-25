@@ -43,6 +43,7 @@ const ProfileForm = lazy(async () => ({ default: (await import("./ProfileForm"))
 const Security = lazy(async () => ({ default: (await import("./Security")).Security }));
 const Inventory = lazy(async () => ({ default: (await import("./Inventory")).Inventory }));
 const Changes = lazy(async () => ({ default: (await import("./Changes")).Changes }));
+const Problems = lazy(async () => ({ default: (await import("./Problems")).Problems }));
 const Packages = lazy(async () => ({ default: (await import("./Packages")).Packages }));
 const Rollouts = lazy(async () => ({ default: (await import("./Rollouts")).Rollouts }));
 const McpAccess = lazy(async () => ({ default: (await import("./McpAccess")).McpAccess }));
@@ -316,7 +317,7 @@ function Dashboard({
     ["status", t("Stan", "Status")],
     ["packages", t("Pakiety", "Packages")],
     ["changes", t("Zmiany", "Changes")],
-    ...(admin ? [["settings", t("Ustawienia", "Settings")] as const] : []),
+    ...(admin ? [["problems", t("Problemy", "Problems")] as const, ["settings", t("Ustawienia", "Settings")] as const] : []),
   ] as const;
   const view = hash.split("/")[2];
   const tab = view === "compare" ? view : tabs.find(([id]) => id === view)?.[0] ?? "status";
@@ -775,7 +776,7 @@ function Dashboard({
                   className={tab === id ? "on" : ""}
                   onClick={() => setTab(id)}
                 >
-                  {label}
+                  {label}{id === "problems" && !!selected.problems && <> <span>{selected.problems}</span></>}
                 </button>
               ))}
             </div>
@@ -784,7 +785,7 @@ function Dashboard({
                 {t("Odinstalowanie #", "Uninstall #")}{selected.operation.id} · {results[selected.operation.result]}
               </p>
             )}
-            {(tab === "packages" || tab === "changes") && <div className="box pad"><Lazy key={tab}>
+            {(tab === "packages" || tab === "changes" || tab === "problems") && <div className="box pad"><Lazy key={tab}>
             {tab === "packages" && !selected.paired && (
               <p>{t("Lista pojawi się po sparowaniu urządzenia.", "The list appears once the device is paired.")}</p>
             )}
@@ -812,6 +813,10 @@ function Dashboard({
             )}
             {tab === "changes" && (
               <Changes name={selected.name} seen={selected.last_seen} load={client.changes} />
+            )}
+            {tab === "problems" && (
+              <Problems name={selected.name} load={client.problems}
+                changed={`${selected.last_seen} ${selected.operation?.id} ${selected.operation?.result}`} />
             )}
             </Lazy></div>}
             {tab === "status" && <DeviceSummary device={selected} fleet={fleet} load={client.inventory}

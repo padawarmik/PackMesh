@@ -42,15 +42,18 @@ pub async fn poll(client: &reqwest::Client, endpoint: &str, token: &str) -> Resu
     let status = client
         .post(format!("{endpoint}/rollouts/{}", job.id))
         .bearer_auth(token)
-        .json(result.as_ref().unwrap_or(&failure))
+        .json(result.as_ref().map_or(&failure, |(outcome, _)| outcome))
         .send()
         .await?
         .status();
     if status != reqwest::StatusCode::NO_CONTENT {
         return Err("upgrade report rejected".into());
     }
-    if !result?.success {
-        return Err("system upgrade failed; check installer journal".into());
+    let (outcome, reason) = result?;
+    if !outcome.success {
+        return Err(reason
+            .unwrap_or("system upgrade failed; check installer journal".into())
+            .into());
     }
     Ok(())
 }
@@ -58,12 +61,24 @@ pub async fn poll(client: &reqwest::Client, endpoint: &str, token: &str) -> Resu
 fn now() -> Result<u64> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
 }
-fn run(job: &Job) -> Result<Outcome> {
+/// The outcome, and the reason if the upgrade failed after it had started.
+fn run(job: &Job) -> Result<(Outcome, Option<String>)> {
     if !(job.starts..job.ends).contains(&now()?) {
         return Err("outside maintenance window".into());
     }
-    let socket = installer::send(&serde_json::to_vec(job)?, 7200)?;
-    Ok(serde_json::from_reader(socket.take(1024))?)
+    let mut reply = Vec::new();
+    installer::send(&serde_json::to_vec(job)?, 7200)?
+        .take(65536)
+        .read_to_end(&mut reply)?;
+    answer(&String::from_utf8_lossy(&reply))
+}
+
+fn answer(reply: &str) -> Result<(Outcome, Option<String>)> {
+    match reply.split_once(installer::FAILED) {
+        Some(("", reason)) => Err(reason.into()),
+        Some((outcome, reason)) => Ok((serde_json::from_str(outcome)?, Some(reason.into()))),
+        None => Ok((serde_json::from_str(reply)?, None)),
+    }
 }
 
 // The socket is accessible to wheel. Never let a caller expand the local window.
@@ -316,6 +331,17 @@ pub fn serve(data: &[u8], mut socket: impl Write) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn upgrade_failures_keep_the_snapshot_and_the_reason() {
+        let failed = r#"{"success":false,"snapshot":7}"#;
+        let (outcome, reason) = answer(&format!("{failed}ERROR\nfailed\nconflict")).unwrap();
+        assert_eq!((outcome.success, outcome.snapshot), (false, Some(7)));
+        assert_eq!(reason.unwrap(), "failed\nconflict");
+        assert!(answer(failed).unwrap().1.is_none());
+        let refused = answer("ERROR\noutside maintenance window\n").err().unwrap();
+        assert!(refused.to_string().starts_with("outside maintenance"));
+        assert!(answer("").is_err());
+    }
     #[test]
     fn report_only_a_valid_local_window() {
         let file = tempfile::NamedTempFile::new().unwrap();

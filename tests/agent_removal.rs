@@ -155,7 +155,7 @@ async fn poll(case: &'static str) {
     if case == "revision-mismatch" {
         assert_eq!(
             failure_rx.try_recv().unwrap(),
-            json!({"operation_id":42,"reason":"plan_failed"})
+            json!({"operation_id":42,"reason":"plan_failed","problems":["profile changed after removal claim"]})
         );
     }
     if matches!(case, "no-id" | "revision-mismatch") {

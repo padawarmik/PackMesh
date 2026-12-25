@@ -339,6 +339,19 @@ refresh the source locally (for example via your own secret manager). The agent
 never uploads it or prints its contents. Inspect it locally before confirming
 the replacement with `sync ... --apply`. The same backup and path checks apply.
 
+## Problems in the dashboard (0.18.0+)
+
+When an install, removal, file, system or agent update fails, or a sync cannot
+finish, the agent sends the reason with the end of the installer output, up to
+8 KiB per problem. Administrators see it in the **Problems** tab of the device;
+viewers see only the number of current problems. A repeated problem is one entry
+with a count, and it stays current until a report arrives without it. The server
+keeps the latest 100 per device and clears them when the device is paired again.
+
+Before storing, the server removes terminal codes and credentials in URLs. Other
+output of package scripts is kept as it is. An agent that cannot reach the server
+or is not paired cannot send anything: check its journal as shown below.
+
 ## Optional user timer
 
 Install the binary at `~/.local/bin/packmesh-agent` and pair first. Create

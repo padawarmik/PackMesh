@@ -103,6 +103,8 @@ export type Device = {
   projected?: boolean;
   maintenance?: { starts: number; ends: number } | { device: string; public_key: string } | null;
   missing: string[];
+  /** Problems from the last attempt to sync. Absent before server 0.18.0. */
+  problems?: number;
   unmanaged?: number | null;
   // Absent without group windows; null when the groups share no window.
   next_window?: [starts: number, ends: number] | null;
@@ -423,8 +425,8 @@ export const flatpakStatus = {
     "Flatpak: the missing apps are not available in the stable Flathub Verified catalog for this architecture. They require manual approval.",
   ); },
   get failed() { return t(
-    "Flatpak: instalacja nie powiodła się. Sprawdź dziennik usługi packmesh-agent na urządzeniu.",
-    "Flatpak: installation failed. Check the packmesh-agent service log on the device.",
+    "Flatpak: instalacja nie powiodła się. Przyczyna jest w zakładce Problemy (agent 0.18.0+) lub w dzienniku usługi packmesh-agent na urządzeniu.",
+    "Flatpak: installation failed. See the Problems tab (agent 0.18.0+) or the packmesh-agent service log on the device.",
   ); },
 };
 export function isApt(platform?: Platform | null) {

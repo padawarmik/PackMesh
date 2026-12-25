@@ -21,6 +21,13 @@ impl Target<'_> {
             None => format!("{}:{}\n", self.source, self.id),
         }
     }
+    fn problem(self, error: &anyhow::Error) -> String {
+        let action = match self.removal_version {
+            Some(_) => "Removal",
+            None => "Installation",
+        };
+        format!("{action} of {}:{} failed: {error:#}", self.source, self.id)
+    }
 }
 
 fn target(package: &str) -> Result<Target<'_>> {
@@ -63,10 +70,23 @@ async fn exchange(
             let n = pipe.read(&mut reply[used..]).await?;
             ensure!(n != 0, "installer closed the pipe");
             used += n;
-            ensure!(
-                b"OK\n".starts_with(&reply[..used]),
-                "installer refused the package"
-            );
+            if !b"OK\n".starts_with(&reply[..used]) {
+                let mut text = reply[..used].to_vec();
+                let mut chunk = [0; 1024];
+                // The service ends the reason with a zero byte. Older ones send none and disconnect.
+                while !text.contains(&0) && text.len() < 65536 {
+                    match pipe.read(&mut chunk).await {
+                        Ok(n @ 1..) => text.extend_from_slice(&chunk[..n]),
+                        _ => break,
+                    }
+                }
+                let text = String::from_utf8_lossy(&text);
+                let reason = text.strip_prefix("ERROR\n").unwrap_or_default();
+                match reason.trim_end_matches('\0') {
+                    "" => bail!("installer refused the request"),
+                    reason => bail!("{}", reason.to_owned()),
+                }
+            }
         }
         Ok(())
     })
@@ -352,6 +372,7 @@ fn reconcile(
     let policy = plan.policy(action)?;
     let mut inventory = scan()?;
     let mut failed = false;
+    let mut problems = Vec::new();
     if let Some(r) = removal {
         ensure!(
             action == Action::Poll
@@ -361,7 +382,17 @@ fn reconcile(
                 && operation.is_some(),
             "unexpected removal"
         );
-        failed = !r.execute(plan, &mut inventory, scan, request)?;
+        failed = !r.execute(plan, &mut inventory, scan, |t, confirm| {
+            request(t, confirm).inspect_err(|e| {
+                problems.push(t.problem(e));
+            })
+        })?;
+        if failed && problems.is_empty() {
+            problems.push(format!(
+                "Removal of {}:{} refused, or the package is still installed",
+                r.source, r.name
+            ));
+        }
     } else if matches!(policy, Policy::Automatic | Policy::Confirm) {
         let mut considered = BTreeSet::new();
         for package in &plan.packages {
@@ -375,10 +406,14 @@ fn reconcile(
             }
             // Re-read even on failure: installers may leave partial changes.
             inventory = scan()?;
-            if attempt.is_err() || !inventory.has(t) {
-                eprintln!("Installation failed or could not be verified: {package}");
-                failed = true;
-            }
+            let problem = match attempt {
+                Err(e) => t.problem(&e),
+                Ok(_) if inventory.has(t) => continue,
+                Ok(_) => format!("{package} was installed but does not appear in the inventory"),
+            };
+            eprintln!("{problem}");
+            problems.push(problem);
+            failed = true;
         }
     }
     let mut missing = Vec::new();
@@ -394,6 +429,9 @@ fn reconcile(
     }
     if !failed && action != Action::Provision && policy != Policy::Blocked {
         body["mode"] = json!(plan.mode);
+    }
+    if !problems.is_empty() {
+        body["problems"] = json!(problems);
     }
     if std::env::var("PACKMESH_REPORT_SYSTEM").as_deref() != Ok("0") {
         body["system"] = json!({"os":"Windows","kernel":"Windows NT","kind":"unknown","packages":inventory.items.len()});

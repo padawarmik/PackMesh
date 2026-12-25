@@ -431,6 +431,8 @@ pub(super) async fn finish(
 pub(super) struct Failure {
     operation_id: i64,
     reason: String,
+    #[serde(default)]
+    problems: Vec<String>,
 }
 
 pub(super) async fn fail(
@@ -454,6 +456,7 @@ pub(super) async fn fail(
         return Err(INVALID);
     }
     if finish(&mut tx, &name, r.operation_id, &r.reason).await? {
+        problems::record(&mut tx, &name, &r.problems).await?;
         updates::observe(&mut tx, &name, requested_platform(&h)?, None, None, true).await?;
     }
     tx.commit().await.map_err(|e| db(e))?;

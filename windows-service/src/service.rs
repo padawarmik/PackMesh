@@ -1,6 +1,6 @@
 use super::{
-    acl, powershell, reply, setup_script, Package, Policy, Request, CHOCO, CHOCO_SETUP,
-    MAX_REQUEST, RESUME, ROOT, TEMP, UPDATE,
+    acl, powershell, refusal, reply, setup_script, tail, Package, Policy, Request, CHOCO,
+    CHOCO_SETUP, MAX_REPLY, MAX_REQUEST, RESUME, ROOT, TEMP, UPDATE,
 };
 use std::{
     ffi::OsString,
@@ -255,7 +255,7 @@ fn create(sid: &str) -> io::Result<Pipe> {
             PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
             PIPE_REJECT_REMOTE_CLIENTS | PIPE_NOWAIT | PIPE_TYPE_BYTE,
             1,
-            64,
+            MAX_REPLY as u32,
             MAX_REQUEST as u32,
             1000,
             &attributes,
@@ -331,15 +331,16 @@ fn serve(pipe: &mut Pipe, sid: &str) -> io::Result<()> {
                         }
                         Ok(_) => {
                             note("policy.json now names another account; restart the service");
-                            b"ERROR\n"
+                            refusal("policy.json now names another account; restart the service")
                         }
                         Err(e) => {
-                            note(&format!("policy.json: {e}"));
-                            b"ERROR\n"
+                            let reason = format!("policy.json: {e}");
+                            note(&reason);
+                            refusal(&reason)
                         }
                     };
                     // No blocking FlushFileBuffers: allow the reader to drain and close.
-                    if pipe.0.write(response).is_ok_and(|n| n == response.len()) {
+                    if pipe.0.write(&response).is_ok_and(|n| n == response.len()) {
                         let sent = Instant::now();
                         while !stopping()
                             && sent.elapsed() < Duration::from_secs(2)
@@ -365,7 +366,7 @@ fn serve(pipe: &mut Pipe, sid: &str) -> io::Result<()> {
     }
     Ok(())
 }
-/// Clients only learn OK or ERROR. Administrators find the reason here.
+/// Kept on the device as well, for problems that never reach the server.
 fn note(text: &str) {
     let path = Path::new(ROOT).join("installer.log");
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024) {
@@ -380,7 +381,7 @@ fn note(text: &str) {
         .open(path)
         .and_then(|mut file| writeln!(file, "{time} {text}"));
 }
-fn execute(request: Request<'_>) -> bool {
+fn execute(request: Request<'_>) -> Result<(), String> {
     let name = match request.package {
         Package::Winget(id) => format!("winget:{id}"),
         Package::Choco(id) => format!("choco:{id}"),
@@ -391,7 +392,7 @@ fn execute(request: Request<'_>) -> bool {
         Ok(()) => note(&format!("{name}: OK")),
         Err(e) => note(&format!("{name}: {e}")),
     }
-    result.is_ok()
+    result.map_err(|e| e.to_string())
 }
 /// Any user may write to C:\Windows\Temp, where installers unpack and start programs.
 fn prepare_temp() -> io::Result<()> {
@@ -493,6 +494,17 @@ fn protected_tree(path: &Path) -> io::Result<()> {
 }
 // The client waits for one time limit, also when Chocolatey is installed first.
 fn finish(mut cmd: Command, start: Instant) -> io::Result<()> {
+    // A file, not a pipe: programs started by an installer can outlive it and hold the handle.
+    // One request runs at a time, and only administrators can write here.
+    let path = Path::new(TEMP).join("output.log");
+    File::create(&path)?;
+    // Append: a program left by an earlier request would otherwise write at its old position.
+    let output = File::options().append(true).open(&path)?;
+    cmd.stdout(output.try_clone()?).stderr(output);
+    let failed = |reason: String| {
+        let output = std::fs::read(&path).unwrap_or_default();
+        io::Error::other(format!("{reason}\n{}", tail(&output)))
+    };
     let mut child = cmd.spawn().map_err(|e| {
         let program = Path::new(cmd.get_program()).display();
         io::Error::new(e.kind(), format!("{program}: {e}"))
@@ -502,14 +514,14 @@ fn finish(mut cmd: Command, start: Instant) -> io::Result<()> {
             Ok(Some(status)) if status.success() => return Ok(()),
             Ok(Some(status)) => {
                 let code = status.code().unwrap_or(-1);
-                return Err(io::Error::other(format!("exit code 0x{code:08X}")));
+                return Err(failed(format!("exit code 0x{code:08X}")));
             }
             Ok(None) if !stopping() && start.elapsed() < Duration::from_secs(840) => {
                 sleep(Duration::from_millis(200))
             }
             _ => {
                 let _ = child.kill();
-                return Err(io::Error::other("time limit reached or service stopped"));
+                return Err(failed("time limit reached or service stopped".into()));
             }
         }
     }

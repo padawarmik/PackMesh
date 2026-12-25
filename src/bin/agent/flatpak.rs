@@ -13,7 +13,8 @@ fn run(args: &[&str]) -> Result<String> {
         .stdin(Stdio::null())
         .output()?;
     if !output.status.success() {
-        return Err(format!("flatpak {} failed: {}", args[0], output.status).into());
+        let error = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("flatpak {} failed: {}\n{error}", args[0], output.status).into());
     }
     Ok(String::from_utf8(output.stdout)?)
 }

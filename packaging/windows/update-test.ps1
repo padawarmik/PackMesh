@@ -55,8 +55,8 @@ foreach ($bad in @('S-1-5-21-1-2-3-4', $target), @($sid, 'https://other.example 
 }
 Write-Host 'PASS existing installation checks'
 
-Stage $New 'v0.17.0'
-Update-Release $root $pin 'v0.17.0'
+Stage $New 'v0.18.0'
+Update-Release $root $pin 'v0.18.0'
 Check-Running 'upgrade'
 $after = Hashes
 Check ($after -ne $before) 'Binaries were not replaced'
@@ -98,7 +98,11 @@ function Request-Install($Package, $Delay = 0) {
         Start-Sleep -Milliseconds $Delay
         $line = [Text.Encoding]::ASCII.GetBytes("$Package`n")
         $pipe.Write($line, 0, $line.Length)
-        [IO.StreamReader]::new($pipe).ReadLine()
+        $reader = [IO.StreamReader]::new($pipe)
+        $reader.ReadLine()
+        # After an error comes the reason, up to a zero byte.
+        $script:Reason = ''
+        while (($char = $reader.Read()) -gt 0) { $script:Reason += [char]$char }
     } finally { $pipe.Dispose() }
 }
 # The service hides WinGet's output, so repeat the call as SYSTEM and show everything.
@@ -177,3 +181,9 @@ Check ($shared.Count -eq 0) "Installers used the shared temporary directory: $($
 Check (Test-Path "$root\temp\WinGet") 'WinGet did not use the protected temporary directory'
 Write-Host 'PASS protected temporary directory'
 Check ((Request-Install 'winget:PackMesh.DoesNotExist') -ceq 'ERROR') 'A missing package was reported as installed'
+Write-Host "Reason: $Reason"
+Check ($Reason -match '^exit code 0x[0-9A-F]{8}\r?\n.*\w') 'The reason has no WinGet output'
+Check ((Request-Install 'choco:packmesh-does-not-exist') -ceq 'ERROR') 'A missing Chocolatey package was reported as installed'
+Write-Host "Reason: $Reason"
+Check ($Reason -match 'packmesh-does-not-exist') 'The reason has no Chocolatey output'
+Write-Host 'PASS failure reasons'

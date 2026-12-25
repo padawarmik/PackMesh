@@ -153,6 +153,12 @@ export function DeviceSummary({
             "The agent confirms the mode in its next report, usually within 15 minutes. The first report after installation does not include it.")}</p>
           : d.paired && !d.reported_mode && d.last_seen !== null && !d.agent_version && <p className="amber">{legacyWarning()}</p>}
         <p className={d.update_status === "blocked" || d.update_status === "failed" ? "amber" : ""}>{agentReport(d)}</p>
+        {!!d.problems && fleet.admin && (
+          <p className="amber">
+            {t(`Problemy przy ostatniej synchronizacji: ${d.problems}.`, `Problems during the last sync: ${d.problems}.`)}{" "}
+            <a href={`#device/${encodeURIComponent(d.name)}/problems`}>{t("Zobacz szczegóły", "View details")}</a>
+          </p>
+        )}
         {outdated && <p className="amber">{outdated}</p>}
         <dl>
           <div><dt>{t("Ostatni raport", "Last report")}</dt><dd>{d.revision === null ? t("Brak raportu", "No report") : t(`Rewizja #${d.revision}`, `Revision #${d.revision}`)}</dd></div>
@@ -245,6 +251,8 @@ export function issues(d: Device, revision: number) {
     found.push({ text: offline ? `${agent.label} · ${relative(d)}` : agent.label, tone: agent.tone,
       href: !offline && d.system?.security?.status === "disabled" ? `${href}/settings` : href });
   }
+  if (d.problems)
+    found.push({ text: t(`Problemy agenta: ${d.problems}`, `Agent problems: ${d.problems}`), tone: "amber", href: `${href}/problems` });
   if (fresh(d, revision) && d.missing.length)
     found.push({ text: t(`Brakujące pakiety: ${d.missing.length}`, `Missing packages: ${d.missing.length}`), tone: "amber", href });
   else if (agent.tone === "mint" && tone(d, revision) !== "mint")
