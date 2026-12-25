@@ -434,6 +434,8 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
         }
     }
     let mut reason = "plan_failed";
+    // Only for a sync without a report. The report carries its own list.
+    let mut problems = Vec::new();
     let result = (|| -> Result<bool> {
         let plan: Plan = response(device_request(
             client.get(format!("{endpoint}/plan")),
@@ -473,7 +475,7 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
                     eprintln!("Left for the next sync: {}:{}", t.source, t.id);
                     return Ok(false);
                 }
-                install(t, confirm)
+                install(t, confirm).inspect_err(|e| problems.push(t.problem(e)))
             },
         )?;
         // Last, so the updater only has to wait for this report. A failed package
@@ -495,7 +497,8 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
                     )
                 });
                 match outcome.body["problems"].as_array_mut() {
-                    Some(list) => list.push(json!(problem)),
+                    // First: the server keeps a limited number of problems per report.
+                    Some(list) => list.insert(0, json!(problem)),
                     None => outcome.body["problems"] = json!([problem]),
                 }
             }
@@ -523,8 +526,9 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
         Ok(outcome.failed)
     })();
     if let (Err(error), Some(id)) = (&result, operation) {
+        problems.insert(0, format!("{error:#}"));
         let _ = post("failure")
-            .json(&json!({"operation_id":id,"reason":reason,"problems":[format!("{error:#}")]}))
+            .json(&json!({"operation_id":id,"reason":reason,"problems":problems}))
             .send();
     }
     ensure!(!result?, "package operation failed");

@@ -306,7 +306,7 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
     {
         // History gets a fixed reason. Only administrators can read the problems.
         if let Err(error) = &outcome {
-            run.problems.push(error.to_string());
+            run.problems.insert(0, error.to_string());
         }
         let _ = client
             .post(format!("{endpoint}/failure"))
@@ -551,8 +551,9 @@ async fn sync(
         && !provision
         && let Some(status) = plan.update_status(apply, |version| {
             installer::update_agent(version).inspect_err(|error| {
+                // First: the server keeps a limited number of problems per report.
                 run.problems
-                    .push(format!("Agent update to {version} failed: {error}"));
+                    .insert(0, format!("Agent update to {version} failed: {error}"));
             })
         })
     {

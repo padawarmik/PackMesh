@@ -497,7 +497,9 @@ fn finish(mut cmd: Command, start: Instant) -> io::Result<()> {
     // A file, not a pipe: programs started by an installer can outlive it and hold the handle.
     // One request runs at a time, and only administrators can write here.
     let path = Path::new(TEMP).join("output.log");
-    let output = File::create(&path)?;
+    File::create(&path)?;
+    // Append: a program left by an earlier request would otherwise write at its old position.
+    let output = File::options().append(true).open(&path)?;
     cmd.stdout(output.try_clone()?).stderr(output);
     let failed = |reason: String| {
         let output = std::fs::read(&path).unwrap_or_default();

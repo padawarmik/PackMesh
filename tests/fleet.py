@@ -957,6 +957,8 @@ for i in range(6):
     trouble(*(f'flood {i} {n}' for n in range(30)))
 assert len(api(problems, admin)) == 100 and trouble_state() == 20
 api(problems, status=401)
+api('/v1/admin/devices/trouble', admin, status=204, method='DELETE')
+assert trouble_state() == 0 and not any(p['current'] for p in api(problems, admin)), 'a revoked device has no current problems'
 key = enroll('trouble')
 assert api(problems, admin) == [] and trouble_state() == 0
 print('Agent problems: deduplication, recovery, cleaning, limits and re-pairing passed')

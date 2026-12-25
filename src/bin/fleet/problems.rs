@@ -15,9 +15,22 @@ fn plain(line: &str) -> String {
     let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '\u{1b}' {
-            if chars.next_if_eq(&'[').is_some() {
+            match chars.next() {
                 // Parameters end with the first letter or another final byte.
-                chars.by_ref().find(|c| ('@'..='~').contains(c));
+                Some('[') => {
+                    chars.by_ref().find(|c| ('@'..='~').contains(c));
+                }
+                // Window titles and links end with BEL or ESC \.
+                Some(']') => {
+                    if chars.by_ref().find(|c| matches!(c, '\u{7}' | '\u{1b}')) == Some('\u{1b}') {
+                        chars.next_if_eq(&'\\');
+                    }
+                }
+                // Character sets: ESC, intermediate bytes, one final byte.
+                Some(' '..='/') => {
+                    chars.by_ref().find(|c| !(' '..='/').contains(c));
+                }
+                _ => {}
             }
         } else if c == '\t' || !c.is_control() {
             text.push(c);
@@ -106,7 +119,7 @@ pub(super) async fn list(
     let text: String = sqlx::query_scalar(
         "SELECT coalesce(json_agg(json_build_object('summary',summary,'details',details,'count',count,
             'first_at',extract(epoch FROM first_at),'last_at',extract(epoch FROM last_at),
-            'current',a.last_seen IS NULL OR last_at >= a.last_seen) ORDER BY last_at DESC, summary),'[]')::text
+            'current',a.token_hash IS NOT NULL AND (a.last_seen IS NULL OR last_at >= a.last_seen)) ORDER BY last_at DESC, summary),'[]')::text
          FROM agent_problems p LEFT JOIN device_access a ON a.name=p.device WHERE p.device=$1",
     )
     .bind(name)
@@ -129,6 +142,10 @@ fn problems_are_stored_as_plain_text() {
         "red\n100%\nGET https://[REDACTED]@host.example/a?b=c@d and http://plain.example/x@y"
     );
     assert_eq!(clean(" \n\u{7}\n"), None);
+    assert_eq!(
+        plain("a\u{1b}]0;title\u{7}b\u{1b}]8;;x\u{1b}\\c\u{1b}(Bd\u{1b}[1;31me"),
+        "abcde"
+    );
     let (summary, details) = clean(&format!(
         "{}\nstart{}end",
         "ż".repeat(400),

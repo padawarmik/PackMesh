@@ -437,7 +437,13 @@ fn tail(output: &[u8]) -> String {
     while !text.is_char_boundary(start) {
         start += 1;
     }
-    text[start..].into()
+    if start == 0 {
+        return text;
+    }
+    // Half a line could hide the start of a URL whose password the server must remove.
+    text[start..]
+        .split_once('\n')
+        .map_or(String::new(), |(_, rest)| rest.into())
 }
 
 fn trusted_writer(sid: &str) -> bool {
@@ -609,8 +615,8 @@ mod tests {
             tail(b" 1%\r 99%\r100%\r\n\r\n  \nfailed\r\n"),
             "100%\nfailed"
         );
-        let long = tail(format!("{}end", "ż".repeat(MAX_OUTPUT)).as_bytes());
-        assert!(long.len() <= MAX_OUTPUT && long.ends_with("żend"));
+        let long = tail(format!("{}cut\nżend\n", "ż".repeat(MAX_OUTPUT)).as_bytes());
+        assert_eq!(long, "żend", "a cut line is left out");
     }
     #[test]
     fn agent_update_accepts_only_newer_releases() {

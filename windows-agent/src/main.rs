@@ -21,6 +21,13 @@ impl Target<'_> {
             None => format!("{}:{}\n", self.source, self.id),
         }
     }
+    fn problem(self, error: &anyhow::Error) -> String {
+        let action = match self.removal_version {
+            Some(_) => "Removal",
+            None => "Installation",
+        };
+        format!("{action} of {}:{} failed: {error:#}", self.source, self.id)
+    }
 }
 
 fn target(package: &str) -> Result<Target<'_>> {
@@ -377,7 +384,7 @@ fn reconcile(
         );
         failed = !r.execute(plan, &mut inventory, scan, |t, confirm| {
             request(t, confirm).inspect_err(|e| {
-                problems.push(format!("Removal of {}:{} failed: {e:#}", t.source, t.id));
+                problems.push(t.problem(e));
             })
         })?;
         if failed && problems.is_empty() {
@@ -400,7 +407,7 @@ fn reconcile(
             // Re-read even on failure: installers may leave partial changes.
             inventory = scan()?;
             let problem = match attempt {
-                Err(e) => format!("Installation of {package} failed: {e:#}"),
+                Err(e) => t.problem(&e),
                 Ok(_) if inventory.has(t) => continue,
                 Ok(_) => format!("{package} was installed but does not appear in the inventory"),
             };

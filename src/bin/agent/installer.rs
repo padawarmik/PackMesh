@@ -51,16 +51,20 @@ pub(super) fn transaction(payload: &[u8]) -> Result<()> {
 
 fn reply(mut socket: UnixStream) -> Result<()> {
     let mut start = [0; 3];
-    if socket.read_exact(&mut start).is_ok() && &start == b"OK\n" {
+    // Never wait for a second time limit: the report must reach the server in time.
+    socket
+        .read_exact(&mut start)
+        .map_err(|e| format!("no answer from the PackMesh installer; check its journal\n{e}"))?;
+    if &start == b"OK\n" {
         return Ok(());
     }
     let mut rest = Vec::new();
-    // Keep what arrived before a timeout.
+    // The service sends the rest at once. Keep what arrived if it stops.
     let _ = socket.take(LIMIT as u64).read_to_end(&mut rest);
     let text = [&start[..], &rest].concat();
     Err(match String::from_utf8_lossy(&text).strip_prefix(FAILED) {
         Some(reason) => reason.to_owned(),
-        None => "installer gave no answer; check the PackMesh installer journal".into(),
+        None => "unexpected answer from the PackMesh installer; check its journal".into(),
     }
     .into())
 }
@@ -218,6 +222,27 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn answers_carry_the_reason_and_silence_ends_after_one_timeout() {
+        let answer = |text: &[u8]| {
+            let (client, mut service) = UnixStream::pair().unwrap();
+            service.write_all(text).unwrap();
+            drop(service);
+            reply(client).map_err(|e| e.to_string())
+        };
+        assert_eq!(answer(b"OK\n"), Ok(()));
+        assert_eq!(answer(b"ERROR\nfailed\nlog"), Err("failed\nlog".into()));
+        assert!(answer(b"").unwrap_err().starts_with("no answer"));
+        assert!(answer(b"other").unwrap_err().starts_with("unexpected"));
+
+        let (client, _silent) = UnixStream::pair().unwrap();
+        let timeout = Duration::from_millis(400);
+        client.set_read_timeout(Some(timeout)).unwrap();
+        let start = std::time::Instant::now();
+        assert!(reply(client).is_err());
+        assert!(start.elapsed() < timeout * 2);
     }
 
     #[test]
