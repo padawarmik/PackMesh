@@ -174,7 +174,7 @@ jobs:
           mv binaries/packmesh-agent-x64.msi downloads/
           # Older MSI with different binaries, only for the upgrade test.
           for exe in binaries/*.exe; do printf old >> "$exe"; done
-          sed -i -e 's/Version="[0-9.]*" Language/Version="0.0.1" Language/' -e "s/Product Id=\"[^\"]*\"/Product Id=\"$(uuidgen | tr a-f A-F)\"/" packaging/windows/packmesh.wxs
+          sed -i 's/Version="[0-9.]*" Language/Version="0.0.1" Language/' packaging/windows/packmesh.wxs
           bash packaging/windows/build-msi.sh binaries
           mkdir upgrade; mv binaries/packmesh-agent-x64.msi upgrade/old.msi; cp downloads/packmesh-agent-x64.msi upgrade/new.msi
       - uses: actions/upload-artifact@v4
