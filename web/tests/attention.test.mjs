@@ -21,6 +21,7 @@ test("the attention filter flags problems and leaves healthy devices out", async
   assert.equal(flagged({ connection: "offline" }), true);
   assert.equal(flagged({ missing: ["vim"] }), true);
   assert.equal(flagged({ revision: 2 }), true);
+  assert.deepEqual(issues({ ...healthy, problems: 2 }, 3).map(i => i.href), ["#device/box/problems"]);
   assert.equal(flagged({ system: { ...system, vulnerable_packages: 1 } }), true);
   const apt = patches => ({ platform: "debian", system: { ...system, security: { source: "apt", status: "partial", patches } } });
   assert.equal(flagged(apt([])), false);

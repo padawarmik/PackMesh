@@ -115,18 +115,13 @@ fn newer(version: &str) -> io::Result<()> {
 }
 
 pub fn update_agent(version: &str) -> io::Result<()> {
-    use std::io::Read;
     newer(version)?;
     let payload = serde_json::to_vec(&Request {
         update_agent: version,
     })?;
-    let mut socket = super::send(&payload, 900).map_err(|e| Error::other(e.to_string()))?;
-    let mut reply = [0; 3];
-    socket.read_exact(&mut reply)?;
-    if &reply != b"OK\n" {
-        return Err(Error::other("agent upgrade failed"));
-    }
-    Ok(())
+    super::send(&payload, 900)
+        .and_then(super::reply)
+        .map_err(|e| Error::other(e.to_string()))
 }
 
 struct Candidate<'a> {

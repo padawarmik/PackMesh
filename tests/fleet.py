@@ -757,10 +757,14 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as list
                 subprocess.run(['openssl', 'pkeyutl', '-verify', '-pubin', '-keyform', 'DER', '-inkey', public,
                                 '-rawin', '-in', message, '-sigfile', signature], check=True)
                 assert job == {'id': rid, **window}
-                conn.sendall(json.dumps({'success': success, 'snapshot': 12}).encode())
+                conn.sendall(json.dumps({'success': success, 'snapshot': 12}).encode()
+                             + (b'' if success else b'ERROR\nupgrade failed\nconflicting files'))
             proc.communicate(timeout=10)
             assert (proc.returncode == 0) == success
         assert waves()['waves'][0]['devices'][0]['status'] == ('success' if success else 'failed')
+    # The real agent sent the installer's reason through the failure endpoint.
+    problem = api('/v1/admin/devices/pc5/problems', admin)[0]
+    assert (problem['summary'], problem['details'], problem['current']) == ('upgrade failed', 'conflicting files', True)
 
 rid = api(rollouts, admin, schedule | {"devices": [names[1]], "ends": int(time.time()) + 2})["id"]
 tokens[1] = enroll(names[1])
@@ -913,6 +917,49 @@ if os.environ.get("BROWSER_TEST") == "1":
     assert laptop_state()["revision"] == 8 and laptop_state()["projected"]
 print('Rollouts: windows, concurrent claims, waves, failure barrier, reports and agent socket passed')
 # A removal is a single, version-bound operation, not a profile edit.
+# Problems: one row per summary, current until a report without it, and only for administrators.
+problems = '/v1/admin/devices/trouble/problems'
+document = api(state, admin)
+document['profiles']['devices']['trouble'] = {'groups': []}
+trouble_revision = api(profiles, admin, {'revision': document['revision'], 'profiles': document['profiles']}, method='PUT')['revision']
+key = enroll('trouble')
+
+
+def trouble_state():
+    return next(d for d in api(state, admin)['devices'] if d['name'] == 'trouble')['problems']
+
+
+def trouble(*found):
+    api('/v1/devices/trouble/report', key, {'revision': trouble_revision, 'missing': [], 'problems': list(found)}, 204)
+
+
+def trouble_fail(*found):
+    operation = api('/v1/devices/trouble/claim', key, {'scheduled': False})
+    body = {'operation_id': operation, 'reason': 'plan_failed', 'problems': list(found)}
+    for _ in range(2):  # A repeated request is not a second occurrence.
+        api('/v1/devices/trouble/failure', key, body, 204)
+
+
+trouble_fail('no plan')  # Before the first report.
+assert trouble_state() == 1
+trouble('broken\nfirst', 'other', 'bad\0 \x1b[31mtext')
+trouble('broken\nGET https://user:hunter2@example.org/x')
+rows = api(problems, admin)
+assert [(r['summary'], r['count'], r['current']) for r in rows] == [
+    ('broken', 2, True), ('bad text', 1, False), ('other', 1, False), ('no plan', 1, False)], rows
+assert rows[0]['details'] == 'GET https://[REDACTED]@example.org/x'
+assert trouble_state() == 1
+trouble()
+assert trouble_state() == 0 and not api(problems, admin)[0]['current']
+trouble_fail('no plan')
+assert trouble_state() == 1 and api(problems, admin)[0] | {'count': 2, 'current': True} == api(problems, admin)[0]
+for i in range(6):
+    trouble(*(f'flood {i} {n}' for n in range(30)))
+assert len(api(problems, admin)) == 100 and trouble_state() == 20
+api(problems, status=401)
+key = enroll('trouble')
+assert api(problems, admin) == [] and trouble_state() == 0
+print('Agent problems: deduplication, recovery, cleaning, limits and re-pairing passed')
 snapshot = api(state, admin)
 policy = snapshot['profiles']
 policy['devices']['laptop'] = {'groups': [], 'mode': 'auto', 'include': ['git']}
@@ -1041,6 +1088,7 @@ api(operations, key, status=401)
 url, flow = begin("viewer")
 session = auth(url, flow)["Set-Cookie"].split(";")[0]
 api(operations, admin)
+api(problems, admin, status=403)  # Installer output is for administrators.
 session = admin_session
 for bad in ['kind=typo', 'status=typo', 'before=x', 'routine=x']:
     api(f'{operations}?{bad}', admin, status=400)

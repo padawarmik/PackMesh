@@ -649,6 +649,9 @@ async fn scheduled_modes_only_auto_request_native_packages() {
                     assert_eq!(request, r#"["git"]"#);
                     fs::write(marker, "installed").unwrap();
                     client.write_all(b"OK\n").unwrap();
+                    let (mut client, _) = socket.accept().unwrap();
+                    client.read_to_string(&mut request).unwrap();
+                    client.write_all(b"OK\n").unwrap();
                 })
             });
             assert!(home.agent(&["pair", &url, "pc"]).status.success());
@@ -669,13 +672,31 @@ async fn scheduled_modes_only_auto_request_native_packages() {
             assert_eq!(report["operation_id"], 42);
             assert_eq!(report["apply_failed"], false);
             if mode == "auto" {
-                listener.unwrap().join().unwrap();
                 assert_eq!(report["missing"], json!(["aur:one", "flatpak:org.app.Two"]));
+                assert!(report.get("problems").is_none());
                 fs::remove_file(&log).unwrap();
+                // The service succeeds even if no repository has the package.
+                assert!(home.agent(&["poll", &url, "pc"]).status.success());
+                listener.unwrap().join().unwrap();
+                let skipped = recv.try_recv().unwrap();
+                let problems = skipped["problems"].as_array().unwrap();
+                assert_eq!(problems.len(), 1);
+                assert!(
+                    problems[0]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("git was not installed")
+                );
                 assert!(!home.agent(&["poll", &url, "pc"]).status.success());
                 let failed = recv.try_recv().unwrap();
                 assert!(failed.get("mode").is_none());
                 assert_eq!(failed["apply_failed"], true);
+                assert!(
+                    failed["problems"][0]
+                        .as_str()
+                        .unwrap()
+                        .contains("installer unavailable")
+                );
                 assert!(
                     failed["missing"]
                         .as_array()
@@ -808,6 +829,7 @@ install) echo "$*" >> "$HOME/install";;
         if matches!(scenario, "wrong_remote" | "unrestricted" | "absent") {
             assert!(!out.status.success());
             assert_eq!(report["flatpak_status"], "failed");
+            assert_eq!(report["problems"].as_array().unwrap().len(), 1);
         }
     }
 }
@@ -830,6 +852,11 @@ async fn read_only_self_update_reports_running_version_until_next_sync() {
             client.read_to_string(&mut request).unwrap();
             assert_eq!(request, r#"{"update_agent":"99.10.0"}"#);
             client.write_all(b"OK\n").unwrap();
+            let (mut client, _) = socket.accept().unwrap();
+            client.read_to_string(&mut request).unwrap();
+            client
+                .write_all(b"ERROR\nbad signature\ngpg output")
+                .unwrap();
         });
         for status in ["updated", "failed"] {
             let out = home.agent(&["sync", &url, "pc"]);
@@ -837,6 +864,15 @@ async fn read_only_self_update_reports_running_version_until_next_sync() {
             let report = recv.try_recv().unwrap();
             assert_eq!(report["mode"], "read_only");
             assert_eq!(report["update_status"], status);
+            let problem = "Agent update to 99.10.0 failed: bad signature\ngpg output";
+            assert_eq!(
+                report["problems"],
+                if status == "failed" {
+                    json!([problem])
+                } else {
+                    json!(null)
+                }
+            );
             assert_eq!(report["agent_version"], env!("CARGO_PKG_VERSION"));
         }
         listener.join().unwrap();

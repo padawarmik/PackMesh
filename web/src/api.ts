@@ -12,6 +12,7 @@ export type FoundPackage = {
   device: string; source: string; name: string; version: string; update: string | null; vulnerable: boolean; dependency: boolean;
 };
 export type Found = { packages: FoundPackage[]; more: boolean };
+export type Problem = { summary: string; details: string; count: number; first_at: number; last_at: number; current: boolean };
 export class Conflict extends Error {}
 export function api(onUnauthorized?: () => void) {
   async function request<T>(
@@ -86,6 +87,7 @@ export function api(onUnauthorized?: () => void) {
       request<Change[]>(
         `/v1/admin/devices/${encodeURIComponent(name)}/changes${before === undefined ? "" : `?before=${before}`}`,
       ),
+    problems: (name: string) => request<Problem[]>(`/v1/admin/devices/${encodeURIComponent(name)}/problems`),
     remove: (device: string, { name, source, version }: import("./inventory").Installed) => request<number>(`/v1/admin/devices/${encodeURIComponent(device)}/remove`, "POST", { name, source, version }),
     sync: (name: string) =>
       request<number>(`/v1/admin/devices/${encodeURIComponent(name)}/sync`, "POST"),

@@ -2,7 +2,7 @@
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <!-- Change Product Id with Version. Keep UpgradeCode and component GUIDs stable. -->
   <Product Id="70F5B6DF-01CF-4449-83A1-FC094DA63BDA" Name="PackMesh Agent" Manufacturer="PackMesh"
-           Version="0.17.0" Language="1033" UpgradeCode="20FBDF7C-7BF6-4B37-9060-6EF09ED74E11">
+           Version="0.18.0" Language="1033" UpgradeCode="20FBDF7C-7BF6-4B37-9060-6EF09ED74E11">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"/>
     <MajorUpgrade DowngradeErrorMessage="A newer PackMesh Agent is already installed."/>
     <InstallExecuteSequence>

@@ -34,7 +34,7 @@ pub(super) fn send(payload: &[u8], timeout: u64) -> Result<UnixStream> {
 
 pub fn request(missing: &Packages) -> Result<()> {
     let apt = super::platform()?.is_apt();
-    let packages: Vec<_> = missing.iter().filter(|name| native(name, apt)).collect();
+    let packages = supported(missing, apt);
     if packages.is_empty() {
         return Ok(());
     }
@@ -46,12 +46,48 @@ pub fn request(missing: &Packages) -> Result<()> {
 }
 
 pub(super) fn transaction(payload: &[u8]) -> Result<()> {
-    let mut socket = send(payload, 900)?;
-    let mut reply = [0; 3];
-    if socket.read_exact(&mut reply).is_err() || &reply != b"OK\n" {
-        return Err("automatic transaction failed; check the PackMesh installer journal".into());
+    reply(send(payload, 900)?)
+}
+
+fn reply(mut socket: UnixStream) -> Result<()> {
+    let mut start = [0; 3];
+    if socket.read_exact(&mut start).is_ok() && &start == b"OK\n" {
+        return Ok(());
     }
-    Ok(())
+    let mut rest = Vec::new();
+    // Keep what arrived before a timeout.
+    let _ = socket.take(LIMIT as u64).read_to_end(&mut rest);
+    let text = [&start[..], &rest].concat();
+    Err(match String::from_utf8_lossy(&text).strip_prefix(FAILED) {
+        Some(reason) => reason.to_owned(),
+        None => "installer gave no answer; check the PackMesh installer journal".into(),
+    }
+    .into())
+}
+
+/// Sent instead of, or after, the usual answer and followed by the reason.
+pub(super) const FAILED: &str = "ERROR\n";
+
+/// The journal of this service instance holds the output of the package manager.
+fn failure(error: &str) -> String {
+    let command = || apt_install::command("/usr/bin/journalctl");
+    let output = env::var("INVOCATION_ID").ok().and_then(|id| {
+        let _ = command().arg("--sync").status();
+        command()
+            .args(["--quiet", "--no-pager", "--output=cat", "--lines=80"])
+            .arg(format!("_SYSTEMD_INVOCATION_ID={id}"))
+            .output()
+            .ok()
+    });
+    let output = output.map_or(String::new(), |o| {
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    });
+    format!("{FAILED}{error}\n{output}")
+}
+
+/// Packages that the local service can install. Others need the user.
+pub fn supported(missing: &Packages, apt: bool) -> Vec<&String> {
+    missing.iter().filter(|name| native(name, apt)).collect()
 }
 
 fn native(name: &str, apt: bool) -> bool {
@@ -96,9 +132,17 @@ fn targets(requested: &Packages, installed: &Packages, repos: &Packages) -> Vec<
 // repository selection, environment or command arguments in the system service.
 pub fn serve() -> Result<()> {
     let mut socket = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let result = handle(&mut socket);
+    if let Err(error) = &result {
+        let _ = socket.write_all(failure(&error.to_string()).as_bytes());
+    }
+    result
+}
+
+fn handle(socket: &mut UnixStream) -> Result<()> {
     socket.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut data = Vec::new();
-    Read::by_ref(&mut socket)
+    Read::by_ref(socket)
         .take((LIMIT + 1) as u64)
         .read_to_end(&mut data)?;
     let apt = packmesh::Platform::detect()?.is_apt();

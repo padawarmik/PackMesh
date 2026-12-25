@@ -479,8 +479,26 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
         // Last, so the updater only has to wait for this report. A failed package
         // must not block it, because the update may contain the fix.
         let failed = fs::read_to_string(r"C:\Program Files\PackMesh\update-failed").ok();
-        if let Some(status) = plan.update_status(action, failed.as_deref().map(str::trim), update) {
+        let mut problem = None;
+        let status = plan.update_status(action, failed.as_deref().map(str::trim), |version| {
+            update(version).inspect_err(|e| {
+                problem = Some(format!("Agent update to {version} failed: {e:#}"));
+            })
+        });
+        if let Some(status) = status {
             outcome.body["update_status"] = json!(status);
+            if status == "failed" {
+                let problem = problem.unwrap_or_else(|| {
+                    format!(
+                        "Agent update to {} failed during installation and will not be retried",
+                        plan.server_version
+                    )
+                });
+                match outcome.body["problems"].as_array_mut() {
+                    Some(list) => list.push(json!(problem)),
+                    None => outcome.body["problems"] = json!([problem]),
+                }
+            }
         }
         security::attach(&mut outcome.body, &plan, security::query);
         println!("{}", outcome.body["missing"]);
@@ -504,11 +522,9 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
         }
         Ok(outcome.failed)
     })();
-    if result.is_err()
-        && let Some(id) = operation
-    {
+    if let (Err(error), Some(id)) = (&result, operation) {
         let _ = post("failure")
-            .json(&json!({"operation_id":id,"reason":reason}))
+            .json(&json!({"operation_id":id,"reason":reason,"problems":[format!("{error:#}")]}))
             .send();
     }
     ensure!(!result?, "package operation failed");

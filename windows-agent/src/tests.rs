@@ -451,6 +451,15 @@ fn service_receives_one_exact_request_and_only_ok_succeeds() {
                     assert_eq!(sent, format!("{id}\n"));
                 }
             }
+            let (client, mut server) = tokio::io::duplex(4096);
+            let reason = format!("exit code 0x1\n{}end", "x".repeat(2000));
+            server
+                .write_all(format!("ERROR\n{reason}\0").as_bytes())
+                .await
+                .unwrap();
+            // Still connected: only the zero byte marks the end.
+            let error = exchange(client, "choco:git\n", Duration::from_secs(1)).await;
+            assert_eq!(error.unwrap_err().to_string(), reason);
             let (client, _silent) = tokio::io::duplex(128);
             assert!(
                 exchange(client, "choco:git\n", Duration::from_millis(10))
@@ -575,6 +584,14 @@ fn service_denial_reports_failed_operation_without_fallback() {
     assert_eq!(result.body["apply_failed"], true);
     assert_eq!(result.body["operation_id"], 7);
     assert_eq!(result.body["missing"].as_array().unwrap().len(), 2);
+    let problems = result.body["problems"].as_array().unwrap();
+    assert_eq!(problems.len(), 2);
+    assert!(
+        problems[0]
+            .as_str()
+            .unwrap()
+            .ends_with(" failed: service unavailable")
+    );
 }
 #[cfg(windows)]
 #[test]
