@@ -30,7 +30,7 @@ export function Notifications({ enabled, client }: { enabled?: boolean; client: 
           "Off. Set PACKMESH_NTFY_URL on the server, and PACKMESH_NTFY_TOKEN for a protected topic.",
         )}</p>}
       <ul>
-        <li>{t("Urządzenie z grupy server milczy od godziny, inne od doby.", "A device in the server group is silent for an hour, any other for a day.")}</li>
+        <li>{t("Urządzenie z grupy server milczy od godziny. Inne mogą być wyłączone.", "A device in the server group is silent for an hour. Others may be off.")}</li>
         <li>{t("Ten sam problem agenta wystąpił co najmniej dwa razy.", "The same agent problem occurred at least twice.")}</li>
         <li>{t("Pojawiła się krytyczna luka (Arch, Windows).", "There is a new critical vulnerability (Arch, Windows).")}</li>
         <li>{t("Aktualizacja agentów stanęła na pierwszym urządzeniu.", "Agent updates stopped at the first device.")}</li>

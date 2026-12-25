@@ -228,8 +228,9 @@ fn difference<'a>(
 }
 
 /// Everything that is wrong now. A problem counts from its second occurrence: one failed
-/// download is not worth a message. Servers are expected to run all the time. After a
-/// failed security scan the vulnerabilities already sent stay active: nothing is known.
+/// download is not worth a message. Only servers are expected to run all the time;
+/// other computers may simply be off. After a failed security scan the vulnerabilities
+/// already sent stay active: nothing is known.
 async fn active(pool: &PgPool) -> sqlx::Result<BTreeSet<Alert>> {
     let rows: Vec<Alert> = sqlx::query_as(
         "WITH paired AS (SELECT * FROM device_access WHERE token_hash IS NOT NULL),
@@ -237,8 +238,7 @@ async fn active(pool: &PgPool) -> sqlx::Result<BTreeSet<Alert>> {
             SELECT d.key AS name FROM (SELECT profiles FROM profile_revisions ORDER BY revision DESC LIMIT 1) p,
                 jsonb_each(p.profiles->'devices') d WHERE d.value->'groups' ? 'server')
          SELECT 'offline', name, '' FROM paired
-            WHERE last_seen < now() - CASE WHEN name IN (SELECT name FROM servers)
-                THEN interval '1 hour' ELSE interval '1 day' END
+            WHERE last_seen < now() - interval '1 hour' AND name IN (SELECT name FROM servers)
          UNION SELECT 'problem', p.device, p.summary FROM agent_problems p JOIN paired a ON a.name=p.device
             WHERE p.count > 1 AND (a.last_seen IS NULL OR p.last_at >= a.last_seen)
          UNION SELECT 'critical', a.name, concat(v->>'cve', ' (', item->>'name', ')') FROM paired a,

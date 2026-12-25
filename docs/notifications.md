@@ -23,7 +23,7 @@ The server can push messages to a topic of [ntfy](https://ntfy.sh), hosted or yo
 
 | Message | When | Also when it ends |
 | --- | --- | --- |
-| Stopped reporting | No report for an hour from a device in the `server` group, a day from any other | yes |
+| Stopped reporting | No report for an hour from a device in the `server` group. Other devices may be off | yes |
 | Agent problems | The same problem occurred at least twice and is still current | yes |
 | Critical vulnerabilities | A new critical CVE on Arch or pending critical patch on Windows. Debian and Ubuntu report no severity | no |
 | Agent update stopped | The first device of its kind refused the new agent, or did not confirm it within a day | no |
