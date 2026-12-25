@@ -1,6 +1,6 @@
 use super::{
-    acl, powershell, reply, setup_script, Package, Policy, Request, MAX_REQUEST, RESUME, ROOT,
-    UPDATE,
+    acl, powershell, reply, setup_script, Package, Policy, Request, CHOCO, CHOCO_SETUP,
+    MAX_REQUEST, RESUME, ROOT, TEMP, UPDATE,
 };
 use std::{
     ffi::OsString,
@@ -8,8 +8,8 @@ use std::{
     io::{self, Read, Write},
     mem::size_of_val,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    path::{Path, PathBuf},
-    process::Child,
+    path::Path,
+    process::{Child, Command},
     ptr::null_mut,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -31,8 +31,8 @@ use windows_sys::{
     core::w,
     Win32::{
         Foundation::{
-            LocalFree, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING,
-            INVALID_HANDLE_VALUE,
+            LocalFree, ERROR_ALREADY_EXISTS, ERROR_NO_DATA, ERROR_PIPE_CONNECTED,
+            ERROR_PIPE_LISTENING, INVALID_HANDLE_VALUE,
         },
         Security::{
             Authorization::{
@@ -41,7 +41,9 @@ use windows_sys::{
             GetTokenInformation, IsWellKnownSid, TokenUser, WinLocalSystemSid, SECURITY_ATTRIBUTES,
             TOKEN_QUERY, TOKEN_USER,
         },
-        Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX},
+        Storage::FileSystem::{
+            CreateDirectoryW, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX,
+        },
         System::{
             Pipes::*,
             Threading::{GetCurrentProcess, OpenProcessToken},
@@ -91,6 +93,9 @@ fn run(_: Vec<OsString>) {
         let policy = load()?;
         let mut pipe = create(&policy.sid)?;
         report(ServiceState::Running, 0).map_err(io::Error::other)?;
+        // Interrupted installers leave files behind.
+        let _ = std::fs::remove_dir_all(TEMP);
+        let _ = prepare_temp();
         // A reboot can interrupt the updater while it holds polling disabled.
         if Path::new(ROOT).join("update").exists() {
             let _ = powershell(&setup_script(RESUME)).spawn();
@@ -131,18 +136,10 @@ fn load() -> io::Result<Policy> {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
     }
-    Ok(read_policy()?.1)
+    read_policy()
 }
 
-/// Run by an administrator. Written in place: a replacement file could belong to a
-/// personal account, which the service rejects.
-pub fn set_panel_winget(on: bool) -> io::Result<()> {
-    let (path, mut policy) = read_policy()?;
-    policy.panel_winget = on;
-    std::fs::write(path, serde_json::to_vec(&policy)?)
-}
-
-fn read_policy() -> io::Result<(PathBuf, Policy)> {
+fn read_policy() -> io::Result<Policy> {
     let exe = std::env::current_exe()?.canonicalize()?;
     let dir = exe.parent().ok_or(io::ErrorKind::InvalidInput)?;
     if !dir.starts_with(std::fs::canonicalize(r"C:\Program Files")?) {
@@ -160,8 +157,7 @@ fn read_policy() -> io::Result<(PathBuf, Policy)> {
     if bytes.len() > 65536 {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let policy = Policy::parse(&bytes).ok_or(io::ErrorKind::InvalidData)?;
-    Ok((path, policy))
+    Ok(Policy::parse(&bytes).ok_or(io::ErrorKind::InvalidData)?)
 }
 
 // Reject reparse points, untrusted owners and even conditional/unrecognized
@@ -279,6 +275,23 @@ impl Read for Pipe {
             Err(e) if e.raw_os_error() == Some(ERROR_NO_DATA as i32) => {
                 Err(io::ErrorKind::WouldBlock.into())
             }
+            Err(e) => {
+                note(&format!("cannot read the request: {e}"));
+                Err(e)
+            }
+            Ok(0) => {
+                // Right after the connection an empty read can also mean "nothing yet".
+                let pipe = self.0.as_raw_handle();
+                // SAFETY: the handle is valid and every output pointer may be null.
+                let open = unsafe {
+                    PeekNamedPipe(pipe, null_mut(), 0, null_mut(), null_mut(), null_mut())
+                } != 0;
+                if open {
+                    return Err(io::ErrorKind::WouldBlock.into());
+                }
+                note("the client closed the connection");
+                Ok(0)
+            }
             other => other,
         }
     }
@@ -297,13 +310,33 @@ fn serve(pipe: &mut Pipe, sid: &str) -> io::Result<()> {
                     // Read per request, so a permission change or revocation applies at
                     // once. Only the account that may open this pipe can be served.
                     let response = match load() {
-                        Ok(policy) if policy.sid == sid => reply(
-                            pipe,
-                            &policy,
-                            || stopping() || start.elapsed() >= Duration::from_secs(5),
-                            execute,
-                        ),
-                        _ => b"ERROR\n",
+                        Ok(policy) if policy.sid == sid => {
+                            let mut accepted = false;
+                            let response = reply(
+                                pipe,
+                                &policy,
+                                || stopping() || start.elapsed() >= Duration::from_secs(5),
+                                |request| {
+                                    accepted = true;
+                                    execute(request)
+                                },
+                            );
+                            if !accepted {
+                                note(&format!(
+                                    "request refused after {} ms: invalid, not allowed or incomplete",
+                                    start.elapsed().as_millis()
+                                ));
+                            }
+                            response
+                        }
+                        Ok(_) => {
+                            note("policy.json now names another account; restart the service");
+                            b"ERROR\n"
+                        }
+                        Err(e) => {
+                            note(&format!("policy.json: {e}"));
+                            b"ERROR\n"
+                        }
                     };
                     // No blocking FlushFileBuffers: allow the reader to drain and close.
                     if pipe.0.write(response).is_ok_and(|n| n == response.len()) {
@@ -332,53 +365,151 @@ fn serve(pipe: &mut Pipe, sid: &str) -> io::Result<()> {
     }
     Ok(())
 }
-fn execute(request: Request<'_>) -> bool {
-    if stopping() {
-        return false;
+/// Clients only learn OK or ERROR. Administrators find the reason here.
+fn note(text: &str) {
+    let path = Path::new(ROOT).join("installer.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024) {
+        let _ = std::fs::rename(&path, Path::new(ROOT).join("installer.old.log"));
     }
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |t| t.as_secs());
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut file| writeln!(file, "{time} {text}"));
+}
+fn execute(request: Request<'_>) -> bool {
+    let name = match request.package {
+        Package::Winget(id) => format!("winget:{id}"),
+        Package::Choco(id) => format!("choco:{id}"),
+        Package::Agent(version) => format!("update {version}"),
+    };
+    let result = run_request(request);
+    match &result {
+        Ok(()) => note(&format!("{name}: OK")),
+        Err(e) => note(&format!("{name}: {e}")),
+    }
+    result.is_ok()
+}
+/// Any user may write to C:\Windows\Temp, where installers unpack and start programs.
+fn prepare_temp() -> io::Result<()> {
+    checked(Path::new(ROOT))?;
+    match std::fs::create_dir(TEMP) {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => Err(e),
+        _ => checked(Path::new(TEMP)),
+    }
+}
+fn run_request(request: Request<'_>) -> io::Result<()> {
+    if stopping() {
+        return Err(io::Error::other("service is stopping"));
+    }
+    let start = Instant::now();
+    prepare_temp()?;
     if matches!(request.package, Package::Choco(_)) {
-        let root = std::path::Path::new(r"C:\ProgramData\chocolatey");
-        if protected(root).is_err()
-            || protected(&root.join("bin")).is_err()
-            || protected(&root.join(r"bin\choco.exe")).is_err()
-        {
-            return false;
+        let root = Path::new(r"C:\ProgramData\chocolatey");
+        if request.removal_version.is_none() && !Path::new(CHOCO).exists() {
+            // Its setup runs scripts from this directory as SYSTEM.
+            claim_chocolatey()?;
+            protected_tree(root)?;
+            if let Err(e) = finish(powershell(CHOCO_SETUP), start) {
+                // Only succeeds when empty. Other Chocolatey installers refuse an existing one.
+                let _ = std::fs::remove_dir(root);
+                return Err(io::Error::other(format!("Chocolatey setup: {e}")));
+            }
         }
+        checked(root)?;
+        for path in ["choco.exe", "bin", r"bin\choco.exe", "lib"] {
+            checked(&root.join(path))?;
+        }
+        protected_tree(&root.join("helpers"))?;
     }
     if let Package::Agent(version) = request.package {
-        let Ok(mut updater) = UPDATER.lock() else {
-            return false;
-        };
-        if protected(Path::new(ROOT)).is_err()
-            || updater
-                .as_mut()
-                .is_some_and(|child| !matches!(child.try_wait(), Ok(Some(_))))
-            || !wait(request)
+        let mut updater = UPDATER
+            .lock()
+            .map_err(|_| io::Error::other("updater state is unavailable"))?;
+        checked(Path::new(ROOT))?;
+        if updater
+            .as_mut()
+            .is_some_and(|child| !matches!(child.try_wait(), Ok(Some(_))))
         {
-            return false;
+            return Err(io::Error::other("an update is already running"));
         }
-        *updater = powershell(&setup_script(UPDATE))
-            .env("PACKMESH_VERSION", version)
-            .spawn()
-            .ok();
-        return updater.is_some();
+        finish(request.command(), start)?;
+        *updater = None;
+        *updater = Some(
+            powershell(&setup_script(UPDATE))
+                .env("PACKMESH_VERSION", version)
+                .spawn()?,
+        );
+        return Ok(());
     }
-    wait(request)
+    finish(request.command(), start)
 }
-fn wait(request: Request<'_>) -> bool {
-    let Ok(mut child) = request.command().spawn() else {
-        return false;
-    };
-    let start = Instant::now();
+/// Any user may create folders in C:\ProgramData. Create this one with its final
+/// permissions, so nobody can put files in it before Chocolatey is installed.
+fn claim_chocolatey() -> io::Result<()> {
+    // SAFETY: the descriptor stays allocated until CreateDirectoryW has copied it.
+    unsafe {
+        let mut descriptor = null_mut();
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            w!("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)"),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            null_mut(),
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        let created = CreateDirectoryW(w!(r"C:\ProgramData\chocolatey"), &attributes);
+        let error = io::Error::last_os_error();
+        LocalFree(descriptor);
+        // The caller checks a directory that was already there.
+        if created == 0 && error.raw_os_error() != Some(ERROR_ALREADY_EXISTS as i32) {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+/// Name the object, or the reason in the log would not help.
+fn checked(path: &Path) -> io::Result<()> {
+    protected(path).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+}
+fn protected_tree(path: &Path) -> io::Result<()> {
+    checked(path)?;
+    // Chocolatey lets users append to its log files, and nothing runs them.
+    if path.is_dir() && path != Path::new(r"C:\ProgramData\chocolatey\logs") {
+        for entry in std::fs::read_dir(path)? {
+            protected_tree(&entry?.path())?;
+        }
+    }
+    Ok(())
+}
+// The client waits for one time limit, also when Chocolatey is installed first.
+fn finish(mut cmd: Command, start: Instant) -> io::Result<()> {
+    let mut child = cmd.spawn().map_err(|e| {
+        let program = Path::new(cmd.get_program()).display();
+        io::Error::new(e.kind(), format!("{program}: {e}"))
+    })?;
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => {
+                let code = status.code().unwrap_or(-1);
+                return Err(io::Error::other(format!("exit code 0x{code:08X}")));
+            }
             Ok(None) if !stopping() && start.elapsed() < Duration::from_secs(840) => {
                 sleep(Duration::from_millis(200))
             }
             _ => {
                 let _ = child.kill();
-                return false;
+                return Err(io::Error::other("time limit reached or service stopped"));
             }
         }
     }

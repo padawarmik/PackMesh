@@ -236,6 +236,7 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
     let mut operation = None;
     let mut removal = None;
     if action == "poll" {
+        cli::show_tray(&dir);
         let cursor = format!("{key}.poll");
         let since: packmesh::PollStamp = dir
             .token(&cursor)

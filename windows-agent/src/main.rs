@@ -1,7 +1,6 @@
 // Non-Windows builds expose only help and version; tests exercise the portable core.
 #![cfg_attr(not(any(windows, test)), allow(dead_code))]
 
-mod approval;
 mod removal;
 mod security;
 #[cfg(test)]
@@ -332,6 +331,11 @@ fn report_hint(code: Option<&str>) -> &'static str {
         _ => "",
     }
 }
+/// The server closes an operation after an hour and then rejects its report.
+/// The last package and the agent update after it may take 15 minutes each.
+fn may_start_package(elapsed: std::time::Duration) -> bool {
+    elapsed < std::time::Duration::from_secs(25 * 60)
+}
 struct Outcome {
     body: Value,
     failed: bool,
@@ -374,7 +378,6 @@ fn reconcile(
             if attempt.is_err() || !inventory.has(t) {
                 eprintln!("Installation failed or could not be verified: {package}");
                 failed = true;
-                break;
             }
         }
     }

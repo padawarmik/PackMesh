@@ -37,7 +37,7 @@ Set-Acl -LiteralPath $root -AclObject $acl
 Stage $Old 'v0.0.1'
 Install-Release "$root\update" $pin 'v0.0.1'
 Remove-Item "$root\update" -Recurse -Force
-Set-Content "$root\policy.json" (New-Policy $sid @()) -Encoding UTF8
+Set-Content "$root\policy.json" (New-Policy $sid) -Encoding UTF8
 & 'C:\Windows\System32\icacls.exe' "$root\*" /setowner '*S-1-5-32-544'
 $policy = (Get-FileHash "$root\policy.json").Hash
 $null = New-Service -Name PackMeshInstaller -BinaryPathName ('"' + $root + '\packmesh-installer.exe"') -StartupType Automatic
@@ -55,8 +55,8 @@ foreach ($bad in @('S-1-5-21-1-2-3-4', $target), @($sid, 'https://other.example 
 }
 Write-Host 'PASS existing installation checks'
 
-Stage $New 'v0.16.0'
-Update-Release $root $pin 'v0.16.0'
+Stage $New 'v0.17.0'
+Update-Release $root $pin 'v0.17.0'
 Check-Running 'upgrade'
 $after = Hashes
 Check ($after -ne $before) 'Binaries were not replaced'
@@ -88,17 +88,92 @@ while ((Test-Path "$root\update") -and (Get-Date) -lt $deadline) { Start-Sleep 1
 Check-Running 'interrupted update'
 Write-Host 'PASS interrupted update'
 
-# The consent command keeps other permissions and an owner the service still trusts.
-foreach ($state in 'on', 'off') {
-    & "$root\packmesh-installer.exe" panel-winget $state
-    Check ($LASTEXITCODE -eq 0) "panel-winget $state failed"
-    $saved = Get-Content "$root\policy.json" -Raw | ConvertFrom-Json
-    Check ($saved.panel_winget -eq ($state -eq 'on') -and $saved.sid -ceq $sid) "Unexpected policy after $state"
-    Restart-Service PackMeshInstaller
-    Start-Sleep 2
-    Check ((Get-Service PackMeshInstaller).Status -eq 'Running') "Service rejects the policy after $state"
+# Installs need no local permission. The service runs as SYSTEM, like on a real computer.
+function Request-Install($Package, $Delay = 0) {
+    # .NET asks for more than the pipe grants unless the exact rights are given.
+    $rights = [IO.Pipes.PipeAccessRights]0x12008b
+    $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', 'PackMeshInstaller', $rights, 'None', 'Identification', 'None')
+    try {
+        $pipe.Connect(10000)
+        Start-Sleep -Milliseconds $Delay
+        $line = [Text.Encoding]::ASCII.GetBytes("$Package`n")
+        $pipe.Write($line, 0, $line.Length)
+        [IO.StreamReader]::new($pipe).ReadLine()
+    } finally { $pipe.Dispose() }
 }
-# Windows PowerShell turns redirected native stderr into a terminating error.
-$invalid = Start-Process "$root\packmesh-installer.exe" -ArgumentList 'panel-winget', 'maybe' -Wait -PassThru -WindowStyle Hidden
-Check ($invalid.ExitCode -ne 0) 'Invalid consent accepted'
-Write-Host 'PASS panel consent'
+# The service hides WinGet's output, so repeat the call as SYSTEM and show everything.
+function Show-WinGetLog {
+    Write-Host "answer: '$result'"
+    Get-Content "$root\installer.log" -ErrorAction Continue | Out-Host
+    if (Test-Path C:\ProgramData\chocolatey) { & icacls.exe C:\ProgramData\chocolatey 'C:\ProgramData\chocolatey\*' | Out-Host }
+    $script = {
+        "TEMP=$env:TEMP"
+        $apps = Get-ChildItem 'C:\Program Files\WindowsApps' -Directory | Where-Object Name -Match 'DesktopAppInstaller|VCLibs|WindowsAppRuntime'
+        $apps | ForEach-Object { "$($_.CreationTime.ToString('s')) $($_.Name) winget.exe=$(Test-Path "$($_.FullName)\winget.exe")" }
+        Get-AppxPackage -AllUsers Microsoft.DesktopAppInstaller | ForEach-Object { "registered $($_.PackageFullName) $($_.Status)" }
+        $libraries = $apps | Where-Object Name -Match '^Microsoft\.VCLibs\.140\.00(\.UWPDesktop)?_.*_x64__' | ForEach-Object FullName
+        $env:Path = (@($env:Path) + $libraries) -join ';'
+        foreach ($app in $apps | Where-Object Name -Match '^Microsoft\.DesktopAppInstaller_.*_x64__') {
+            "=== $($app.Name)"
+            & "$($app.FullName)\winget.exe" --version 2>&1
+            "version exit 0x$('{0:X8}' -f $LASTEXITCODE)"
+            & "$($app.FullName)\winget.exe" install --id WinDirStat.WinDirStat --exact --source winget --scope machine --silent --disable-interactivity --accept-package-agreements --accept-source-agreements --verbose-logs 2>&1
+            "install exit 0x$('{0:X8}' -f $LASTEXITCODE)"
+        }
+    }
+    $out = 'C:\Windows\Temp\packmesh-winget.txt'
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("& { $script } *> $out"))
+    $action = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -EncodedCommand $encoded"
+    Register-ScheduledTask PackMeshDiagnosis -Action $action -User SYSTEM -RunLevel Highest -Force | Out-Null
+    Start-ScheduledTask PackMeshDiagnosis
+    for ($i = 0; $i -lt 90; $i++) {
+        Start-Sleep 1
+        if ((Get-ScheduledTask PackMeshDiagnosis).State -ne 'Running') { break }
+    }
+    Get-Content $out -ErrorAction Continue | Out-Host
+    Get-ChildItem "$root\temp", C:\Windows\Temp, C:\Windows\SystemTemp, C:\Windows\System32\config\systemprofile\AppData\Local -Recurse -File -Filter 'WinGet*.log' -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime | Select-Object -Last 4 |
+        ForEach-Object { Write-Host "--- $($_.FullName)"; Get-Content $_.FullName -Tail 60 | Out-Host }
+}
+function Installed($Name) {
+    Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+        Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -like "$Name*" }
+}
+Check (!(Installed 'WinDirStat')) 'The test package is already installed'
+# The service must wait for a request that arrives some time after the connection.
+Check ((Request-Install 'choco:--invalid' 500) -ceq 'ERROR') 'Invalid package accepted'
+Check (!(Select-String -LiteralPath "$root\installer.log" -SimpleMatch 'closed the connection')) 'A request was refused before it arrived'
+Write-Host 'PASS delayed request'
+$started = Get-Date
+$result = Request-Install 'winget:WinDirStat.WinDirStat'
+if ($result -cne 'OK') { Show-WinGetLog }
+Check ($result -ceq 'OK') 'WinGet installation failed'
+Check (Installed 'WinDirStat') 'WinGet reported success without installing'
+Write-Host 'PASS WinGet installation'
+
+$choco = 'C:\ProgramData\chocolatey'
+if (Test-Path $choco) { Move-Item $choco "$choco-before" }
+# Any user could have created this directory, so its content must never run as SYSTEM.
+New-Item -ItemType Directory "$choco\helpers" | Out-Null
+Check ((Request-Install 'choco:jq') -ceq 'ERROR') 'A writable Chocolatey directory was trusted'
+Check (!(Test-Path "$choco\bin")) 'Chocolatey was installed into a writable directory'
+Remove-Item $choco -Recurse
+Write-Host 'PASS writable Chocolatey directory'
+
+$result = Request-Install 'choco:jq'
+if ($result -cne 'OK') { Show-WinGetLog }
+Check ($result -ceq 'OK') 'Chocolatey installation failed'
+Check (Test-Path "$choco\lib\jq") 'Chocolatey reported success without installing'
+Write-Host 'PASS Chocolatey installation, including Chocolatey itself'
+
+# Chocolatey has written log files by now, and users may append to them.
+Remove-Item "$choco\bin\choco.exe"
+$result = Request-Install 'choco:jq'
+if ($result -cne 'OK') { Show-WinGetLog }
+Check ($result -ceq 'OK') 'Chocolatey was not repaired'
+Write-Host 'PASS Chocolatey repair'
+$shared = @(Get-ChildItem C:\Windows\Temp\WinGet, C:\Windows\Temp\chocolatey -Recurse -File -ErrorAction SilentlyContinue | Where-Object LastWriteTime -GT $started)
+Check ($shared.Count -eq 0) "Installers used the shared temporary directory: $($shared.FullName)"
+Check (Test-Path "$root\temp\WinGet") 'WinGet did not use the protected temporary directory'
+Write-Host 'PASS protected temporary directory'
+Check ((Request-Install 'winget:PackMesh.DoesNotExist') -ceq 'ERROR') 'A missing package was reported as installed'

@@ -219,7 +219,11 @@ fn runtime_dir(current: Option<&Path>, own: PathBuf, uid: u32) -> Option<PathBuf
 }
 
 fn systemctl() -> Command {
-    let mut cmd = Command::new("systemctl");
+    user_manager("systemctl")
+}
+
+fn user_manager(program: &str) -> Command {
+    let mut cmd = Command::new(program);
     cmd.arg("--user");
     let current = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
     if let Ok(uid) = uid()
@@ -243,6 +247,34 @@ fn linger() -> Option<bool> {
         .ok()?;
     // Fails for a user who is neither signed in nor lingering.
     Some(out.status.success() && out.stdout.trim_ascii() == b"yes")
+}
+
+/// Start the tray icon once after an installation or update. Otherwise it would
+/// appear only at the next sign-in. The app itself respects the user's opt-out.
+pub(super) fn show_tray(dir: &super::files::Dir) {
+    const APP: &str = "/usr/bin/packmesh-gui";
+    let version = env!("CARGO_PKG_VERSION");
+    let desktop = || {
+        systemctl()
+            .args(["--quiet", "is-active", "graphical-session.target"])
+            // `poll` prints JSON, so nothing else may write to its output.
+            .stdout(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    if dir.token("tray").is_ok_and(|v| v == version)
+        || !std::path::Path::new(APP).exists()
+        || !desktop()
+        // Record first: a failing start must not repeat on every poll.
+        || dir.replace("tray", version.as_bytes()).is_err()
+    {
+        return;
+    }
+    // A unit of its own, because systemd ends this service's processes with it.
+    let _ = user_manager("systemd-run")
+        .args(["--quiet", "--collect", APP, "--tray-auto"])
+        .stdout(std::process::Stdio::null())
+        .status();
 }
 
 pub(super) fn enable_timer() -> Result<()> {

@@ -16,14 +16,9 @@ foreach ($node in $ast.EndBlock.Statements) {
         . ([scriptblock]::Create($node.Extent.Text))
     }
 }
-Check ((New-Policy 'S-1-5-21-1-2-3-1001' @() | ConvertFrom-Json).packages.Count -eq 0) 'Default deny'
 $sid = 'S-1-5-21-1-2-3-1001'
-$p = New-Policy $sid @('winget:Vendor.App','choco:id') | ConvertFrom-Json
-Check ($p.sid -eq $sid -and ($p.packages -join ',') -ceq 'winget:Vendor.App,choco:id') 'Explicit policy'
-Reject { New-Policy 'S-1-5-18' @() }
-foreach ($bad in 'choco:ALL','winget:Foo','winget:x..y','cmd:foo','choco:-x',"choco:id`n",'winget:A.B /x') {
-    Reject { New-Policy $sid @($bad) }
-}
+Check ((New-Policy $sid | ConvertFrom-Json).sid -ceq $sid) 'Policy account'
+Reject { New-Policy 'S-1-5-18' }
 
 Check-Target 'https://fleet.example:8443' 'pc-1'
 Reject { Check-Target 'https://fleet.example/path' 'pc' }

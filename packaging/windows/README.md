@@ -1,9 +1,9 @@
-# Windows x64 setup (0.16.0)
+# Windows x64 setup (0.17.0)
 
-Use a Windows machine with Windows and Program Files on C:, and a PackMesh 0.16.0 HTTPS server. Review [the service requirements](../../windows-service/README.md) first, including WinGet for the user and Microsoft.WinGet.Client for LocalSystem, or optional Chocolatey 2.x. Never disable UAC or change execution policy for this installer.
+Use a Windows machine with Windows and Program Files on C:, and a PackMesh 0.17.0 HTTPS server. Review [the service requirements](../../windows-service/README.md) first, including WinGet for the user and Microsoft.WinGet.Client for LocalSystem, or optional Chocolatey 2.x. Never disable UAC or change execution policy for this installer.
 
 1. As the intended user, run `whoami /user` and note the local or domain user SID. Create and publish the device in the dashboard.
-2. Obtain `install.ps1` from release `v0.16.0` and compare it to [setup.ps1](setup.ps1) from a trusted checkout of that tag. The script is the trust anchor: do not pipe a download into PowerShell. Review it and keep the administrator's copy in an administrator-controlled directory. In elevated x64 Windows PowerShell, run the MSI installation once, substituting your actual values:
+2. Obtain `install.ps1` from release `v0.17.0` and compare it to [setup.ps1](setup.ps1) from a trusted checkout of that tag. The script is the trust anchor: do not pipe a download into PowerShell. Review it and keep the administrator's copy in an administrator-controlled directory. In elevated x64 Windows PowerShell, run the MSI installation once, substituting your actual values:
 
 ```powershell
 .\install.ps1 -Server https://fleet.example.org -Device laptop -UserSid 'S-1-5-21-1-2-3-1001'
@@ -11,7 +11,7 @@ Use a Windows machine with Windows and Program Files on C:, and a PackMesh 0.16.
 
 Setup uses .NET to verify the MSI before running Windows Installer. No GnuPG is required. The installer pins the RSA-3072 public modulus (exponent 65537). GitHub Actions signs the ASCII string `vX.Y.Z:<lowercase MSI SHA-256>` without a newline using RSA PKCS#1 v1.5 with SHA-256 and the `WINDOWS_SIGNING_KEY` PEM secret. The `.rsa` file is a raw signature, not Authenticode. Only exit 0 continues to policy, service and limited user task setup. Running the MSI alone skips verification and configuration.
 
-The default policy permits no installs. To allow reviewed packages, append e.g. `-Packages 'winget:Git.Git','choco:vlc'`. This grants the selected account direct local permission to request these installs even outside PackMesh. Approval covers future package code and dependencies. Change `policy.json` as administrator; the service reads it for every request (0.14.0+). To manage WinGet packages only in the dashboard, see [below](#managing-winget-packages-from-the-dashboard-0140).
+No packages are installed during setup. See [package installs](#package-installs-0170) for what the dashboard can install later.
 
 3. Generate a pairing code. In a **non-elevated** terminal as the selected user, run:
 
@@ -31,25 +31,25 @@ to the clock and drag PackMesh to the taskbar to keep it visible. Double-click
 the icon to open the app. Accounts that never paired get no icon. Pairing and task changes stay in the
 setup script and Task Scheduler.
 
-## Managing WinGet packages from the dashboard (0.14.0+)
+## Package installs (0.17.0+)
 
-By default the computer installs only packages listed in `policy.json`. To skip
-that list for WinGet, open **PackMesh** on the computer, turn on *Let the
-dashboard install WinGet packages* and approve the administrator prompt. Without
-the app, run in an elevated terminal (`off` revokes it at once):
+A device in Auto installs the WinGet and Chocolatey packages of its profile
+without a local list, consent or UAC prompt. The service runs `winget.exe` from
+App Installer as SYSTEM, so App Installer must be present; Windows 11 includes
+it. Chocolatey is installed when a profile first needs it. A
+package that fails does not stop the others. After 25 minutes the remaining
+packages wait for the next sync. WinGet packages need an installer
+for the whole computer; ones that offer only a per-user installer fail. The
+service writes the reason for each refusal or failure to
+`C:\Program Files\PackMesh\installer.log`. For the Chocolatey setup, exit code 2
+means a wrong checksum, 3 an existing installation in another directory, which
+PackMesh does not use, and 4 an incomplete installation.
 
-```powershell
-& 'C:\Program Files\PackMesh\packmesh-installer.exe' panel-winget on
-```
-
-This is off by default and cannot be turned on remotely. It lets dashboard
-administrators, and **any process running as the paired account**, install any
-package from the WinGet source with system rights. It does not cover Chocolatey,
-whose packages still need an entry in `packages`, or removals. The device mode
-still applies: only Auto installs without asking.
-
-The device page shows whether consent is given and which missing packages the
-computer refuses. A refused package no longer stops the remaining ones.
+**Security:** dashboard administrators, and **any process running as the paired
+account**, can install any package from these two sources with system rights.
+Pair only accounts and servers you trust with that. Older versions required
+`packages` or `panel_winget` in `policy.json`; both are now ignored. Removals
+still need the separate list below.
 
 ## Allowing one-click removals
 
@@ -71,7 +71,7 @@ uninstall strings are executed. Different manager IDs may refer to the same prod
 
 From server 0.16.0, the agent always updates itself, in every mode and without an entry in `policy.json`. Polling must be active. Windows devices have their own canary: one device updates first and the others wait for its successful report.
 
-The agent asks PackMeshInstaller for the server's version. The service accepts only newer stable versions, downloads that release's MSI from GitHub into the protected installation directory and checks its RSA signature against the built-in key. A separate SYSTEM process then disables PackMeshPoll, waits for the running sync, stops the service, closes the PackMesh app, installs the MSI and restores the service and task. Policy, pairing and task settings stay. The tray icon returns at the next sign-in.
+The agent asks PackMeshInstaller for the server's version. The service accepts only newer stable versions, downloads that release's MSI from GitHub into the protected installation directory and checks its RSA signature against the built-in key. A separate SYSTEM process then disables PackMeshPoll, waits for the running sync, stops the service, closes the PackMesh app, installs the MSI and restores the service and task. Policy, pairing and task settings stay. The tray icon returns with the first sync of the new version. Failed packages do not block agent updates.
 
 If installation fails, Windows Installer rolls back, the old version keeps running and the version is written to `update-failed`. The agent does not retry that version. After fixing the cause, delete the file as an administrator or rerun setup. If a reboot interrupts the update, the service restores polling at startup.
 

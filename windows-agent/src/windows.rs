@@ -1,4 +1,4 @@
-use super::{approval::Approval, *};
+use super::*;
 use std::{
     env, fs,
     io::{self, IsTerminal, Write},
@@ -117,6 +117,22 @@ impl Store {
     pub fn load(&self) -> Result<Credential> {
         load(&self.dir)
     }
+    /// An update closes the icon, and otherwise it returns only at the next sign-in.
+    fn show_updated_tray(&self) {
+        let marker = self.dir.join("tray");
+        if !fs::read_to_string(&marker).is_ok_and(|v| v == VERSION)
+            && fs::write(marker, VERSION).is_ok()
+        {
+            show_tray();
+        }
+    }
+}
+// Optional: a missing desktop app must not fail pairing or a sync.
+fn show_tray() {
+    let _ = env::current_exe()
+        .map_err(Into::into)
+        .and_then(|exe| command(&exe.with_file_name("packmesh-gui.exe")))
+        .and_then(|mut cmd| Ok(cmd.arg("--tray-auto").spawn()?));
 }
 fn load(dir: &Path) -> Result<Credential> {
     let blob = fs::read(dir.join("credential.dpapi")).context("not paired")?;
@@ -177,7 +193,6 @@ pub(super) fn status() -> Result<()> {
             "report_system": env::var("PACKMESH_REPORT_SYSTEM").as_deref() != Ok("0"),
             "report_health": true,
             "missing_tools": [],
-            "panel_winget": policy().and_then(|p| Approval::parse(&p)).map(|a| a.panel_winget),
             "last_run_ok": task.ok,
             "last_run": task.ran,
         })
@@ -398,11 +413,13 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
     }
     let mut c = store.load()?;
     c.check(base, device)?;
+    let started = std::time::Instant::now();
     let endpoint = format!("{base}/v1/devices/{device}");
     let post = |path: &str| device_request(client.post(format!("{endpoint}/{path}")), &c.token);
     let mut operation = None;
     let mut removal = None;
     if action == Action::Poll {
+        store.show_updated_tray();
         let poll: Poll = response(post("claim").json(
             &json!({"scheduled":true,"agent_version":VERSION,"since":c.since,"removal":true}),
         ))?;
@@ -436,7 +453,6 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
                 .is_none_or(|(rev, _)| *rev == plan.revision),
             "profile changed after removal claim"
         );
-        let approval = policy().and_then(|p| Approval::parse(&p));
         let mut outcome = reconcile(
             &plan,
             action,
@@ -453,25 +469,18 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
                 Ok(inventory)
             },
             |t, confirm| {
-                // Skip instead of failing, so one refused package does not stop the others.
-                if t.removal_version.is_none() && approval.as_ref().is_some_and(|a| !a.allows(t)) {
-                    eprintln!("Not approved on this computer: {}:{}", t.source, t.id);
+                if !may_start_package(started.elapsed()) {
+                    eprintln!("Left for the next sync: {}:{}", t.source, t.id);
                     return Ok(false);
                 }
                 install(t, confirm)
             },
         )?;
-        if let Some(approval) = &approval {
-            approval.attach(&mut outcome.body);
-        }
-        // Last, so the updater only has to wait for this report.
-        if !outcome.failed {
-            let failed = fs::read_to_string(r"C:\Program Files\PackMesh\update-failed").ok();
-            if let Some(status) =
-                plan.update_status(action, failed.as_deref().map(str::trim), update)
-            {
-                outcome.body["update_status"] = json!(status);
-            }
+        // Last, so the updater only has to wait for this report. A failed package
+        // must not block it, because the update may contain the fix.
+        let failed = fs::read_to_string(r"C:\Program Files\PackMesh\update-failed").ok();
+        if let Some(status) = plan.update_status(action, failed.as_deref().map(str::trim), update) {
+            outcome.body["update_status"] = json!(status);
         }
         security::attach(&mut outcome.body, &plan, security::query);
         println!("{}", outcome.body["missing"]);
@@ -491,10 +500,7 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
         }
         if action == Action::Provision {
             eprintln!("Open PackMesh from the Start menu or its icon near the clock.");
-            // Optional: a missing desktop app must not fail the pairing.
-            let _ = command(&env::current_exe()?.with_file_name("packmesh-gui.exe"))?
-                .arg("--tray-auto")
-                .spawn();
+            show_tray();
         }
         Ok(outcome.failed)
     })();

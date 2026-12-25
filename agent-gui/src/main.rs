@@ -348,38 +348,6 @@ impl App {
                     }
                 }
             }
-            if let Some(value) = s.panel_winget {
-                let mut on = value;
-                let toggle = egui::Checkbox::new(
-                    &mut on,
-                    t(
-                        "Pozwól panelowi instalować pakiety WinGet",
-                        "Let the dashboard install WinGet packages",
-                    ),
-                );
-                if ui.add_enabled(self.busy.is_none(), toggle).changed() {
-                    self.act(
-                        ui.ctx(),
-                        t(
-                            "Czekam na zgodę administratora…",
-                            "Waiting for administrator approval…",
-                        ),
-                        t(
-                            "Zapisano. Panel zobaczy zmianę po następnym raporcie.",
-                            "Saved. The dashboard updates after the next report.",
-                        ),
-                        move || agent::set_panel_winget(on),
-                    );
-                }
-                ui.label(
-                    RichText::new(t(
-                        "Osoby zarządzające panelem i programy na tym koncie będą mogły instalować dowolne pakiety WinGet z uprawnieniami systemu. Nie dotyczy Chocolatey ani odinstalowywania.",
-                        "Dashboard administrators and programs on this account will be able to install any WinGet package with system rights. Does not cover Chocolatey or uninstalling.",
-                    ))
-                    .color(MUTED)
-                    .size(12.0),
-                );
-            }
             let mut on = self.autostart;
             let label = t("Ikona w zasobniku po zalogowaniu", "Tray icon at sign-in");
             if ui.checkbox(&mut on, label).changed() {
@@ -531,7 +499,39 @@ fn single_tray() -> Option<std::fs::File> {
     Some(file)
 }
 
+/// Without a terminal nobody sees an error message, so show it on the desktop.
+fn show_error(text: &str) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let title = wide(t("PackMesh – błąd", "PackMesh error"));
+        // SAFETY: both strings are NUL-terminated and outlive the call.
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                wide(text).as_ptr(),
+                title.as_ptr(),
+                MB_OK | MB_ICONERROR,
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = agent::command("notify-send".into())
+        .args(["--app-name=PackMesh", "--icon=packmesh", "PackMesh", text])
+        .status();
+}
+
 fn main() -> Result<(), String> {
+    let result = run();
+    if let Err(e) = &result {
+        eprintln!("{e}");
+        show_error(e);
+    }
+    result
+}
+
+fn run() -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["--version"] => {
@@ -539,6 +539,10 @@ fn main() -> Result<(), String> {
             return Ok(());
         }
         [mode @ ("--tray" | "--tray-auto")] => {
+            // First, because the agent also tries to start a running icon.
+            let Some(_lock) = single_tray() else {
+                return Ok(());
+            };
             // Started by the system for every user: respect an opt-out and
             // stay away from accounts that never paired.
             if mode == "--tray-auto"
@@ -549,16 +553,13 @@ fn main() -> Result<(), String> {
             }
             // Resolve now: after a package upgrade the running file is gone.
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let Some(_lock) = single_tray() else {
-                return Ok(());
-            };
             return tray::run(exe);
         }
         [] => {}
         _ => return Err("usage: packmesh-gui [--tray | --version]".into()),
     }
     // Show the icon right after installation, not only at the next sign-in.
-    if cfg!(windows) && autostart::enabled() {
+    if autostart::enabled() {
         start_tray();
     }
     let icon = eframe::icon_data::from_png_bytes(ICON).map_err(|e| e.to_string())?;
