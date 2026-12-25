@@ -1242,6 +1242,16 @@ send(installed('git'), installed('jq'))
 listing = tool(reader, 'list_packages', device='laptop', query='jq')
 assert listing['total'] == 1 and listing['packages'][0]['name'] == 'jq'
 assert isinstance(tool(reader, 'list_package_changes', device='laptop'), list)
+
+# One search covers every paired device. Exact names come first.
+found = api('/v1/admin/packages?q=JQ', admin)
+assert found == tool(reader, 'find_package', q='jq') and not found['more']
+assert {'device': 'laptop', 'source': 'pacman', 'name': 'jq'}.items() <= found['packages'][0].items(), found
+assert all('jq' in p['name'].lower() for p in found['packages'])
+assert api('/v1/admin/packages?q=%25%25', admin) == {'packages': [], 'more': False}, 'wildcards are plain text'
+api('/v1/admin/packages?q=j', admin, status=400)
+api('/v1/admin/packages?q=jq%00x', admin, status=400)
+api('/v1/admin/packages?q=jq', status=401)
 assert {op['device'] for op in tool(reader, 'list_operations', device='busy', routine=True)} == {'busy'}
 assert tool(reader, 'list_operations', typo=1) == 'Unknown argument: typo'
 assert tool(reader, 'list_operations', kind='typo').startswith('Invalid arguments')

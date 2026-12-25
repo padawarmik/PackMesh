@@ -143,6 +143,13 @@ fn tools(write: bool) -> Vec<Value> {
             &["device"],
         ),
         tool(
+            "find_package",
+            true,
+            "Find an installed package on all devices by part of its name, with versions. Best matches first, up to 500 rows.",
+            json!({"q":{"type":"string","minLength":2,"maxLength":100}}),
+            &["q"],
+        ),
+        tool(
             "list_package_changes",
             true,
             "Package installs, removals and version changes on a device, newest first, 100 per page.",
@@ -365,6 +372,7 @@ async fn call(f: &Fleet, user: User, name: &str, args: &Value) -> Result<Value, 
                 .map_err(explain)?;
             return select(&report, &listing);
         }
+        "find_package" => changes::find(state, Query(arguments(args)?)).await,
         "list_package_changes" => {
             let device = arguments::<Device>(args)?.device;
             changes::list(state, Path(device), Query(arguments(args)?)).await

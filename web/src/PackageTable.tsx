@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { PackageSearch } from "./Catalog";
 import type { api } from "./api";
@@ -52,10 +52,13 @@ function Target({ pkg, platform, mappings, others, save, close, search }: {
 }
 
 /** Packages of one group with their name on every platform. Submits hidden form fields. */
-export function PackageTable({ group, profiles, packages, setPackages, search }: {
+export function PackageTable({ group, profiles, packages, setPackages, search, changed }: {
   group?: string; profiles: Profiles; packages: string[]; setPackages: (next: string[]) => void; search: Search;
+  /** Called after the hidden fields contain a new value. */
+  changed?: () => void;
 }) {
   const [mappings, setMappings] = useState(profiles.mappings);
+  useEffect(() => changed?.(), [packages, mappings]);
   const [editing, setEditing] = useState<{ pkg: string; platform: Platform }>();
   const [text, setText] = useState("");
   function add(names: string) {

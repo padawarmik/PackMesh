@@ -8,6 +8,10 @@ export type Rollout = {
 export type RolloutSummary = Omit<Rollout, "waves"> & { count: number };
 export type McpToken = { id: number; name: string; write: boolean; expires_at: number; last_used: number | null };
 export type OperationFilter = { device?: string; kind?: string; status?: string; routine?: boolean };
+export type FoundPackage = {
+  device: string; source: string; name: string; version: string; update: string | null; vulnerable: boolean; dependency: boolean;
+};
+export type Found = { packages: FoundPackage[]; more: boolean };
 export class Conflict extends Error {}
 export function api(onUnauthorized?: () => void) {
   async function request<T>(
@@ -57,6 +61,7 @@ export function api(onUnauthorized?: () => void) {
     catalog: (q: string, source?: CatalogSource) => request<Catalog>(
       `/v1/admin/catalog?q=${encodeURIComponent(q)}${source ? `&source=${encodeURIComponent(source)}` : ""}`,
     ),
+    packages: (q: string) => request<Found>(`/v1/admin/packages?q=${encodeURIComponent(q)}`),
     operations: ({ device, kind, status, routine }: OperationFilter, before?: number) => {
       const query = new URLSearchParams();
       for (const [key, value] of Object.entries({ device, kind, status, routine, before }))

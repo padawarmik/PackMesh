@@ -29,6 +29,7 @@ A proxy that asks for its own sign-in must let `/mcp` through.
 | `get_fleet` | read | Revision, profiles and the last state of every device |
 | `get_revision` | read | Profiles of an earlier revision |
 | `list_packages` | read | Installed packages, with filters |
+| `find_package` | read | Find a package on all devices, with versions |
 | `list_package_changes` | read | Package history of a device |
 | `list_operations` | read | Operation history, with filters |
 | `search_catalog` | read | Search public package catalogs |
