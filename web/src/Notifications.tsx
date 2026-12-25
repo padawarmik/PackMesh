@@ -32,7 +32,7 @@ export function Notifications({ enabled, client }: { enabled?: boolean; client: 
       <ul>
         <li>{t("Urządzenie z grupy server milczy od godziny, inne od doby.", "A device in the server group is silent for an hour, any other for a day.")}</li>
         <li>{t("Ten sam problem agenta wystąpił co najmniej dwa razy.", "The same agent problem occurred at least twice.")}</li>
-        <li>{t("Pojawiła się krytyczna luka w zainstalowanym pakiecie.", "An installed package has a critical vulnerability.")}</li>
+        <li>{t("Pojawiła się krytyczna luka (Arch, Windows).", "There is a new critical vulnerability (Arch, Windows).")}</li>
         <li>{t("Aktualizacja agentów stanęła na pierwszym urządzeniu.", "Agent updates stopped at the first device.")}</li>
         <li>{t("Zlecona aktualizacja systemu się nie udała.", "A scheduled system upgrade failed.")}</li>
       </ul>

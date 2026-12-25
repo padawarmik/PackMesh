@@ -1395,12 +1395,21 @@ assert titled('noisy: critical vulnerabilities') == ['CVE-2026-1111 (openssl)']
 assert next(m for m in sent if m['title'] == 'noisy: agent problems')['click'] == origin + '/#device/noisy/problems'
 api('/v1/admin/notifications/test', admin, {}, 204)
 assert titled('PackMesh test')
-answer = 403
-api('/v1/admin/notifications/test', admin, {}, 502)
-tell('noisy')
+tell('noisy')  # No security data: the vulnerability is not known to be gone.
+assert titled('noisy: problems resolved')
+tell('noisy', problems=['install failed'])
 time.sleep(3)
-answer = 200
-assert titled('noisy: problems resolved'), 'a rejected message is sent again'
+for answer in [403, 308]:
+    sent.clear()
+    api('/v1/admin/notifications/test', admin, {}, 502)
+    tell('noisy')
+    time.sleep(3)
+    answer = 200
+    assert titled('noisy: problems resolved'), 'an undelivered message is sent again'
+    tell('noisy', problems=['install failed'])
+    assert titled('noisy: agent problems')
+sent.clear()
+tell('noisy', inventory=[affected])
 # A server is late after an hour, another computer after a day. The first half minute is quiet.
 sql("UPDATE device_access SET last_seen=now()-interval '2 hours' WHERE name IN ('box','pc')")
 assert titled('box stopped reporting', 60)
@@ -1416,6 +1425,12 @@ titles = [m['title'] for m in sent]
 assert 'pc reports again' not in titles, 'a revoked device did not come back'
 for title in set(titles) - {'PackMesh test'}:
     assert titles.count(title) == 1, (title, titles)
+assert 'noisy: critical vulnerabilities' not in titles, 'a failed scan does not repeat a known vulnerability'
+clean = {'os': 'Arch Linux', 'kernel': 'linux', 'kind': 'desktop', 'packages': 1, 'vulnerable_packages': 0}
+tell('noisy', system=clean)
+time.sleep(3)
+tell('noisy', inventory=[affected])
+assert titled('noisy: critical vulnerabilities'), 'a vulnerability can come back after a clean scan'
 print('Notifications: delayed delivery, retries, thresholds, recovery and privacy passed')
 auth(origin + "/auth/logout", session, 403, "POST")
 with subscribe() as stream:

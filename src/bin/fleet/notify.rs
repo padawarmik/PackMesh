@@ -21,6 +21,12 @@ pub(super) struct Ntfy {
 /// Kind, device and item, as stored.
 type Alert = (String, String, String);
 
+struct Failure {
+    reason: String,
+    /// Only this message is at fault, so others may still get through.
+    message: bool,
+}
+
 fn setting(name: &str) -> Option<String> {
     env::var(name).ok().filter(|value| !value.trim().is_empty())
 }
@@ -53,12 +59,13 @@ impl Ntfy {
         let (server, topic) = target(&url).ok_or(
             "invalid PACKMESH_NTFY_URL: expected a server and a topic, like https://ntfy.sh/topic",
         )?;
-        let interval = match setting("PACKMESH_NTFY_INTERVAL") {
+        // For tests only. It also shortens the quiet period after a start.
+        let interval = match setting("PACKMESH_NTFY_TEST_INTERVAL") {
             Some(value) => value
                 .parse()
                 .ok()
                 .filter(|seconds| (1..=3600).contains(seconds))
-                .ok_or("invalid PACKMESH_NTFY_INTERVAL: expected 1 to 3600 seconds")?,
+                .ok_or("invalid PACKMESH_NTFY_TEST_INTERVAL: expected 1 to 3600 seconds")?,
             None => 60,
         };
         Ok(Some(Self {
@@ -74,7 +81,7 @@ impl Ntfy {
         }))
     }
 
-    async fn send(&self, message: &Message) -> reqwest::Result<()> {
+    async fn send(&self, message: &Message) -> Result<(), Failure> {
         let mut request = self.http.post(self.server.clone()).json(&json!({
             "topic": self.topic,
             "title": message.title,
@@ -86,15 +93,23 @@ impl Ntfy {
         if let Some(token) = &self.token {
             request = request.bearer_auth(token);
         }
-        let reply = request.send().await.map_err(reqwest::Error::without_url)?;
+        let status = match request.send().await {
+            Ok(reply) => reply.status(),
+            Err(e) => {
+                return Err(Failure {
+                    reason: e.without_url().to_string(),
+                    message: false,
+                });
+            }
+        };
         // Redirects are not followed, so they also mean that nothing was sent.
-        if reply.status().is_redirection() {
-            eprintln!("ntfy answered with a redirect; check PACKMESH_NTFY_URL");
+        if status.is_success() {
+            return Ok(());
         }
-        reply
-            .error_for_status()
-            .map(drop)
-            .map_err(reqwest::Error::without_url)
+        Err(Failure {
+            reason: format!("ntfy answered {status}"),
+            message: matches!(status, Status::BAD_REQUEST | Status::PAYLOAD_TOO_LARGE),
+        })
     }
 }
 
@@ -213,7 +228,8 @@ fn difference<'a>(
 }
 
 /// Everything that is wrong now. A problem counts from its second occurrence: one failed
-/// download is not worth a message. Servers are expected to run all the time.
+/// download is not worth a message. Servers are expected to run all the time. After a
+/// failed security scan the vulnerabilities already sent stay active: nothing is known.
 async fn active(pool: &PgPool) -> sqlx::Result<BTreeSet<Alert>> {
     let rows: Vec<Alert> = sqlx::query_as(
         "WITH paired AS (SELECT * FROM device_access WHERE token_hash IS NOT NULL),
@@ -233,6 +249,10 @@ async fn active(pool: &PgPool) -> sqlx::Result<BTreeSet<Alert>> {
             jsonb_array_elements(CASE jsonb_typeof(a.system_info->'security'->'patches')
                 WHEN 'array' THEN a.system_info->'security'->'patches' ELSE '[]' END) v
             WHERE v->>'severity'='Critical'
+         UNION SELECT 'critical', n.device, n.item FROM notifications n JOIN paired a ON a.name=n.device
+            WHERE n.kind='critical' AND a.system_info->>'vulnerable_packages' IS NULL
+                AND coalesce(a.system_info->'security'->>'status','error')
+                    NOT IN ('partial','disabled','disabled_locally','unsupported')
          UNION SELECT 'agent', device, canary_version FROM operations
             WHERE split_part(canary_version,'/',1)=$1 AND result<>'confirmed'
                 AND (result NOT IN ('selected','offered') OR requested_at < now()-interval '1 day')
@@ -252,25 +272,24 @@ async fn check(pool: &PgPool, ntfy: &Ntfy, settled: bool) -> sqlx::Result<()> {
         .into_iter()
         .collect();
     let active = active(pool).await?;
-    let paired: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM device_access WHERE token_hash IS NOT NULL")
-            .fetch_all(pool)
-            .await?;
+    // A condition can also end because access was revoked, the device was paired again or its
+    // groups changed. Only a device that really reported gets a recovery message.
+    let reporting: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM device_access WHERE token_hash IS NOT NULL AND last_seen >= now()-interval '1 hour'",
+    )
+    .fetch_all(pool)
+    .await?;
     for ((kind, device), items) in difference(&active, &known) {
         // After an outage of this server every device looks silent. Let them report first.
         if kind == "offline" && !settled {
             continue;
         }
-        match ntfy.send(&raised(kind, device, &items)).await {
-            Ok(()) => {}
-            Err(e) => {
-                eprintln!("could not send a notification: {e}");
-                // A rejected message must not hold back the others.
-                if e.status().is_some() {
-                    continue;
-                }
-                return Ok(());
+        if let Err(e) = ntfy.send(&raised(kind, device, &items)).await {
+            eprintln!("could not send a notification: {}", e.reason);
+            if e.message {
+                continue;
             }
+            return Ok(());
         }
         sqlx::query(
             "INSERT INTO notifications(kind,device,item) SELECT $1,$2,unnest($3::text[]) ON CONFLICT DO NOTHING",
@@ -284,12 +303,12 @@ async fn check(pool: &PgPool, ntfy: &Ntfy, settled: bool) -> sqlx::Result<()> {
     for ((kind, device), items) in difference(&known, &active) {
         let remains = active.iter().any(|(k, d, _)| k == kind && d == device);
         if !remains
-            && paired.iter().any(|name| name == device)
+            && reporting.iter().any(|name| name == device)
             && let Some(message) = cleared(kind, device)
             && let Err(e) = ntfy.send(&message).await
         {
-            eprintln!("could not send a notification: {e}");
-            if e.status().is_some() {
+            eprintln!("could not send a notification: {}", e.reason);
+            if e.message {
                 continue;
             }
             return Ok(());
@@ -307,7 +326,7 @@ async fn check(pool: &PgPool, ntfy: &Ntfy, settled: bool) -> sqlx::Result<()> {
 pub(super) async fn run(pool: PgPool, ntfy: Arc<Ntfy>) {
     let start = Instant::now();
     loop {
-        // Twice the time between reports with the default interval.
+        // Half an hour, twice the time between reports.
         let settled = start.elapsed() >= ntfy.interval * 30;
         if let Err(e) = check(&pool, &ntfy, settled).await {
             db(e);
@@ -332,7 +351,7 @@ pub(super) async fn test(
         page: String::new(),
     };
     ntfy.send(&message).await.map_err(|e| {
-        eprintln!("could not send a test notification: {e}");
+        eprintln!("could not send a test notification: {}", e.reason);
         Status::BAD_GATEWAY
     })?;
     Ok(Status::NO_CONTENT)

@@ -13,7 +13,6 @@ The server can push messages to a topic of [ntfy](https://ntfy.sh), hosted or yo
 | --- | --- |
 | `PACKMESH_NTFY_URL` | Server and topic, like `https://ntfy.example.org/packmesh` |
 | `PACKMESH_NTFY_TOKEN` | Access token with write permission, for a protected topic |
-| `PACKMESH_NTFY_INTERVAL` | Seconds between checks, 60 by default |
 
 3. Allow the server to reach that address. Use plain HTTP only inside a trusted
    network, because it exposes the token.
@@ -26,15 +25,14 @@ The server can push messages to a topic of [ntfy](https://ntfy.sh), hosted or yo
 | --- | --- | --- |
 | Stopped reporting | No report for an hour from a device in the `server` group, a day from any other | yes |
 | Agent problems | The same problem occurred at least twice and is still current | yes |
-| Critical vulnerabilities | A new critical CVE or pending critical patch | no |
+| Critical vulnerabilities | A new critical CVE on Arch or pending critical patch on Windows. Debian and Ubuntu report no severity | no |
 | Agent update stopped | The first device of its kind refused the new agent, or did not confirm it within a day | no |
 | System upgrade failed | A device failed in a scheduled rollout | no |
 
 Each condition is sent once, and new items of one device share a message. If ntfy
-is unavailable, the server tries again at the next check. A crash right after
-sending can repeat a message. For the first 30 checks after a start (half an hour
-by default) the server does not report silent devices, because after its own
-outage all of them look silent.
+is unavailable, the server tries again at the next check, a minute later. A crash
+right after sending can repeat a message. For half an hour after a start the server
+does not report silent devices, because after its own outage all of them look silent.
 
 Messages are in English. They contain device names, package names, CVE IDs and the
 first line of a problem, but no installer output. A message opens the dashboard.

@@ -67,7 +67,7 @@ done
 read -r PACKMESH_OIDC_ISSUER <"$work/issuer"
 # tests/fleet.py listens here later. Until then messages must wait, not get lost.
 NTFY_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
-export NTFY_PORT PACKMESH_NTFY_URL="http://127.0.0.1:$NTFY_PORT/fleet" PACKMESH_NTFY_INTERVAL=1
+export NTFY_PORT PACKMESH_NTFY_URL="http://127.0.0.1:$NTFY_PORT/fleet" PACKMESH_NTFY_TEST_INTERVAL=1
 export PACKMESH_NTFY_TOKEN
 PACKMESH_NTFY_TOKEN=$(openssl rand -hex 16)
 export PACKMESH_ROLLOUT_SIGNING_KEY
