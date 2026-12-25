@@ -11,7 +11,9 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 from urllib.error import HTTPError
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
 from urllib.parse import urlsplit
@@ -1090,6 +1092,7 @@ api(operations, key, status=401)
 url, flow = begin("viewer")
 session = auth(url, flow)["Set-Cookie"].split(";")[0]
 api(operations, admin)
+api('/v1/admin/notifications/test', admin, {}, 403)
 api(problems, admin, status=403)  # Installer output is for administrators.
 session = admin_session
 for bad in ['kind=typo', 'status=typo', 'before=x', 'routine=x']:
@@ -1342,6 +1345,93 @@ assert {f"{verb} token #{listed['writer']['id']} writer (write)" for verb in ['i
 sql("UPDATE mcp_tokens SET expires_at=now() WHERE name='reader'")
 rpc(reader, 'ping', 401)
 print('MCP: token roles, isolation, expiry, hidden files, guarded updates and audit passed')
+# Notifications. Nothing has listened so far, so everything still true must arrive now.
+sent, answer = [], 200
+
+
+class Ntfy(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        assert self.path == '/' and body['topic'] == 'fleet'
+        assert self.headers['Authorization'] == f"Bearer {os.environ['PACKMESH_NTFY_TOKEN']}"
+        if answer == 200:
+            sent.append(body)
+        self.send_response(answer)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+def titled(title, seconds=20):
+    """Wait for messages with this title and return their texts."""
+    end = time.time() + seconds
+    while time.time() < end and not any(m['title'] == title for m in sent):
+        time.sleep(0.1)
+    return [m['message'] for m in sent if m['title'] == title]
+
+
+document = api(state, admin)
+for name, groups in [('noisy', []), ('box', ['server']), ('pc', [])]:
+    document['profiles']['groups'].setdefault('server', [])
+    document['profiles']['devices'][name] = {'groups': groups}
+revision = api(profiles, admin, {'revision': document['revision'], 'profiles': document['profiles']}, method='PUT')['revision']
+keys = {name: enroll(name) for name in ['noisy', 'box', 'pc']}
+
+
+def tell(name, **extra):
+    api(f'/v1/devices/{name}/report', keys[name], {'revision': revision, 'missing': []} | extra, 204)
+
+
+affected = entry | {'name': 'openssl', 'source': 'pacman', 'vulnerable': True, 'advisories': [
+    {'cve': 'CVE-2026-1111', 'severity': 'Critical'}, {'cve': 'CVE-2026-2222', 'severity': 'High'}]}
+for name in keys:
+    tell(name)
+tell('noisy', problems=['install failed\nprivate output', 'once'])
+tell('noisy', problems=['install failed\nprivate output', 'new'], inventory=[affected])
+Thread(target=HTTPServer(('127.0.0.1', int(os.environ['NTFY_PORT'])), Ntfy).serve_forever, daemon=True).start()
+assert titled('noisy: agent problems') == ['install failed'], 'single failures and output stay on the server'
+assert titled('noisy: critical vulnerabilities') == ['CVE-2026-1111 (openssl)']
+assert next(m for m in sent if m['title'] == 'noisy: agent problems')['click'] == origin + '/#device/noisy/problems'
+api('/v1/admin/notifications/test', admin, {}, 204)
+assert titled('PackMesh test')
+tell('noisy')  # No security data: the vulnerability is not known to be gone.
+assert titled('noisy: problems resolved')
+tell('noisy', problems=['install failed'])
+time.sleep(3)
+for answer in [403, 308]:
+    sent.clear()
+    api('/v1/admin/notifications/test', admin, {}, 502)
+    tell('noisy')
+    time.sleep(3)
+    answer = 200
+    assert titled('noisy: problems resolved'), 'an undelivered message is sent again'
+    tell('noisy', problems=['install failed'])
+    assert titled('noisy: agent problems')
+sent.clear()
+tell('noisy', inventory=[affected])
+# A server is late after an hour, another computer after a day. The first half minute is quiet.
+sql("UPDATE device_access SET last_seen=now()-interval '2 hours' WHERE name IN ('box','pc')")
+assert titled('box stopped reporting', 60)
+time.sleep(3)
+assert not any(m['title'] == 'pc stopped reporting' for m in sent)
+tell('box')
+assert titled('box reports again')
+sql("UPDATE device_access SET last_seen=now()-interval '2 days' WHERE name='pc'")
+assert titled('pc stopped reporting')
+api('/v1/admin/devices/pc', admin, status=204, method='DELETE')
+time.sleep(3)
+titles = [m['title'] for m in sent]
+assert 'pc reports again' not in titles, 'a revoked device did not come back'
+for title in set(titles) - {'PackMesh test'}:
+    assert titles.count(title) == 1, (title, titles)
+assert 'noisy: critical vulnerabilities' not in titles, 'a failed scan does not repeat a known vulnerability'
+clean = {'os': 'Arch Linux', 'kernel': 'linux', 'kind': 'desktop', 'packages': 1, 'vulnerable_packages': 0}
+tell('noisy', system=clean)
+time.sleep(3)
+tell('noisy', inventory=[affected])
+assert titled('noisy: critical vulnerabilities'), 'a vulnerability can come back after a clean scan'
+print('Notifications: delayed delivery, retries, thresholds, recovery and privacy passed')
 auth(origin + "/auth/logout", session, 403, "POST")
 with subscribe() as stream:
     api("/auth/logout", admin, status=204, method="POST")

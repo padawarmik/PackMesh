@@ -55,8 +55,8 @@ foreach ($bad in @('S-1-5-21-1-2-3-4', $target), @($sid, 'https://other.example 
 }
 Write-Host 'PASS existing installation checks'
 
-Stage $New 'v0.18.0'
-Update-Release $root $pin 'v0.18.0'
+Stage $New 'v0.19.0'
+Update-Release $root $pin 'v0.19.0'
 Check-Running 'upgrade'
 $after = Hashes
 Check ($after -ne $before) 'Binaries were not replaced'

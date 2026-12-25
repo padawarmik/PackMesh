@@ -73,6 +73,7 @@ export function api(onUnauthorized?: () => void) {
     createMcpToken: (body: { name: string; write: boolean; days: number }) =>
       request<{ token: string }>("/v1/admin/mcp-tokens", "POST", body),
     revokeMcpToken: (id: number) => request<void>(`/v1/admin/mcp-tokens/${id}`, "DELETE"),
+    testNotification: () => request<void>("/v1/admin/notifications/test", "POST"),
     revision: (id: number) => request<Profiles>(`/v1/admin/revisions/${id}`),
     publish: (revision: number, profiles: Profiles) =>
       request<{ revision: number }>("/v1/admin/profiles", "PUT", {
