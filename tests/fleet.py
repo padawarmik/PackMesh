@@ -1372,11 +1372,11 @@ def titled(title, seconds=20):
 
 
 document = api(state, admin)
-for name, groups in [('noisy', []), ('box', ['server']), ('pc', [])]:
+for name, groups in [('noisy', []), ('box', ['server']), ('pc', ['server']), ('desk', [])]:
     document['profiles']['groups'].setdefault('server', [])
     document['profiles']['devices'][name] = {'groups': groups}
 revision = api(profiles, admin, {'revision': document['revision'], 'profiles': document['profiles']}, method='PUT')['revision']
-keys = {name: enroll(name) for name in ['noisy', 'box', 'pc']}
+keys = {name: enroll(name) for name in ['noisy', 'box', 'pc', 'desk']}
 
 
 def tell(name, **extra):
@@ -1410,15 +1410,15 @@ for answer in [403, 308]:
     assert titled('noisy: agent problems')
 sent.clear()
 tell('noisy', inventory=[affected])
-# A server is late after an hour, another computer after a day. The first half minute is quiet.
+# Only servers are expected to run all the time. The first half minute is quiet.
+sql("UPDATE device_access SET last_seen=now()-interval '2 days' WHERE name='desk'")
 sql("UPDATE device_access SET last_seen=now()-interval '2 hours' WHERE name IN ('box','pc')")
 assert titled('box stopped reporting', 60)
+assert titled('pc stopped reporting')
 time.sleep(3)
-assert not any(m['title'] == 'pc stopped reporting' for m in sent)
+assert not any(m['title'] == 'desk stopped reporting' for m in sent), 'a computer may be off'
 tell('box')
 assert titled('box reports again')
-sql("UPDATE device_access SET last_seen=now()-interval '2 days' WHERE name='pc'")
-assert titled('pc stopped reporting')
 api('/v1/admin/devices/pc', admin, status=204, method='DELETE')
 time.sleep(3)
 titles = [m['title'] for m in sent]
