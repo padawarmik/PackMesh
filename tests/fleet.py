@@ -1,4 +1,6 @@
 """Exercise the local server against the disposable DB created in postgres.sh."""
+import bz2
+import gzip
 import fcntl
 import json
 import os
@@ -535,7 +537,7 @@ print('enabled' if sys.argv[2] == 'is-enabled' else 'active')
         assert laptop_state()['revision'] == 5 and laptop_state()['system'] is None
         print('Provision: authenticated retry, confirmed inventory and revoked token recovery passed')
     sync = [agent, "sync", origin, "laptop"]
-    for exe, output in [("dpkg", "amd64"), ("dpkg-query", "install ok installed\tgit\tamd64\t1.0\ninstall ok installed\tlibc6\ti386\t2.0"), ("apt-mark", "libc6:i386")]:
+    for exe, output in [("dpkg", "amd64"), ("dpkg-query", "install ok installed\tgit\tamd64\t1.0\tgit\t1.0\ninstall ok installed\tlibc6\ti386\t2.0\tglibc\t2.0"), ("apt-mark", "libc6:i386")]:
         stub = Path(tmp) / exe
         stub.write_text(f"#!/bin/sh\necho '{output}'\n")
         stub.chmod(0o700)
@@ -1420,8 +1422,8 @@ revision = api(profiles, admin, {'revision': document['revision'], 'profiles': d
 keys = {name: enroll(name) for name in ['noisy', 'box', 'pc', 'desk']}
 
 
-def tell(name, **extra):
-    api(f'/v1/devices/{name}/report', keys[name], {'revision': revision, 'missing': []} | extra, 204)
+def tell(name, platform=None, **extra):
+    api(f'/v1/devices/{name}/report', keys[name], {'revision': revision, 'missing': []} | extra, 204, platform=platform)
 
 
 affected = entry | {'name': 'openssl', 'source': 'pacman', 'vulnerable': True, 'advisories': [
@@ -1473,6 +1475,68 @@ time.sleep(3)
 tell('noisy', inventory=[affected])
 assert titled('noisy: critical vulnerabilities'), 'a vulnerability can come back after a clean scan'
 print('Notifications: delayed delivery, retries, thresholds, recovery and privacy passed')
+# The server looks up Debian and Ubuntu vulnerabilities by source package.
+oval = '''<oval_definitions>
+<definition id="d" class="vulnerability">
+<title>CVE-2026-3333 on Ubuntu 24.04 LTS (noble) - critical</title>
+<severity>Critical</severity>
+<criterion test_ref="t" comment="openssl source package in noble, is affected and has been fixed (note: '3.0.13-0ubuntu3.9')." />
+</definition>
+</oval_definitions>
+'''
+tracker = {'openssl': {'CVE-2026-4444': {'releases': {'trixie': {'status': 'open', 'urgency': 'not yet assigned'}}}}}
+feeds = {'/noble': bz2.compress(oval.encode()), '/debian': gzip.compress(json.dumps(tracker).encode())}
+fetched = []
+
+
+class Feeds(BaseHTTPRequestHandler):
+    def do_GET(self):
+        fetched.append(self.path)
+        body = feeds[self.path]
+        self.send_response(200)
+        if self.path == '/debian':
+            self.send_header('Content-Encoding', 'gzip')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def scan(name, platform, os_name, version, agent_version='0.21.0', status='partial'):
+    package = {'name': 'libssl3t64', 'version': version, 'source': 'apt', 'dependency': True,
+               'origin': {'name': 'openssl', 'version': version}}
+    system = {'os': os_name, 'kernel': 'linux', 'kind': 'desktop', 'packages': 1,
+              'security': {'source': 'apt', 'status': status, 'patches': []}}
+    tell(name, platform=platform, agent_version=agent_version, system=system, inventory=[package])
+    count = next(d for d in api(state, admin)['devices'] if d['name'] == name)['system'].get('vulnerable_packages')
+    return count, api(f'/v1/admin/devices/{name}/inventory', admin)['inventory'][0].get('advisories')
+
+
+sent.clear()
+noble = ('desk', 'ubuntu', 'Ubuntu 24.04.3 LTS')
+trixie = ('box', 'debian', 'Debian GNU/Linux 13 (trixie)')
+assert scan(*noble, '3.0.13-0ubuntu3.8') == (None, None), 'no data is not the same as no vulnerabilities'
+scan(*trixie, '3.5.1-1')
+Thread(target=HTTPServer(('127.0.0.1', int(os.environ['CVE_PORT'])), Feeds).serve_forever, daemon=True).start()
+end = time.time() + 20
+while scan(*noble, '3.0.13-0ubuntu3.8')[0] is None or scan(*trixie, '3.5.1-1')[0] is None:
+    assert time.time() < end, fetched
+    time.sleep(0.5)
+assert scan(*noble, '3.0.13-0ubuntu3.8') == (1, [{'cve': 'CVE-2026-3333', 'severity': 'Critical', 'fixed': '3.0.13-0ubuntu3.9'}])
+assert scan(*trixie, '3.5.1-1') == (1, [{'cve': 'CVE-2026-4444', 'severity': 'Unknown'}])
+assert titled('desk: critical vulnerabilities') == ['CVE-2026-3333 (libssl3t64)']
+# Without a result the vulnerability is not known to be gone, so it is not reported twice.
+assert scan(*noble, '3.0.13-0ubuntu3.8', agent_version='0.20.0') == (None, None)
+time.sleep(3)
+scan(*noble, '3.0.13-0ubuntu3.8')
+time.sleep(3)
+assert len(titled('desk: critical vulnerabilities')) == 1, sent
+assert scan(*noble, '3.0.13-0ubuntu3.8', status='disabled') == (None, None)
+assert scan(*noble, '3.0.13-0ubuntu3.9') == (0, None)
+assert sorted(fetched) == ['/debian', '/noble'], fetched
+print('Vulnerabilities: Debian and Ubuntu data, missing data, old agents and alerts passed')
 auth(origin + "/auth/logout", session, 403, "POST")
 with subscribe() as stream:
     api("/auth/logout", admin, status=204, method="POST")

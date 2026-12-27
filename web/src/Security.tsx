@@ -42,7 +42,9 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
   const coverage = fleet.devices.map(({ name, paired, system, platform }) => {
     const report = paired ? system?.security : undefined;
     const count = paired ? system?.vulnerable_packages : undefined;
-    const status: keyof typeof statuses = report?.status ?? (count == null ? "absent" : count ? "affected" : "clean");
+    // The server checks Debian and Ubuntu itself, next to the patches the agent reports.
+    const status: keyof typeof statuses = count != null && (!report || report.status === "partial")
+      ? count ? "affected" : "clean" : report?.status ?? "absent";
     return { name, platform, status, patches: report?.patches ?? [] };
   });
   const scanned = coverage.filter(d => ["partial", "clean", "affected"].includes(d.status));
@@ -67,12 +69,18 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
   }, [client, snapshot, retry]);
 
   const rows = result?.rows ?? [];
+  const trackers: Record<string, [source: string, url: string]> = {
+    debian: ["Debian", "https://security-tracker.debian.org/tracker/"],
+    ubuntu: ["Ubuntu", "https://ubuntu.com/security/"],
+  };
+  const tracker = (device: string) => trackers[fleet.devices.find(d => d.name === device)?.platform ?? ""]
+    ?? ["Arch", "https://security.archlinux.org/"];
   const cves = new Set(rows.flatMap(r => r.cve ? [r.cve] : []));
   for (const patch of patches) for (const id of patch.cves ?? []) cves.add(id);
   const needle = query.trim().toLowerCase();
   const all: Row[] = [
     ...rows.map(r => ({ severity: r.severity, name: r.name, device: r.device, fixed: r.fixed,
-      cves: r.cve ? [r.cve] : [], tracked: true, source: "Arch", version: r.version })),
+      cves: r.cve ? [r.cve] : [], tracked: true, source: tracker(r.device)[0], version: r.version })),
     ...patches.map(p => ({ severity: p.severity, name: p.name, device: p.device, fixed: p.fixed,
       cves: p.cves ?? [], tracked: false, source: p.source })),
   ].sort((a, b) => levels.indexOf(a.severity) - levels.indexOf(b.severity));
@@ -95,8 +103,8 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
   return <section className="security-page">
     <div className="security-stats">
       <div><small>{t("Urządzenia z wynikiem skanu", "Devices with scan results")}</small><strong>{scanned.length} / {fleet.devices.length}</strong></div>
-      <div><small>{t("Urządzenia z podatnościami Arch", "Devices with Arch vulnerabilities")}</small><strong>{targets.length}</strong></div>
-      <div><small>{t("Podatne pakiety Arch", "Vulnerable Arch packages")}</small><strong>{vulnerable}</strong></div>
+      <div><small>{t("Urządzenia z podatnościami", "Devices with vulnerabilities")}</small><strong>{targets.length}</strong></div>
+      <div><small>{t("Podatne pakiety", "Vulnerable packages")}</small><strong>{vulnerable}</strong></div>
       <div><small>{t("Oczekujące poprawki APT i Windows", "Pending APT and Windows patches")}</small><strong>{patches.length}</strong></div>
       <div><small>{t("Różne CVE", "Distinct CVEs")}</small><strong>{result ? cves.size : "…"}</strong></div>
     </div>
@@ -148,7 +156,7 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
             {(single || open) && g.rows.map((r, i) => <tr key={i} className={single ? undefined : "security-detail"}>
               <td data-label={columns[0]}>{pill(r.severity)}</td>
               <td data-label={columns[1]}><span>{!r.cves.length ? "—" : r.tracked
-                ? <a href={`https://security.archlinux.org/${encodeURIComponent(r.cves[0])}`} target="_blank" rel="noreferrer">{r.cves[0]}</a>
+                ? <a href={tracker(r.device)[1] + encodeURIComponent(r.cves[0])} target="_blank" rel="noreferrer">{r.cves[0]}</a>
                 : r.cves.join(", ")}</span></td>
               <td data-label={columns[2]}><span><strong>{r.name}</strong><small>{[r.source, r.version].filter(Boolean).join(" · ")}</small></span></td>
               <td data-label={columns[3]}>{deviceLink(r.device)}</td>
@@ -174,8 +182,8 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
           {group.map(d => <a key={d.name} href={`#device/${encodeURIComponent(d.name)}`}>{d.name} · {d.platform ?? "—"}</a>)}
         </div>;
       })}
-      <small>{t("APT i Windows Update pokazują tylko poprawki z lokalnych danych. Brak poprawek nie oznacza braku podatności. Kontrola nie obejmuje Flatpak ani aplikacji spoza Windows Update.", "APT and Windows Update only show locally cached patches. No patches does not mean no vulnerabilities. Flatpaks and apps outside Windows Update are not covered.")}</small>
+      <small>{t("Na Debianie i Ubuntu pełny skan wymaga agenta 0.21.0. „Niepełne pokrycie” oznacza, że widać tylko poprawki z lokalnych danych systemu, a ich brak nie oznacza braku podatności. Kontrola nie obejmuje Flatpak ani aplikacji spoza Windows Update.", "On Debian and Ubuntu the full scan needs agent 0.21.0. “Partial coverage” means that only patches from local system data are visible, and no patches does not mean no vulnerabilities. Flatpaks and apps outside Windows Update are not covered.")}</small>
     </details>
-    <small>{t("Źródła: Arch Security Tracker, APT i Windows Update · ostatnie raporty agentów.", "Sources: Arch Security Tracker, APT and Windows Update · latest agent reports.")}</small>
+    <small>{t("Źródła: Arch Security Tracker, Debian Security Tracker, Ubuntu Security, APT i Windows Update · ostatnie raporty agentów.", "Sources: Arch Security Tracker, Debian Security Tracker, Ubuntu Security, APT and Windows Update · latest agent reports.")}</small>
   </section>;
 }

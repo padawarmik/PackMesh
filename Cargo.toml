@@ -10,6 +10,8 @@ publish = false
 [dependencies]
 ed25519-dalek = "3"
 hex = "0.4"
+flate2 = "1"
+bzip2 = "0.6"
 semver = "1"
 tempfile = "3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }

@@ -2,7 +2,12 @@ use super::{MAX_ENTRIES, Packages, Result, query};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-type Installed = BTreeMap<String, String>;
+struct Package {
+    version: String,
+    /// Name and version of the source package.
+    origin: (String, String),
+}
+type Installed = BTreeMap<String, Package>;
 
 pub(crate) fn native_arch() -> Result<String> {
     let output = query("dpkg", &["--print-architecture"])?.ok_or("dpkg unavailable")?;
@@ -36,7 +41,7 @@ fn parse(native: &str, text: &str) -> Result<Installed> {
     let mut installed = Installed::new();
     for line in text.split_terminator('\n') {
         let fields: Vec<_> = line.split('\t').collect();
-        let [status, name, arch, version] = fields[..] else {
+        let [status, name, arch, version, source, source_version] = fields[..] else {
             return Err("invalid dpkg row".into());
         };
         let state = status.split(' ').collect::<Vec<_>>();
@@ -59,7 +64,15 @@ fn parse(native: &str, text: &str) -> Result<Installed> {
             || version.len() > 256
             || !version.bytes().all(|b| b.is_ascii_graphic())
             || installed.len() >= MAX_ENTRIES
-            || installed.insert(key, version.to_owned()).is_some()
+            || installed
+                .insert(
+                    key,
+                    Package {
+                        version: version.to_owned(),
+                        origin: (source.to_owned(), source_version.to_owned()),
+                    },
+                )
+                .is_some()
         {
             return Err("invalid dpkg inventory".into());
         }
@@ -75,7 +88,7 @@ fn installed(native: &str) -> Result<Installed> {
         "dpkg-query",
         &[
             "-W",
-            "-f=${Status}\t${Package}\t${Architecture}\t${Version}\n",
+            "-f=${Status}\t${Package}\t${Architecture}\t${Version}\t${source:Package}\t${source:Version}\n",
         ],
     )?
     .ok_or("dpkg-query unavailable")?;
@@ -121,9 +134,19 @@ fn snapshot(packages: Installed, native: &str, auto: &str, apps: &str) -> Result
     }
     let mut rows: Vec<_> = packages
         .into_iter()
-        .map(|(name, version)| {
+        .map(|(name, package)| {
             let dependency = dependencies.contains(&name);
-            json!({"source":"apt", "name":name, "version":version, "dependency":dependency})
+            let (source, version) = package.origin;
+            let same = name.split(':').next() == Some(&*source) && version == package.version;
+            let mut row = json!({"source":"apt", "name":name, "version":package.version, "dependency":dependency});
+            if !same
+                && packmesh::valid_apt_name(&source)
+                && (1..=256).contains(&version.len())
+                && version.bytes().all(|b| b.is_ascii_graphic())
+            {
+                row["origin"] = json!({"name":source,"version":version});
+            }
+            row
         })
         .collect();
     rows.extend(flatpaks);
@@ -137,12 +160,13 @@ mod tests {
 
     #[test]
     fn rejects_partial_or_inconsistent_inventory() {
-        let good = "install ok installed\tbash\tamd64\t5.2\n";
+        let good = "install ok installed\tbash\tamd64\t5.2\tbash\t5.2\n";
         for bad in [
             "",
             "broken",
-            "invalid invalid installed\tbash\tamd64\t5.2",
-            "install ok installed\tbash\tamd64\t",
+            "invalid invalid installed\tbash\tamd64\t5.2\tbash\t5.2",
+            "install ok installed\tbash\tamd64\t5.2",
+            "install ok installed\tbash\tamd64\t\tbash\t5.2",
             &format!("{good}{good}"),
         ] {
             assert!(parse("amd64", bad).is_err(), "{bad:?}");
@@ -154,11 +178,11 @@ mod tests {
 
     #[test]
     fn installed_includes_holds_and_distinguishes_architectures() {
-        let text = "install ok installed\tlibc6\tamd64\t2.36\n\
-                    hold ok installed\tlibc6\ti386\t2.35\n\
-                    install ok installed\ttzdata\tall\t1:2024a-1\n\
-                    deinstall ok config-files\tremoved\tall\t1\n\
-                    install ok unpacked\tpartial\tamd64\t1\n";
+        let text = "install ok installed\tlibc6\tamd64\t2.36\tglibc\t2.36\n\
+                    hold ok installed\tlibc6\ti386\t2.35\tglibc\t2.35\n\
+                    install ok installed\ttzdata\tall\t1:2024a-1\ttzdata\t1:2024a-1\n\
+                    deinstall ok config-files\tremoved\tall\t1\tremoved\t1\n\
+                    install ok unpacked\tpartial\tamd64\t1\tpartial\t1\n";
         let installed = parse("amd64", text).unwrap();
         assert_eq!(
             installed.keys().cloned().collect::<Vec<_>>(),
@@ -174,8 +198,8 @@ mod tests {
         assert_eq!(
             rows,
             json!([
-                {"source":"apt","name":"libc6","version":"2.36","dependency":false},
-                {"source":"apt","name":"libc6:i386","version":"2.35","dependency":true},
+                {"source":"apt","name":"libc6","version":"2.36","dependency":false,"origin":{"name":"glibc","version":"2.36"}},
+                {"source":"apt","name":"libc6:i386","version":"2.35","dependency":true,"origin":{"name":"glibc","version":"2.35"}},
                 {"source":"apt","name":"tzdata","version":"1:2024a-1","dependency":true},
                 {"source":"flatpak","name":"org.app.Test","version":"2","dependency":false}
             ])

@@ -402,6 +402,33 @@ patches and ignores this setting.
 The check tools are not installed by this setting. The device form can add them
 to the profile; only Auto installs them unattended.
 
+## Vulnerabilities on Debian and Ubuntu (0.21.0+)
+
+With security checks on, the agent also reports the source package of each APT
+package. The server downloads public data and compares the versions itself, so the
+package list does not leave the server:
+
+- Debian 12 to 14: `https://security-tracker.debian.org/tracker/data/json`
+- Ubuntu 20.04, 22.04, 24.04, 25.10, 26.04 and 26.10:
+  `https://security-metadata.canonical.com/oval/`
+
+Allow outgoing HTTPS from the server to both hosts. It downloads only the releases
+in use, every 12 hours, and keeps them in memory. After a failure it tries again in
+15 minutes and uses the previous data for up to 7 days. Results change with the next
+report of a device, also after the server restarts.
+
+- The list includes vulnerabilities without a fix, so an up-to-date system still has
+  some. The dashboard folds packages with a low or unknown severity and no fix.
+- Severity on Ubuntu is Canonical's priority, not the CVSS score. Debian rates almost
+  no vulnerabilities, so most of them are `Unknown`. Those that Debian marks as
+  unimportant are left out.
+- Packages built from one source share its vulnerabilities. All of them are marked,
+  and one lists the CVEs.
+- Some fixes for Ubuntu need Ubuntu Pro. Every installed kernel is checked, not only
+  the running one.
+- Derivatives, other releases and packages from other repositories have no reliable
+  data. A package from another repository can match a source of the same name.
+
 ## Optional Arch package health
 
 Turn on checks in the dashboard or set `PACKMESH_REPORT_HEALTH=1` in the agent

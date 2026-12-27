@@ -230,7 +230,8 @@ fn difference<'a>(
 /// Everything that is wrong now. A problem counts from its second occurrence: one failed
 /// download is not worth a message. Only servers are expected to run all the time;
 /// other computers may simply be off. After a failed security scan the vulnerabilities
-/// already sent stay active: nothing is known.
+/// already sent stay active: nothing is known. The same applies to Debian and Ubuntu while
+/// the server has no vulnerability data, for example just after it starts.
 async fn active(pool: &PgPool) -> sqlx::Result<BTreeSet<Alert>> {
     let rows: Vec<Alert> = sqlx::query_as(
         "WITH paired AS (SELECT * FROM device_access WHERE token_hash IS NOT NULL),
@@ -252,7 +253,9 @@ async fn active(pool: &PgPool) -> sqlx::Result<BTreeSet<Alert>> {
          UNION SELECT 'critical', n.device, n.item FROM notifications n JOIN paired a ON a.name=n.device
             WHERE n.kind='critical' AND a.system_info->>'vulnerable_packages' IS NULL
                 AND coalesce(a.system_info->'security'->>'status','error')
-                    NOT IN ('partial','disabled','disabled_locally','unsupported')
+                    NOT IN ('disabled','disabled_locally','unsupported')
+                AND (a.platform IN ('debian','ubuntu')
+                    OR coalesce(a.system_info->'security'->>'status','error')<>'partial')
          UNION SELECT 'agent', device, canary_version FROM operations
             WHERE split_part(canary_version,'/',1)=$1 AND result<>'confirmed'
                 AND (result NOT IN ('selected','offered') OR requested_at < now()-interval '1 day')

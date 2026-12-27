@@ -74,7 +74,7 @@ export function agentStatus(d: Device, revision: number) {
   if (scan === "error") return result(t("Błąd kontroli", "Check failed"));
   if (scan === "unsupported") return result(t("Kontrola niedostępna", "Check unavailable"));
   if (notes.length) return result(t("Sprawdź raport", "Review report"));
-  if (scan === "partial") notes.push(t("Tylko poprawki z lokalnych danych dostawcy, nie pełny audyt CVE.",
+  if (scan === "partial" && system?.vulnerable_packages == null) notes.push(t("Tylko poprawki z lokalnych danych dostawcy, nie pełny audyt CVE.",
     "Vendor patches from local data only, not a full CVE audit."));
   return result(t("Raportuje", "Reporting"), "mint");
 }
