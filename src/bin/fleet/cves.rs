@@ -136,10 +136,18 @@ fn unsigned(source: &str) -> Option<String> {
 /// Built from the kernel source, but without the kernel. Compilers install linux-libc-dev, also
 /// where another kernel runs, or none.
 fn only_headers(name: &str) -> bool {
-    name.starts_with("linux-")
-        && ["-libc-dev", "-headers", "-tools", "-kbuild"]
-            .iter()
-            .any(|part| name.contains(part))
+    let parts = [
+        "-libc-dev",
+        "-headers",
+        "-tools",
+        "-kbuild",
+        "-perf",
+        "-cpupower",
+        "-doc",
+        "-source",
+    ];
+    name == "bpftool"
+        || (name.starts_with("linux-") && parts.iter().any(|part| name.contains(part)))
 }
 
 /// Marks vulnerable packages and returns their number. Packages built from the same source
@@ -192,28 +200,29 @@ pub(super) fn annotate(items: &mut [InstalledPackage], flaws: &Flaws) -> Option<
             items[i].vulnerable = Some(true);
         }
         if let Some(i) = main
-            && found.len() <= room
+            && room > 0
         {
-            room -= found.len();
-            let details = found.iter().map(|flaw| Advisory {
+            let details = found.iter().take(room).map(|flaw| Advisory {
                 cve: flaw.cve.to_string(),
                 severity: flaw.severity.into(),
                 fixed: flaw.fixed.as_deref().map(str::to_owned),
             });
             items[i].advisories = Some(details.collect());
+            room = room.saturating_sub(found.len());
         }
     }
     Some(count)
 }
 
-/// Vulnerabilities of this version, each once.
+/// Vulnerabilities of this version, each once. Those with a fix come first, then the most
+/// severe, so that a limit cuts off the least useful ones.
 fn open<'a>(flaws: &'a [Flaw], version: &str) -> Vec<&'a Flaw> {
     let mut entries: BTreeMap<&str, Vec<&Flaw>> = BTreeMap::new();
     for flaw in flaws {
         entries.entry(&flaw.cve).or_default().push(flaw);
     }
     let esm = |version: &str| version.contains("esm");
-    entries
+    let mut found: Vec<_> = entries
         .into_values()
         .filter_map(|same| {
             // The archive and Ubuntu Pro (ESM) have separate entries. One with a fix says
@@ -222,16 +231,23 @@ fn open<'a>(flaws: &'a [Flaw], version: &str) -> Vec<&'a Flaw> {
                 .iter()
                 .filter_map(|flaw| Some((*flaw, flaw.fixed.as_deref()?)))
                 .collect();
+            let archive = fixes.iter().find(|(_, fixed)| !esm(fixed));
             let closed = fixes.iter().any(|(_, fixed)| {
-                compare(version, fixed).is_ge() && (fixes.len() == 1 || !esm(fixed) || esm(version))
+                compare(version, fixed).is_ge()
+                    && (archive.is_none() || !esm(fixed) || esm(version))
             });
             if closed {
                 return None;
             }
-            let archive = fixes.iter().find(|(_, fixed)| !esm(fixed));
             Some(archive.or(fixes.first()).map_or(same[0], |(flaw, _)| *flaw))
         })
-        .collect()
+        .collect();
+    let levels = ["Critical", "High", "Medium", "Low"];
+    found.sort_by_key(|flaw| {
+        let level = levels.iter().position(|level| *level == flaw.severity);
+        (flaw.fixed.is_none(), level.unwrap_or(levels.len()))
+    });
+    found
 }
 
 #[derive(Deserialize)]

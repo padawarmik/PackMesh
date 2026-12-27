@@ -424,8 +424,9 @@ report of a device, also after the server restarts.
   no vulnerabilities, so most of them are `Unknown`. Those that Debian marks as
   unimportant are left out.
 - Packages built from one source share its vulnerabilities. All of them are marked,
-  and one lists the CVEs. A report can hold 30,000 of them; the packages with the most
-  are then marked without details.
+  and one lists the CVEs. A report can hold 30,000 of them. With several old kernel
+  series the least important ones are left out: first those without a fix, then the
+  less severe.
 - Some fixes for Ubuntu need Ubuntu Pro. Every installed kernel is checked, not only
   the running one. An old kernel series without support can have thousands of CVEs.
   Kernel headers and tools are not counted, because they do not contain the kernel.

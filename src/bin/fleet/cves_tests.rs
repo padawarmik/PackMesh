@@ -170,6 +170,26 @@ fn a_fix_for_ubuntu_pro_counts_only_for_its_builds() {
         assert_eq!(found.len(), 1, "{version}");
         assert_eq!(found[0].fixed.as_deref(), Some(archive));
     }
+    // The feed can repeat an entry. Without a fix in the archive any newer version is fine.
+    let repeated = || flaw("CVE-2026-0002", Some("1.9.0-2ubuntu0.1~esm2"));
+    let only_esm = [repeated(), repeated(), repeated()];
+    assert!(open(&only_esm, "1.9.1-1").is_empty());
+    assert_eq!(open(&only_esm, "1.9.0-2").len(), 1);
+}
+
+#[test]
+fn fixable_and_severe_vulnerabilities_come_first() {
+    let mut flaws = [
+        flaw("CVE-2026-0001", None),
+        flaw("CVE-2026-0002", None),
+        flaw("CVE-2026-0003", Some("2")),
+    ];
+    flaws[1].severity = "Critical";
+    let order: Vec<_> = open(&flaws, "1")
+        .iter()
+        .map(|f| f.cve.to_string())
+        .collect();
+    assert_eq!(order, ["CVE-2026-0003", "CVE-2026-0002", "CVE-2026-0001"]);
 }
 
 #[test]
@@ -192,7 +212,7 @@ fn one_report_cannot_multiply_the_data() {
         let lists = items.iter().filter_map(|i| i.advisories.as_ref());
         lists.map(Vec::len).sum::<usize>()
     };
-    assert_eq!(listed(&items), 20_001);
+    assert_eq!(listed(&items), 30_000);
     assert!(
         items.last().unwrap().advisories.is_some(),
         "the smallest first"
