@@ -334,7 +334,23 @@ fn select(report: &Value, listing: &Listing) -> Result<Value, String> {
                 }
         })
         .collect();
-    let page: Vec<_> = matches.iter().skip(listing.offset).take(PAGE).collect();
+    let page: Vec<_> = matches
+        .iter()
+        .skip(listing.offset)
+        .take(PAGE)
+        .map(|item| {
+            // One kernel can have thousands of vulnerabilities.
+            let mut item = (*item).clone();
+            if let Some(list) = item["advisories"].as_array_mut()
+                && list.len() > 20
+            {
+                let total = list.len();
+                list.truncate(20);
+                item["advisories_total"] = json!(total);
+            }
+            item
+        })
+        .collect();
     Ok(json!({"last_seen":report["last_seen"],"total":matches.len(),"packages":page}))
 }
 

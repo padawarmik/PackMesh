@@ -42,9 +42,8 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
   const coverage = fleet.devices.map(({ name, paired, system, platform }) => {
     const report = paired ? system?.security : undefined;
     const count = paired ? system?.vulnerable_packages : undefined;
-    // The server checks Debian and Ubuntu itself, next to the patches the agent reports.
-    const status: keyof typeof statuses = count != null && (!report || report.status === "partial")
-      ? count ? "affected" : "clean" : report?.status ?? "absent";
+    // The server scans Debian and Ubuntu itself, whatever the agent's own check of patches says.
+    const status: keyof typeof statuses = count != null ? count ? "affected" : "clean" : report?.status ?? "absent";
     return { name, platform, status, patches: report?.patches ?? [] };
   });
   const scanned = coverage.filter(d => ["partial", "clean", "affected"].includes(d.status));
@@ -153,7 +152,7 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
                 ? <span className="muted">{t(`Z podaną wersją: ${fixes} z ${g.rows.length}`, `With a version: ${fixes} of ${g.rows.length}`)}</span>
                 : fix(g.rows[0])}</td>
             </tr>}
-            {(single || open) && g.rows.map((r, i) => <tr key={i} className={single ? undefined : "security-detail"}>
+            {(single || open) && g.rows.slice(0, 500).map((r, i) => <tr key={i} className={single ? undefined : "security-detail"}>
               <td data-label={columns[0]}>{pill(r.severity)}</td>
               <td data-label={columns[1]}><span>{!r.cves.length ? "—" : r.tracked
                 ? <a href={tracker(r.device)[1] + encodeURIComponent(r.cves[0])} target="_blank" rel="noreferrer">{r.cves[0]}</a>
@@ -162,6 +161,9 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
               <td data-label={columns[3]}>{deviceLink(r.device)}</td>
               <td data-label={columns[4]}>{fix(r)}</td>
             </tr>)}
+            {open && g.rows.length > 500 && <tr className="security-detail"><td colSpan={5}>
+              {t(`Pokazano 500 z ${g.rows.length}. Pełna lista jest w eksporcie CSV.`, `Showing 500 of ${g.rows.length}. The CSV export has the full list.`)}
+            </td></tr>}
           </Fragment>;
         })}</tbody>
       </table></div>}

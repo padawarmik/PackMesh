@@ -14,6 +14,10 @@ const RETRY: Duration = Duration::from_secs(15 * 60);
 const EXPIRES: Duration = Duration::from_secs(7 * 86400);
 const MAX_DOWNLOAD: usize = 64 * 1024 * 1024;
 const MAX_UNPACKED: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_LINE: u64 = 1024 * 1024;
+/// Limits for one report. Real systems stay far below the first one.
+const MAX_COMPARED: usize = 1_000_000;
+const MAX_ADVISORIES: usize = 30_000;
 
 const DEBIAN: &[&str] = &["bookworm", "trixie", "forky"];
 const UBUNTU: &[(&str, &str)] = &[
@@ -27,9 +31,10 @@ const UBUNTU: &[(&str, &str)] = &[
 
 #[derive(Debug, PartialEq)]
 pub(super) struct Flaw {
-    cve: String,
+    /// Shared, because one vulnerability can affect dozens of kernels.
+    cve: Arc<str>,
     severity: &'static str,
-    fixed: Option<String>,
+    fixed: Option<Box<str>>,
 }
 /// Vulnerabilities by source package.
 pub(super) type Flaws = HashMap<String, Vec<Flaw>>;
@@ -51,7 +56,8 @@ fn release(platform: Platform, os: &str) -> Option<&'static str> {
     match platform {
         Platform::Debian if os.starts_with("Debian ") => DEBIAN
             .iter()
-            .find(|name| os.contains(&format!("({name})")))
+            // Testing calls itself "forky/sid" until its release.
+            .find(|name| os.contains(**name))
             .copied(),
         Platform::Ubuntu => {
             let version = os.strip_prefix("Ubuntu ")?;
@@ -127,12 +133,22 @@ fn unsigned(source: &str) -> Option<String> {
     ))
 }
 
+/// Built from the kernel source, but without the kernel. Compilers install linux-libc-dev, also
+/// where another kernel runs, or none.
+fn only_headers(name: &str) -> bool {
+    name.starts_with("linux-")
+        && ["-libc-dev", "-headers", "-tools", "-kbuild"]
+            .iter()
+            .any(|part| name.contains(part))
+}
+
 /// Marks vulnerable packages and returns their number. Packages built from the same source
-/// share its vulnerabilities, so only one of them lists the details.
-pub(super) fn annotate(items: &mut [InstalledPackage], flaws: &Flaws) -> u32 {
+/// share its vulnerabilities, so only one of them lists the details. The report comes from a
+/// device, so the work and the result are limited: `None` means too many to compare.
+pub(super) fn annotate(items: &mut [InstalledPackage], flaws: &Flaws) -> Option<u32> {
     let mut sources: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
     for (i, item) in items.iter().enumerate() {
-        if item.source != "apt" {
+        if item.source != "apt" || only_headers(&item.name) {
             continue;
         }
         let name = item.name.split(':').next().unwrap_or_default();
@@ -145,24 +161,28 @@ pub(super) fn annotate(items: &mut [InstalledPackage], flaws: &Flaws) -> u32 {
         };
         sources.entry((name, version.clone())).or_default().push(i);
     }
+    let entries = |source: &String| flaws.get(source).map_or(0, Vec::len);
+    if sources
+        .keys()
+        .map(|(source, _)| entries(source))
+        .sum::<usize>()
+        > MAX_COMPARED
+    {
+        return None;
+    }
+    let mut affected: Vec<_> = sources
+        .into_iter()
+        .map(|((source, version), packages)| {
+            let found = open(flaws.get(&source).map_or(&[], Vec::as_slice), &version);
+            (source, packages, found)
+        })
+        .filter(|(_, _, found)| !found.is_empty())
+        .collect();
+    // An abandoned kernel can have over ten thousand entries. It must not displace the rest.
+    affected.sort_by_key(|(_, _, found)| found.len());
     let mut count = 0;
-    for ((source, version), packages) in sources {
-        // One vulnerability can have an entry for the archive and another for Ubuntu Pro.
-        // An entry with a fix says more than one without.
-        let mut found: BTreeMap<&str, &Flaw> = BTreeMap::new();
-        for flaw in flaws.get(&source).into_iter().flatten() {
-            let known = found.entry(&flaw.cve).or_insert(flaw);
-            if known.fixed.is_none() {
-                *known = flaw;
-            }
-        }
-        found.retain(|_, flaw| {
-            let fixed = flaw.fixed.as_ref();
-            fixed.is_none_or(|fixed| compare(&version, fixed).is_lt())
-        });
-        if found.is_empty() {
-            continue;
-        }
+    let mut room = MAX_ADVISORIES;
+    for (source, packages, found) in affected {
         count += packages.len() as u32;
         let main = packages
             .iter()
@@ -171,16 +191,47 @@ pub(super) fn annotate(items: &mut [InstalledPackage], flaws: &Flaws) -> u32 {
         for i in packages {
             items[i].vulnerable = Some(true);
         }
-        if let Some(i) = main {
-            let details = found.values().map(|flaw| Advisory {
-                cve: flaw.cve.clone(),
+        if let Some(i) = main
+            && found.len() <= room
+        {
+            room -= found.len();
+            let details = found.iter().map(|flaw| Advisory {
+                cve: flaw.cve.to_string(),
                 severity: flaw.severity.into(),
-                fixed: flaw.fixed.clone(),
+                fixed: flaw.fixed.as_deref().map(str::to_owned),
             });
             items[i].advisories = Some(details.collect());
         }
     }
-    count
+    Some(count)
+}
+
+/// Vulnerabilities of this version, each once.
+fn open<'a>(flaws: &'a [Flaw], version: &str) -> Vec<&'a Flaw> {
+    let mut entries: BTreeMap<&str, Vec<&Flaw>> = BTreeMap::new();
+    for flaw in flaws {
+        entries.entry(&flaw.cve).or_default().push(flaw);
+    }
+    let esm = |version: &str| version.contains("esm");
+    entries
+        .into_values()
+        .filter_map(|same| {
+            // The archive and Ubuntu Pro (ESM) have separate entries. One with a fix says
+            // more, and with two fixes the one for ESM applies only to an ESM build.
+            let fixes: Vec<_> = same
+                .iter()
+                .filter_map(|flaw| Some((*flaw, flaw.fixed.as_deref()?)))
+                .collect();
+            let closed = fixes.iter().any(|(_, fixed)| {
+                compare(version, fixed).is_ge() && (fixes.len() == 1 || !esm(fixed) || esm(version))
+            });
+            if closed {
+                return None;
+            }
+            let archive = fixes.iter().find(|(_, fixed)| !esm(fixed));
+            Some(archive.or(fixes.first()).map_or(same[0], |(flaw, _)| *flaw))
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -209,6 +260,7 @@ impl<'de> serde::de::Visitor<'de> for Tracker<'_> {
                 if !valid_cve(&cve) {
                     continue;
                 }
+                let cve: Arc<str> = cve.into();
                 for (release, state) in entry.releases {
                     let Some(flaws) = self.0.get_mut(&*release) else {
                         continue;
@@ -219,7 +271,7 @@ impl<'de> serde::de::Visitor<'de> for Tracker<'_> {
                         ("open", _) => None,
                         // "0" means that this release never was vulnerable.
                         ("resolved", Some(version)) if version != "0" && valid_fix(&version) => {
-                            Some(version)
+                            Some(version.into())
                         }
                         _ => continue,
                     };
@@ -254,34 +306,56 @@ fn debian(
 }
 
 /// Canonical's OVAL file has one element per line. The comment of each criterion names the
-/// source package and the version with the fix.
+/// source package and the version with the fix. A kernel without a fix has only the test
+/// whether it is running.
 fn ubuntu(input: impl Read) -> crate::Result<Flaws> {
     fn between<'a>(line: &'a str, start: &str, end: &str) -> Option<&'a str> {
         let rest = &line[line.find(start)? + start.len()..];
         Some(&rest[..rest.find(end)?])
     }
     let mut flaws = Flaws::new();
-    let mut cve = None;
+    let mut cve: Option<Arc<str>> = None;
     let mut severity = "Unknown";
+    // Kernels named in this definition, and whether it has their fix.
+    let mut kernels: HashMap<String, bool> = HashMap::new();
     let mut complete = false;
     let mut input = BufReader::with_capacity(1 << 16, input);
     let mut bytes = Vec::new();
     loop {
         bytes.clear();
-        if input.read_until(b'\n', &mut bytes)? == 0 {
+        let read = input
+            .by_ref()
+            .take(MAX_LINE)
+            .read_until(b'\n', &mut bytes)?;
+        if read == 0 {
             break;
+        }
+        if read as u64 == MAX_LINE {
+            return Err("line too long".into());
         }
         let line = String::from_utf8_lossy(&bytes);
         let line = line.trim();
         if line.starts_with("<definition ") {
             cve = None;
             severity = "Unknown";
+            kernels.clear();
+        } else if line == "</definition>" {
+            let open = kernels.drain().filter(|(_, fixed)| !fixed);
+            for (source, _) in open {
+                if let Some(cve) = &cve {
+                    flaws.entry(source).or_default().push(Flaw {
+                        cve: cve.clone(),
+                        severity,
+                        fixed: None,
+                    });
+                }
+            }
         } else if let Some(title) = line.strip_prefix("<title>") {
             cve = title
                 .split(' ')
                 .next()
                 .filter(|id| valid_cve(id))
-                .map(str::to_owned);
+                .map(Arc::from);
         } else if let Some(level) = between(line, "<severity>", "<") {
             severity = match level {
                 "Critical" => "Critical",
@@ -290,6 +364,8 @@ fn ubuntu(input: impl Read) -> crate::Result<Flaws> {
                 "Low" | "Negligible" => "Low",
                 _ => "Unknown",
             };
+        } else if let Some(kernel) = between(line, "comment=\"Is kernel '", "' running?") {
+            kernels.entry(kernel.to_owned()).or_default();
         } else if line.starts_with("<criterion ")
             && let Some(cve) = &cve
             && let Some(comment) = between(line, "comment=\"", "\"")
@@ -298,7 +374,11 @@ fn ubuntu(input: impl Read) -> crate::Result<Flaws> {
                 .map(|(name, _)| name)
                 .or_else(|| between(comment, "'", "' kernel in "))
         {
-            let fixed = between(comment, "has been fixed (note: '", "'").map(str::to_owned);
+            if comment.starts_with('\'') {
+                kernels.insert(source.to_owned(), true);
+            }
+            let fixed: Option<Box<str>> =
+                between(comment, "has been fixed (note: '", "'").map(Box::from);
             // Never turn a fix of an unknown form into a vulnerability without one.
             if fixed.as_deref().is_some_and(|v| !valid_fix(v))
                 || (fixed.is_none() && !comment.contains("may need fixing"))

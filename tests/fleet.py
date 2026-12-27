@@ -1482,6 +1482,11 @@ oval = '''<oval_definitions>
 <severity>Critical</severity>
 <criterion test_ref="t" comment="openssl source package in noble, is affected and has been fixed (note: '3.0.13-0ubuntu3.9')." />
 </definition>
+<definition id="e" class="vulnerability">
+<title>CVE-2026-5555 on Ubuntu 24.04 LTS (noble) - critical</title>
+<severity>Critical</severity>
+<criterion test_ref="t" comment="openssl source package in noble, might be affected and may need fixing." />
+</definition>
 </oval_definitions>
 '''
 tracker = {'openssl': {'CVE-2026-4444': {'releases': {'trixie': {'status': 'open', 'urgency': 'not yet assigned'}}}}}
@@ -1504,8 +1509,8 @@ class Feeds(BaseHTTPRequestHandler):
         pass
 
 
-def scan(name, platform, os_name, version, agent_version='0.21.0', status='partial'):
-    package = {'name': 'libssl3t64', 'version': version, 'source': 'apt', 'dependency': True,
+def scan(name, platform, os_name, version, agent_version='0.21.0', status='partial', binary='libssl3t64'):
+    package = {'name': binary, 'version': version, 'source': 'apt', 'dependency': True,
                'origin': {'name': 'openssl', 'version': version}}
     system = {'os': os_name, 'kernel': 'linux', 'kind': 'desktop', 'packages': 1,
               'security': {'source': 'apt', 'status': status, 'patches': []}}
@@ -1515,6 +1520,7 @@ def scan(name, platform, os_name, version, agent_version='0.21.0', status='parti
 
 
 sent.clear()
+unfixed = {'cve': 'CVE-2026-5555', 'severity': 'Critical'}  # Listed, but without an alert until there is a fix.
 noble = ('desk', 'ubuntu', 'Ubuntu 24.04.3 LTS')
 trixie = ('box', 'debian', 'Debian GNU/Linux 13 (trixie)')
 assert scan(*noble, '3.0.13-0ubuntu3.8') == (None, None), 'no data is not the same as no vulnerabilities'
@@ -1524,17 +1530,19 @@ end = time.time() + 20
 while scan(*noble, '3.0.13-0ubuntu3.8')[0] is None or scan(*trixie, '3.5.1-1')[0] is None:
     assert time.time() < end, fetched
     time.sleep(0.5)
-assert scan(*noble, '3.0.13-0ubuntu3.8') == (1, [{'cve': 'CVE-2026-3333', 'severity': 'Critical', 'fixed': '3.0.13-0ubuntu3.9'}])
+assert scan(*noble, '3.0.13-0ubuntu3.8') == (1, [{'cve': 'CVE-2026-3333', 'severity': 'Critical', 'fixed': '3.0.13-0ubuntu3.9'}, unfixed])
 assert scan(*trixie, '3.5.1-1') == (1, [{'cve': 'CVE-2026-4444', 'severity': 'Unknown'}])
-assert titled('desk: critical vulnerabilities') == ['CVE-2026-3333 (libssl3t64)']
+assert titled('desk: critical vulnerabilities') == ['CVE-2026-3333 (openssl)']
 # Without a result the vulnerability is not known to be gone, so it is not reported twice.
-assert scan(*noble, '3.0.13-0ubuntu3.8', agent_version='0.20.0') == (None, None)
-time.sleep(3)
-scan(*noble, '3.0.13-0ubuntu3.8')
-time.sleep(3)
+# The agent's own check of patches and the binary package with the details do not matter.
+for status in ['partial', 'unsupported', 'error']:
+    assert scan(*noble, '3.0.13-0ubuntu3.8', agent_version='0.20.0', status=status) == (None, None)
+    time.sleep(3)
+    assert scan(*noble, '3.0.13-0ubuntu3.8', status=status, binary='openssl')[0] == 1
+    time.sleep(3)
 assert len(titled('desk: critical vulnerabilities')) == 1, sent
 assert scan(*noble, '3.0.13-0ubuntu3.8', status='disabled') == (None, None)
-assert scan(*noble, '3.0.13-0ubuntu3.9') == (0, None)
+assert scan(*noble, '3.0.13-0ubuntu3.9') == (1, [unfixed])
 assert sorted(fetched) == ['/debian', '/noble'], fetched
 print('Vulnerabilities: Debian and Ubuntu data, missing data, old agents and alerts passed')
 auth(origin + "/auth/logout", session, 403, "POST")

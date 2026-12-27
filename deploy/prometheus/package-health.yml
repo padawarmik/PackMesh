@@ -1,6 +1,8 @@
 groups:
   - name: packmesh-package-health
     rules:
+      # Debian and Ubuntu also count vulnerabilities without a fix, so there this fires almost
+      # always from PackMesh 0.21.0. Exclude such devices by the `device` label.
       - alert: PackMeshVulnerablePackages
         expr: packmesh_device_vulnerable_packages > 0
         for: 30m

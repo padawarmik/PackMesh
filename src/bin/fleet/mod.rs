@@ -808,7 +808,13 @@ async fn report(
             .is_none_or(|report| !report.status.starts_with("disabled"))
         && let Some(flaws) = f.cves.get(platform, &system.os)
     {
-        system.vulnerable_packages = Some(cves::annotate(items, &flaws));
+        let mut list = std::mem::take(items);
+        (system.vulnerable_packages, *items) = tokio::task::spawn_blocking(move || {
+            let count = cves::annotate(&mut list, &flaws);
+            (count, list)
+        })
+        .await
+        .map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
     }
     let inventory = r
         .inventory

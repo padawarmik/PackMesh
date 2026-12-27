@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findings } from '../src/findings.ts';
+import { findings, groupRows } from '../src/findings.ts';
 
 test('shares CVEs across devices but keeps package-specific fixes, unknown scans and legacy flags distinct', async () => {
   const targets = ['alpha', 'beta', 'legacy', 'gone', 'stale'].map(name => ({name, last_seen: 4, count: 1}));
@@ -15,4 +15,13 @@ test('shares CVEs across devices but keeps package-specific fixes, unknown scans
     ['alpha', 'CVE-2023-0433', 'High', '3'], ['beta', 'CVE-2023-0433', 'High', null],
     ['legacy', undefined, 'Unknown', undefined],
   ]);
+});
+
+test('groups a large number of kernel vulnerabilities quickly', () => {
+  const rows = Array.from({length: 200_000}, (_, i) => ({ severity: i ? 'Unknown' : 'High', name: 'linux', device: `d${i % 9}`,
+    cves: [`CVE-2026-${i}`], tracked: true, source: 'Debian' }));
+  const started = performance.now();
+  const [group, ...rest] = groupRows(rows);
+  assert.ok(performance.now() - started < 3000);
+  assert.deepEqual([rest.length, group.severity, group.cves, group.devices.length], [0, 'High', 200_000, 9]);
 });

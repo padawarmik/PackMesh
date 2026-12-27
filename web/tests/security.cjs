@@ -22,7 +22,7 @@ const path = require("node:path");
     devices.push({...devices[0], name: "BEAST", revision: 1, reported_mode: "read_only",
       system: {os: "CachyOS", security: {source: "arch_audit", status: "disabled", patches: []}}});
     devices.push({...devices[0], name: "noble", platform: "ubuntu", system: {os: "Ubuntu 24.04", vulnerable_packages: 1,
-      security: {source: "apt", status: "partial", patches: []}}});
+      security: {source: "apt", status: "unsupported", patches: []}}});
     const fleet = { admin: false, user: "viewer", server_version: "0.14.0", devices, revision: 1, history: [], operations: [],
       profiles: { groups: {}, devices: Object.fromEntries(devices.map(d => [d.name, {groups: []}])) } };
     const calls = [];

@@ -28,6 +28,7 @@ fn only_known_original_releases_are_checked() {
     let debian = |os| release(Platform::Debian, os);
     let ubuntu = |os| release(Platform::Ubuntu, os);
     assert_eq!(debian("Debian GNU/Linux 13 (trixie)"), Some("trixie"));
+    assert_eq!(debian("Debian GNU/Linux forky/sid"), Some("forky"));
     assert_eq!(debian("Debian GNU/Linux 9 (stretch)"), None);
     assert_eq!(debian("LMDE 7 (trixie)"), None);
     assert_eq!(ubuntu("Ubuntu 24.04.3 LTS"), Some("noble"));
@@ -71,8 +72,9 @@ fn debian_packages_match_by_source_and_share_details() {
         package("openssl", "3.5.1-1+deb13u1", None),
         package("linux-image-6.12.9-amd64", "6.12.9-1", kernel),
         package("linux-base", "4.12", None),
+        package("linux-libc-dev", "6.12.8-1", Some(("linux", "6.12.8-1"))),
     ];
-    assert_eq!(annotate(&mut items, &flaws), 3);
+    assert_eq!(annotate(&mut items, &flaws), Some(3));
     assert_eq!(items[0].vulnerable, Some(true));
     assert!(items[0].advisories.is_none(), "details are listed once");
     assert_eq!(
@@ -84,6 +86,7 @@ fn debian_packages_match_by_source_and_share_details() {
     );
     assert_eq!(json!(items[2])["advisories"][0]["fixed"], "6.12.9-2");
     assert!(items[3].vulnerable.is_none());
+    assert!(items[4].vulnerable.is_none(), "headers are not a kernel");
     assert!(debian(&TRACKER.as_bytes()[..400], &["trixie"]).is_err());
 }
 
@@ -119,7 +122,7 @@ fn ubuntu_lists_fixed_and_open_vulnerabilities_with_priorities() {
             package("curl", version, None),
             package("linux-image-6.11.0-19-generic", "6.11.0-19.19", signed),
         ];
-        assert_eq!(annotate(&mut items, &flaws), 2);
+        assert_eq!(annotate(&mut items, &flaws), Some(2));
         assert_eq!(json!(items[1])["advisories"][0]["severity"], "Critical");
         json!(items[0])["advisories"].clone()
     };
@@ -131,6 +134,72 @@ fn ubuntu_lists_fixed_and_open_vulnerabilities_with_priorities() {
     // The archive has the fix, so the open entry for Ubuntu Pro does not count.
     assert_eq!(check("8.5.0-2ubuntu10.9"), json!([low]));
     assert!(ubuntu(&OVAL.as_bytes()[..OVAL.len() - 30]).is_err());
+}
+
+#[test]
+fn a_kernel_without_a_fix_is_vulnerable() {
+    // CVE-2026-0001 only asks whether 'linux' runs, and has a fix for 'linux-hwe-6.11'.
+    let flaws = ubuntu(OVAL.as_bytes()).unwrap();
+    assert_eq!(flaws["linux"].len(), 1);
+    assert_eq!(flaws["linux"][0].fixed, None);
+    assert_eq!(flaws["linux-hwe-6.11"].len(), 1);
+    let signed = Some(("linux-signed", "6.8.0-1.1"));
+    let mut items = [package("linux-image-6.8.0-1-generic", "6.8.0-1.1", signed)];
+    assert_eq!(annotate(&mut items, &flaws), Some(1));
+}
+
+fn flaw(cve: &str, fixed: Option<&str>) -> Flaw {
+    Flaw {
+        cve: cve.into(),
+        severity: "Low",
+        fixed: fixed.map(Box::from),
+    }
+}
+
+#[test]
+fn a_fix_for_ubuntu_pro_counts_only_for_its_builds() {
+    let archive = "10.1.61-0ubuntu1~24.04.2";
+    let both = [
+        flaw("CVE-2026-0001", Some("10.1.16-1ubuntu0.1~esm2")),
+        flaw("CVE-2026-0001", Some(archive)),
+    ];
+    assert!(open(&both, "10.1.16-1ubuntu0.1~esm2").is_empty());
+    assert!(open(&both, archive).is_empty());
+    for version in ["10.1.16-1", "10.1.16-1ubuntu0.1~esm1", "10.1.16-1ubuntu1"] {
+        let found = open(&both, version);
+        assert_eq!(found.len(), 1, "{version}");
+        assert_eq!(found[0].fixed.as_deref(), Some(archive));
+    }
+}
+
+#[test]
+fn one_report_cannot_multiply_the_data() {
+    let list = |n: usize| {
+        (0..n)
+            .map(|i| flaw(&format!("CVE-2026-{i:05}"), None))
+            .collect()
+    };
+    let flaws = Flaws::from([("linux".into(), list(10_000)), ("vim".into(), list(1))]);
+    let report = |kernels: usize| -> Vec<_> {
+        (0..kernels)
+            .map(|i| package(&format!("k{i}"), "1", Some(("linux", &format!("0~{i}")))))
+            .chain([package("vim", "1", None)])
+            .collect()
+    };
+    let mut items = report(10);
+    assert_eq!(annotate(&mut items, &flaws), Some(11));
+    let listed = |items: &[InstalledPackage]| {
+        let lists = items.iter().filter_map(|i| i.advisories.as_ref());
+        lists.map(Vec::len).sum::<usize>()
+    };
+    assert_eq!(listed(&items), 20_001);
+    assert!(
+        items.last().unwrap().advisories.is_some(),
+        "the smallest first"
+    );
+    let mut items = report(200);
+    assert_eq!(annotate(&mut items, &flaws), None);
+    assert_eq!(listed(&items), 0);
 }
 
 /// Downloads the real data as the server does and prints the memory use:
@@ -182,7 +251,7 @@ fn real_data() {
     let show = |file: &str, flaws: &Flaws| {
         let mut items = load(file);
         let started = Instant::now();
-        let count = annotate(&mut items, flaws);
+        let count = annotate(&mut items, flaws).unwrap();
         println!(
             "== {file}: {count} of {} vulnerable, {:?}",
             items.len(),
