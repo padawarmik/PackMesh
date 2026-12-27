@@ -1,21 +1,21 @@
 use super::{Plan, Result, Value, json};
 
 #[cfg(any(windows, test))]
-pub(super) fn wait(child: &mut std::process::Child, timeout: std::time::Duration) -> Result<()> {
+pub(super) fn wait(
+    child: &mut std::process::Child,
+    timeout: std::time::Duration,
+) -> Result<std::process::ExitStatus> {
     let started = std::time::Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => {
-                anyhow::ensure!(status.success(), "WUA query failed");
-                return Ok(());
-            }
+            Ok(Some(status)) => return Ok(status),
             Ok(None) if started.elapsed() < timeout => {
                 std::thread::sleep(std::time::Duration::from_millis(50))
             }
             _ => {
                 child.kill()?;
                 child.wait()?;
-                anyhow::bail!("WUA query timed out or could not be monitored");
+                anyhow::bail!("query timed out or could not be monitored");
             }
         }
     }
@@ -53,7 +53,8 @@ pub(super) fn powershell(script: &str) -> Result<Vec<u8>> {
         ])
         .stdout(output.try_clone()?)
         .spawn()?;
-    wait(&mut child, std::time::Duration::from_secs(30))?;
+    let status = wait(&mut child, std::time::Duration::from_secs(30))?;
+    anyhow::ensure!(status.success(), "WUA query failed");
     anyhow::ensure!(
         output.metadata()?.len() <= 4 * 1024 * 1024,
         "oversized WUA output"

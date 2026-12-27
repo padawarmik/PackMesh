@@ -5,6 +5,8 @@ mod removal;
 mod security;
 #[cfg(test)]
 mod tests;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod upgrades;
 use anyhow::{Context, Result, bail, ensure};
 use removal::Removal;
 
@@ -261,6 +263,10 @@ struct Plan {
     auto_update: Option<bool>,
     #[serde(default)]
     server_version: String,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    /// Scheduled upgrades of all packages. `rollouts` means Linux ones and blocks the plan.
+    #[serde(default)]
+    upgrades: bool,
     #[serde(default)]
     rollouts: bool,
     #[serde(default)]

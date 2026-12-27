@@ -55,8 +55,8 @@ foreach ($bad in @('S-1-5-21-1-2-3-4', $target), @($sid, 'https://other.example 
 }
 Write-Host 'PASS existing installation checks'
 
-Stage $New 'v0.19.1'
-Update-Release $root $pin 'v0.19.1'
+Stage $New 'v0.20.0'
+Update-Release $root $pin 'v0.20.0'
 Check-Running 'upgrade'
 $after = Hashes
 Check ($after -ne $before) 'Binaries were not replaced'
@@ -187,3 +187,30 @@ Check ((Request-Install 'choco:packmesh-does-not-exist') -ceq 'ERROR') 'A missin
 Write-Host "Reason: $Reason"
 Check ($Reason -match 'packmesh-does-not-exist') 'The reason has no Chocolatey output'
 Write-Host 'PASS failure reasons'
+
+# Scheduled upgrades: start from an older version of the same packages.
+function Version-Of($Name) { [version](Installed $Name | Select-Object -First 1).DisplayVersion }
+Get-Process WinDirStat* -ErrorAction SilentlyContinue | Stop-Process -Force
+& winget.exe uninstall --id WinDirStat.WinDirStat --exact --silent --disable-interactivity --accept-source-agreements | Out-Host
+& winget.exe install --id WinDirStat.WinDirStat --version 2.2.2 --exact --source winget --scope machine --silent --disable-interactivity --accept-package-agreements --accept-source-agreements | Out-Host
+$old = Version-Of 'WinDirStat'
+$result = Request-Install 'upgrade winget:WinDirStat.WinDirStat'
+Write-Host "WinDirStat $old -> $(Version-Of 'WinDirStat'): $result $Reason"
+if ($result -cne 'OK') { Show-WinGetLog }
+Check ($result -ceq 'OK' -and (Version-Of 'WinDirStat') -gt $old) 'WinGet did not upgrade the package'
+# The agent recognizes these two codes and does not report them as failures.
+Check ((Request-Install 'upgrade winget:WinDirStat.WinDirStat') -ceq 'ERROR' -and $Reason -match '^exit code 0x8A15002B') "A current package has an unexpected answer: $Reason"
+Check ((Request-Install 'upgrade winget:PackMesh.DoesNotExist') -ceq 'ERROR' -and $Reason -match '^exit code 0x8A150014') "A missing package has an unexpected answer: $Reason"
+Write-Host 'PASS WinGet upgrade'
+
+& "$choco\bin\choco.exe" uninstall jq --yes --no-progress | Out-Host
+& "$choco\bin\choco.exe" install jq --version=1.7.1 --yes --no-progress | Out-Host
+Check ((& "$choco\bin\choco.exe" list jq --exact --limit-output) -match '^jq\|1\.7\.1$') 'The older Chocolatey package is missing'
+$outdated = @(& "$choco\bin\choco.exe" outdated --limit-output --no-color --ignore-unfound)
+Write-Host "outdated: $($outdated -join ' ') exit $LASTEXITCODE"
+Check ($outdated -match '^jq\|1\.7\.1\|[0-9.]+\|false$') 'Chocolatey lists updates in another format'
+$result = Request-Install 'upgrade choco:jq'
+Check ($result -ceq 'OK') "Chocolatey upgrade failed: $Reason"
+Check ((& "$choco\bin\choco.exe" list jq --exact --limit-output) -notmatch '\|1\.7\.1$') 'Chocolatey did not upgrade the package'
+Check ((Request-Install 'upgrade choco:packmesh-does-not-exist') -ceq 'ERROR') 'An upgrade installed or accepted a missing package'
+Write-Host 'PASS Chocolatey upgrade'

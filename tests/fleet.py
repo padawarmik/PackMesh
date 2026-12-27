@@ -672,7 +672,29 @@ assert api(win + '/report', tokens[1], win_report | {'missing': ['winget:Microso
 assert next(d for d in api(state, admin)['devices'] if d['name'] == 'pc4')['missing'] == ['choco:Git']
 api(rollouts, admin, schedule, 400)
 api(win + '/rollouts/claim', tokens[1], {}, 401)
+# Windows upgrades its packages through the same waves, from agent 0.20.0.
+assert win_plan['upgrades'] is True
+win_window = window | {'devices': ['pc4']}
+api(win + '/report', tokens[1], win_report | {'agent_version': '0.19.1'}, 204, platform='windows')
+api(rollouts, admin, win_window, 400)
+win_new = win_report | {'agent_version': '0.20.0', 'inventory': [win_items[2] | {'update': '2.0'}]}
+api(win + '/report', tokens[1], win_new, 204, platform='windows')
+assert api('/v1/admin/devices/pc4/inventory', admin)['inventory'][0]['update'] == '2.0'
+for ok in [True, False]:
+    win_id = api(rollouts, admin, win_window)['id']
+    woken = api(win + '/claim', tokens[1], {'scheduled': True, 'agent_version': '0.20.0'}, platform='windows')
+    assert woken is not None, 'a rollout should wake an idle Windows agent'
+    api(win + '/report', tokens[1], win_new | {'operation_id': woken}, 204, platform='windows')
+    api(win + '/rollouts/claim', tokens[1], {}, 401)  # The platform must match the last report.
+    assert api(win + '/rollouts/claim', tokens[1], {}, platform='windows') == {'id': win_id, **window}
+    assert api(win + '/rollouts/claim', tokens[1], {}, platform='windows') is None
+    api(f'{win}/rollouts/{win_id}', tokens[1], {'success': ok}, 409)
+    api(f'{win}/rollouts/{win_id}', tokens[1], {'success': ok}, 204, platform='windows')
+    outcome = api(f'{rollouts}/{win_id}', admin)['waves'][0]['devices'][0]
+    assert outcome == {'device': 'pc4', 'status': 'success' if ok else 'failed', 'snapshot': None}
 tokens[1] = enroll('pc4')
+# Not reported yet: there is nothing to do, which is not an error.
+assert api(win + '/rollouts/claim', tokens[1], {}, platform='windows') is None
 api(rollouts, admin, schedule | {'devices': names * 2}, 400)
 api(rollouts, admin, schedule | {'starts': 1, 'ends': 2}, 400)
 
@@ -703,7 +725,7 @@ started = scheduled_poll(0)
 assert started is not None, 'eligible rollout should wake an idle agent'
 api(f'/v1/devices/{names[0]}/report', tokens[0], {'revision': 6, 'missing': [], 'operation_id': started}, 204)
 assert scheduled_poll(0) is None
-assert api(rollouts, admin) == [window | {'id': rid, 'count': len(names), 'final': False}]
+assert api(rollouts, admin)[0] == window | {'id': rid, 'count': len(names), 'final': False}
 api(rollouts, admin, schedule, 409)
 api("/v1/devices/pc5/rollouts/claim", tokens[1], {}, 401)
 api(f"{rollouts}/{rid}", status=401)

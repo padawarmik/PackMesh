@@ -8,6 +8,14 @@ pub(super) struct Schedule {
     devices: Vec<String>,
 }
 
+/// Older Windows agents ignore scheduled upgrades and would block their wave.
+fn supported(platform: Option<&str>, agent: Option<&str>) -> bool {
+    platform != Some("windows")
+        || agent
+            .and_then(|v| semver::Version::parse(v).ok())
+            .is_some_and(|v| v >= semver::Version::new(0, 20, 0))
+}
+
 // Serialize dispatch with outcomes and profile changes, including across replicas.
 async fn locked(f: &Fleet) -> Api<sqlx::Transaction<'_, sqlx::Postgres>> {
     let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
@@ -56,6 +64,18 @@ pub(super) async fn schedule(
     if busy {
         return Err(Status::CONFLICT);
     }
+    let agents: Vec<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT platform, agent_version FROM device_access WHERE name = ANY($1)")
+            .bind(&s.devices)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|e| db(e))?;
+    if !agents
+        .iter()
+        .all(|(platform, agent)| supported(platform.as_deref(), agent.as_deref()))
+    {
+        return Err(INVALID);
+    }
     let id: i64 = sqlx::query_scalar("SELECT nextval('rollout_id')")
         .fetch_one(&mut *tx)
         .await
@@ -64,7 +84,7 @@ pub(super) async fn schedule(
         "INSERT INTO rollout_targets (rollout,starts,ends,wave,name,enrollment)
         SELECT $1,$2,$3,CASE WHEN pos=1 THEN 1 WHEN pos<=4 THEN 2 ELSE 3 END,d.name,d.token_hash
         FROM unnest($4::text[]) WITH ORDINALITY AS t(name,pos) JOIN device_access d USING(name)
-        WHERE token_hash IS NOT NULL AND d.platform IS DISTINCT FROM 'windows'",
+        WHERE token_hash IS NOT NULL",
     )
     .bind(id)
     .bind(s.starts)
@@ -129,15 +149,21 @@ pub(super) async fn claim(
 ) -> Api<Json<Value>> {
     let hash = bearer(&h)?;
     let mut tx = locked(&f).await?;
-    let paired: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM device_access WHERE name=$1 AND token_hash=$2 AND platform IS DISTINCT FROM 'windows' FOR SHARE)",
+    let platform: Option<String> = sqlx::query_scalar(
+        "SELECT platform FROM device_access WHERE name=$1 AND token_hash=$2 FOR SHARE",
     )
     .bind(&name)
     .bind(hash.as_slice())
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await
-    .map_err(|e| db(e))?;
-    if !paired || requested_platform(&h)? == Platform::Windows {
+    .map_err(|e| db(e))?
+    .ok_or(DENIED)?;
+    let windows = requested_platform(&h)? == Platform::Windows;
+    // Windows asks at every sync, also before its first report after pairing.
+    if windows && platform.is_none() {
+        return Ok(Json(Value::Null));
+    }
+    if windows != (platform.as_deref() == Some("windows")) {
         return Err(DENIED);
     }
     let profiles =
@@ -190,20 +216,37 @@ pub(super) async fn finish(
     Json(result): Json<Outcome>,
 ) -> Api<Status> {
     let hash = bearer(&h)?;
+    let windows = requested_platform(&h)? == Platform::Windows;
     let mut tx = locked(&f).await?;
-    if requested_platform(&h)? == Platform::Windows {
-        return Err(DENIED);
-    }
     let rows = sqlx::query(
         "UPDATE rollout_targets t SET state=$4,snapshot=$5 FROM device_access d
         WHERE d.name=$1 AND d.token_hash=$2 AND t.name=d.name AND t.enrollment=d.token_hash
-        AND d.platform IS DISTINCT FROM 'windows' AND t.rollout=$3 AND t.state='running' AND t.ends>extract(epoch FROM statement_timestamp())",
+        AND (d.platform IS NOT DISTINCT FROM 'windows')=$6 AND t.rollout=$3 AND t.state='running' AND t.ends>extract(epoch FROM statement_timestamp())",
     )
-        .bind(name).bind(hash.as_slice()).bind(id).bind(if result.success {"success"} else {"failed"}).bind(result.snapshot)
+        .bind(name).bind(hash.as_slice()).bind(id).bind(if result.success {"success"} else {"failed"}).bind(result.snapshot).bind(windows)
         .execute(&mut *tx).await.map_err(|e| db(e))?;
     if rows.rows_affected() != 1 {
         return Err(Status::CONFLICT);
     }
     tx.commit().await.map_err(|e| db(e))?;
     Ok(Status::NO_CONTENT)
+}
+
+#[test]
+fn windows_needs_an_agent_that_upgrades_packages() {
+    for (platform, agent, expected) in [
+        (Some("arch"), None, true),
+        (None, None, true),
+        (Some("windows"), None, false),
+        (Some("windows"), Some("0.19.1"), false),
+        (Some("windows"), Some("0.20.0"), true),
+        (Some("windows"), Some("1.0.0"), true),
+        (Some("windows"), Some("x"), false),
+    ] {
+        assert_eq!(
+            supported(platform, agent),
+            expected,
+            "{platform:?} {agent:?}"
+        );
+    }
 }
