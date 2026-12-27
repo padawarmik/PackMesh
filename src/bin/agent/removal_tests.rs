@@ -84,6 +84,12 @@ fn dpkg_requires_an_exact_healthy_nonessential_package() {
         assert!(apt_target(&r, &row.replace(from, to)).is_err(), "{to}");
     }
     assert!(apt_target(&r, &row.repeat(2)).is_err());
+    // The same library for another architecture does not matter, whatever its state.
+    let i386 = row.replace("amd64", "i386");
+    let both = format!("{}{row}", i386.replace("install ok", "hold ok"));
+    assert_eq!(apt_target(&r, &both).unwrap(), "tool:amd64");
+    let foreign = target("apt", "tool:i386");
+    assert_eq!(apt_target(&foreign, &i386).unwrap(), "tool:i386");
 }
 
 #[test]

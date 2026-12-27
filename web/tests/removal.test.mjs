@@ -35,6 +35,9 @@ test("APT packages marked as dependencies need agent 0.21.0, and a reason explai
   assert.equal(block({}).all, undefined);
   assert.equal(block({}).item(item), undefined);
   assert.match(block({}, { ...profile, mode: "manual" }).all, /automatycznym/);
+  assert.match(block({ removal_supported: false }).all, /wersję/);
+  assert.match(block({}).item({ ...item, name: "cryptsetup-initramfs" }), /systemowi/);
+  assert.match(block({ platform: "windows" }).item({ ...item, name: "A.B+.x64", source: "winget" }), /ze znakiem/);
   assert.match(block({}, { ...profile, include: ["bat"] }).item(item), /profilu/);
   assert.match(block({ platform: "windows", agent_version: "0.20.0" }).item({ ...item, name: "A.B", source: "winget" }), /0\.21\.0/);
 });

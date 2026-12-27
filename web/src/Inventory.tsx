@@ -309,7 +309,8 @@ function Packages({
                         type="button"
                         className="danger"
                         aria-label={t(`Odinstaluj ${left.name}`, `Uninstall ${left.name}`)}
-                        title={block.item(left) ?? t(`Odinstaluj ${left.name} z ${name}`, `Uninstall ${left.name} from ${name}`)}
+                        title={block.item(left) ?? (remove ? t(`Odinstaluj ${left.name} z ${name}`, `Uninstall ${left.name} from ${name}`)
+                          : t("Poczekaj na koniec operacji lub odświeżenie danych.", "Wait until the operation ends or the data is refreshed."))}
                         disabled={!remove || !!block.item(left)}
                         onClick={async () => {
                           if (!left.dependency || await ask(t(

@@ -245,7 +245,8 @@ the dashboard shows a reason. Interactive approval still uses the normal `flathu
 An admin can queue one exact package from the last successful inventory in Auto.
 Only scheduled polls advertising removal support can claim it. A changed profile
 revision or newer inventory before claim invalidates the request. The agent
-checks the current plan, source, version and explicit installation locally. It
+checks the current plan, source and version locally, and on Arch also that the
+package was installed explicitly. It
 skips normal installs, rollouts and agent updates during this operation.
 The system installer rechecks native targets before a non-recursive Pacman
 removal (including foreign packages) or `dpkg --remove` on amd64 Debian/Ubuntu.

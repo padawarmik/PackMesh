@@ -142,11 +142,17 @@ fn query(path: &str, args: &[&str]) -> Result<String> {
 }
 
 fn apt_target(r: &Removal, status: &str) -> Result<String> {
-    let fields: Vec<_> = status
-        .strip_suffix('\n')
-        .unwrap_or(status)
-        .split('\t')
-        .collect();
+    // A library can be installed for several architectures, with one row for each.
+    let mut rows = status
+        .lines()
+        .map(|row| row.split('\t').collect::<Vec<_>>())
+        .filter(|fields| {
+            matches!(fields[..], [_, name, arch, ..]
+                if inventory::apt_name("amd64", name, arch).as_ref() == Some(&r.name))
+        });
+    let (Some(fields), None) = (rows.next(), rows.next()) else {
+        return Err("dpkg does not list exactly one such package".into());
+    };
     let [
         "install ok installed",
         name,
@@ -162,7 +168,7 @@ fn apt_target(r: &Removal, status: &str) -> Result<String> {
                 .into(),
         );
     };
-    if inventory::apt_name("amd64", name, arch).as_ref() != Some(&r.name) || version != r.version {
+    if version != r.version {
         return Err("stale dpkg package".into());
     }
     Ok(format!("{name}:{arch}"))

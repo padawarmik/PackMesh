@@ -24,9 +24,9 @@ export const protectedNames = [
   "dash", "coreutils", "util-linux", "systemd", "init", "dbus", "sudo", "doas",
   "polkit", "pam", "shadow", "passwd", "pacman", "apt", "dpkg", "flatpak",
   "grub", "mkinitcpio", "dracut", "networkmanager", "network-manager", "openssh", "openssh-server", "ca-certificates",
-  "linux", "packmesh",
+  "linux", "packmesh", "cryptsetup", "lvm2", "mdadm", "shim-signed",
 ];
-export const protectedPrefixes = ["packmesh-", "linux-", "systemd-", "grub-", "initramfs-", "libpam-"];
+export const protectedPrefixes = ["packmesh-", "linux-", "systemd-", "grub-", "initramfs-", "libpam-", "cryptsetup-"];
 export const protectedSuffixes = ["-keyring"];
 function protectedPackage(name: string) {
   const base = name.split(":")[0];
@@ -43,6 +43,7 @@ export function removalBlock(fleet: Fleet, name: string, seen: Report["last_seen
     : fleet.profiles.devices[name]?.mode !== "auto" ? t("Odinstalowanie działa tylko w trybie automatycznym.", "Uninstalling works only in automatic mode.")
     : device.connection !== "online" ? t("Urządzenie jest offline.", "The device is offline.")
     : device.operation && !device.operation.finished_at ? t("Trwa inna operacja na tym urządzeniu.", "Another operation is running on this device.")
+    : device.removal_supported === false ? t("Agent nie zgłosił obsługi odinstalowania. Sprawdź jego wersję i harmonogram.", "The agent has not reported support for uninstalling. Check its version and schedule.")
     : device.revision !== fleet.revision || device.reported_mode !== "auto" || seen === null || seen !== device.last_seen ||
       device.removal_supported !== true ? t("Poczekaj na nowy raport z urządzenia.", "Wait for a new report from the device.")
     : undefined;
@@ -60,6 +61,7 @@ export function removalBlock(fleet: Fleet, name: string, seen: Report["last_seen
       if (item.source === "registry") return t("Programu nie zainstalował WinGet ani Chocolatey.", "The program does not belong to WinGet or Chocolatey.");
       if (windowsIds.has(id)) return inProfile;
       if (/^(?:packmesh|chocolatey|microsoft\.(?:desktop)?appinstaller$|winget$)/.test(id)) return system;
+      if (item.name.includes("+")) return t("PackMesh nie odinstalowuje pakietów ze znakiem + w nazwie.", "PackMesh does not uninstall packages with + in the name.");
       if (item.removable !== true && !current) return outdated;
       return item.removable === true && item.dependency === false && windowsName(`${item.source}:${item.name}`) &&
         /^[A-Za-z0-9][A-Za-z0-9._+-]{0,255}$/.test(item.version) && item.version.toLowerCase() !== "unknown"
