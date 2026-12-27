@@ -149,16 +149,21 @@ pub(super) async fn claim(
 ) -> Api<Json<Value>> {
     let hash = bearer(&h)?;
     let mut tx = locked(&f).await?;
-    let paired: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM device_access WHERE name=$1 AND token_hash=$2 AND (platform IS NOT DISTINCT FROM 'windows')=$3 FOR SHARE)",
+    let platform: Option<String> = sqlx::query_scalar(
+        "SELECT platform FROM device_access WHERE name=$1 AND token_hash=$2 FOR SHARE",
     )
     .bind(&name)
     .bind(hash.as_slice())
-    .bind(requested_platform(&h)? == Platform::Windows)
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await
-    .map_err(|e| db(e))?;
-    if !paired {
+    .map_err(|e| db(e))?
+    .ok_or(DENIED)?;
+    let windows = requested_platform(&h)? == Platform::Windows;
+    // Windows asks at every sync, also before its first report after pairing.
+    if windows && platform.is_none() {
+        return Ok(Json(Value::Null));
+    }
+    if windows != (platform.as_deref() == Some("windows")) {
         return Err(DENIED);
     }
     let profiles =

@@ -2,10 +2,22 @@
 use super::{Result, Value, json};
 use std::collections::BTreeMap;
 
-/// Raw output of `winget upgrade` and `choco outdated --limit-output`.
+/// Raw output of `winget upgrade` and `choco outdated --limit-output`, or None if it failed.
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
 pub(super) struct Listing {
-    pub winget: String,
-    pub choco: String,
+    /// Unix time.
+    pub at: u64,
+    pub winget: Option<String>,
+    pub choco: Option<String>,
+}
+impl Listing {
+    pub fn complete(&self) -> bool {
+        self.winget.is_some() && self.choco.is_some()
+    }
+    /// Chocolatey limits requests per address, and every sync would send one per package.
+    pub fn fresh(&self, now: u64) -> bool {
+        self.complete() && now >= self.at && now - self.at < 4 * 3600
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -52,7 +64,7 @@ pub(super) fn updates(listing: &Listing, inventory: &Value) -> Vec<Update> {
         }
     };
     let mut found = BTreeMap::new();
-    for line in listing.winget.lines() {
+    for line in listing.winget.iter().flat_map(|text| text.lines()) {
         // Progress is drawn on the same line, before the text.
         let line = line.trim_end().rsplit('\r').next().unwrap_or_default();
         let mut columns: Vec<&str> = line.split_whitespace().collect();
@@ -72,7 +84,7 @@ pub(super) fn updates(listing: &Listing, inventory: &Value) -> Vec<Update> {
             found.insert(("winget", id.to_owned()), version.to_string());
         }
     }
-    for line in listing.choco.lines() {
+    for line in listing.choco.iter().flat_map(|text| text.lines()) {
         if let [id, _, version, pinned] = line.trim().split('|').collect::<Vec<_>>()[..]
             && pinned != "true"
         {
@@ -104,12 +116,18 @@ pub(super) fn attach(body: &mut Value, listing: Option<&Listing>) {
                     .as_str()
                     .is_some_and(|name| name.eq_ignore_ascii_case(&u.id))
         });
-        if let Some(update) = update {
+        // The listing can be older than a manual upgrade.
+        let current = |version: &str| {
+            item["version"]
+                .as_str()
+                .is_some_and(|installed| installed.split(", ").any(|v| v == version))
+        };
+        if let Some(update) = update.filter(|u| !current(&u.version)) {
             item["update"] = json!(update.version);
             count += 1;
         }
     }
-    if body.get("system").is_some() {
+    if listing.complete() && body.get("system").is_some() {
         body["system"]["pending_updates"] = json!(count);
     }
 }
@@ -125,11 +143,13 @@ pub(super) fn run(
     for (i, update) in updates.iter().enumerate() {
         if !time_left() {
             let left: Vec<_> = updates[i..].iter().map(|u| u.id.as_str()).collect();
-            problems.push(format!(
+            let problem = format!(
                 "No time left to upgrade {} packages. Schedule another upgrade.\n{}",
                 left.len(),
                 left.join("\n")
-            ));
+            );
+            // First: the server keeps a limited number of problems per report.
+            problems.insert(0, problem);
             break;
         }
         let Err(e) = request(update) else { continue };
@@ -164,7 +184,9 @@ fn updates_are_found_in_translated_and_truncated_tables() {
         {"source":"registry","name":"Registry.App"}
     ]);
     let listing = Listing {
-        winget: "\r   - \r   \\ \rNazwa            Identyfikator                Wersja   Dostępne\r
+        at: 100,
+        winget: Some(
+            "\r   - \r   \\ \rNazwa            Identyfikator                Wersja   Dostępne\r
 -----------------------------------------------------------------\r
 Vendor.App 1.0   vendor.app                   1.0      1.2.3\r
 Visual C++ (x64) Microsoft.VCRedist.2015+.x64 < 14.40  14.44.1\r
@@ -175,8 +197,9 @@ Registry         Registry.App                 1.0      2.0\r
 Current.App is up to date\r
 4 dostępnych uaktualnień.\r
 "
-        .into(),
-        choco: "git|2.40|2.50|false\r\npinned|1|2|true\r\nnoise\r\n".into(),
+            .into(),
+        ),
+        choco: Some("git|2.40|2.50|false\r\npinned|1|2|true\r\nnoise\r\n".into()),
     };
     let found = updates(&listing, &inventory);
     let rows: Vec<_> = found
@@ -202,6 +225,24 @@ Current.App is up to date\r
     assert_eq!(body["system"]["pending_updates"], 3);
     assert_eq!(body["inventory"][0]["update"], "1.2.3");
     assert!(body["inventory"][6].get("update").is_none());
+
+    let mut upgraded = before.clone();
+    upgraded["inventory"][0]["version"] = json!("1.0, 1.2.3");
+    attach(&mut upgraded, Some(&listing));
+    assert_eq!(upgraded["system"]["pending_updates"], 2);
+    assert!(upgraded["inventory"][0].get("update").is_none());
+
+    assert!(listing.fresh(100) && listing.fresh(14499));
+    assert!(!listing.fresh(14500) && !listing.fresh(99));
+    let partial = Listing {
+        choco: None,
+        ..listing
+    };
+    assert!(!partial.fresh(100));
+    let mut body = before;
+    attach(&mut body, Some(&partial));
+    assert_eq!(body["inventory"][0]["update"], "1.2.3");
+    assert!(body["system"].get("pending_updates").is_none());
 }
 
 #[test]
@@ -234,8 +275,8 @@ fn one_failed_upgrade_does_not_stop_the_others() {
     assert_eq!(
         problems,
         [
-            "Upgrade of winget:A.A failed: exit code 0x8A150101\nin use",
-            "No time left to upgrade 1 packages. Schedule another upgrade.\nE.E"
+            "No time left to upgrade 1 packages. Schedule another upgrade.\nE.E",
+            "Upgrade of winget:A.A failed: exit code 0x8A150101\nin use"
         ]
     );
 }

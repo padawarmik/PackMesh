@@ -351,7 +351,8 @@ impl Policy {
         let upgrade = request.strip_prefix("upgrade ");
         let (key, removal_version, allowed) = if let Some(key) = upgrade {
             // Installed IDs such as Microsoft.VCRedist.2015+.x64 contain a plus sign.
-            (key, None, valid_package(&key.replace('+', "_")))
+            let plus = key.starts_with("winget:") && valid_package(&key.replace('+', "_"));
+            (key, None, plus || valid_package(key))
         } else if let Some(args) = request.strip_prefix("remove ") {
             let (key, version) = args.split_once(' ')?;
             if version.len() > 256
@@ -654,6 +655,7 @@ mod tests {
             "upgrade choco:--help\n",
             "upgrade winget:App\n",
             "upgrade winget:+A.B\n",
+            "upgrade choco:a+\n",
             "upgrade winget:A.B --force\n",
             "upgrade  winget:A.B\n",
             "upgrade A.B\n",

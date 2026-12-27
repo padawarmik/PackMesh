@@ -693,6 +693,8 @@ for ok in [True, False]:
     outcome = api(f'{rollouts}/{win_id}', admin)['waves'][0]['devices'][0]
     assert outcome == {'device': 'pc4', 'status': 'success' if ok else 'failed', 'snapshot': None}
 tokens[1] = enroll('pc4')
+# Not reported yet: there is nothing to do, which is not an error.
+assert api(win + '/rollouts/claim', tokens[1], {}, platform='windows') is None
 api(rollouts, admin, schedule | {'devices': names * 2}, 400)
 api(rollouts, admin, schedule | {'starts': 1, 'ends': 2}, 400)
 

@@ -117,6 +117,22 @@ impl Store {
     pub fn load(&self) -> Result<Credential> {
         load(&self.dir)
     }
+    /// Asks the sources again only after some hours, or after an upgrade.
+    fn updates(&self, refresh: bool) -> upgrades::Listing {
+        let path = self.dir.join("updates.json");
+        let saved = fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<upgrades::Listing>(&bytes).ok())
+            .filter(|list| !refresh && list.fresh(now()));
+        saved.unwrap_or_else(|| {
+            let (list, problems) = outdated();
+            for problem in problems {
+                eprintln!("{problem}");
+            }
+            let _ = serde_json::to_vec(&list).map(|bytes| fs::write(path, bytes));
+            list
+        })
+    }
     /// An update closes the icon, and otherwise it returns only at the next sign-in.
     fn show_updated_tray(&self) {
         let marker = self.dir.join("tray");
@@ -310,35 +326,42 @@ fn listing(exe: &Path, args: &[&str], accepted: &[u32]) -> Result<String> {
     output.take(4 * 1024 * 1024).read_to_end(&mut bytes)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
-pub(super) fn outdated() -> Result<upgrades::Listing> {
-    let mut list = upgrades::Listing {
-        winget: String::new(),
-        choco: String::new(),
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs())
+}
+/// One unavailable source does not hide the other. Also returns what went wrong.
+fn outdated() -> (upgrades::Listing, Vec<String>) {
+    let mut problems = Vec::new();
+    let mut ask = |source: &str, args: &[&str], accepted: &[u32]| {
+        manager(source)
+            .and_then(|exe| match exe.try_exists()? {
+                true => listing(&exe, args, accepted),
+                false => Ok(String::new()),
+            })
+            .map_err(|e| problems.push(format!("Cannot list {source} updates: {e:#}")))
+            .ok()
     };
-    let winget = manager("winget")?;
-    if winget.try_exists()? {
-        let args = [
-            "upgrade",
-            "--source",
-            "winget",
-            "--accept-source-agreements",
-            "--disable-interactivity",
-        ];
-        // Both codes mean that there is nothing to update.
-        list.winget = listing(&winget, &args, &[0x8A150014, 0x8A15002B])?;
-    }
-    let choco = manager("choco")?;
-    if choco.try_exists()? {
-        let args = [
-            "outdated",
-            "--limit-output",
-            "--no-color",
-            "--ignore-unfound",
-        ];
-        // 2 means that there are updates, if enhanced exit codes are on.
-        list.choco = listing(&choco, &args, &[2])?;
-    }
-    Ok(list)
+    let winget = [
+        "upgrade",
+        "--source",
+        "winget",
+        "--accept-source-agreements",
+        "--disable-interactivity",
+    ];
+    // Both codes mean that there is nothing to update.
+    let winget = ask("winget", &winget, &[0x8A150014, 0x8A15002B]);
+    let choco = [
+        "outdated",
+        "--limit-output",
+        "--no-color",
+        "--ignore-unfound",
+    ];
+    // 2 means that there are updates, if enhanced exit codes are on.
+    let choco = ask("choco", &choco, &[2]);
+    let at = now();
+    (upgrades::Listing { at, winget, choco }, problems)
 }
 pub(super) fn install(t: Target, confirm: bool) -> Result<bool> {
     if confirm {
@@ -358,6 +381,9 @@ fn update(version: &str) -> Result<()> {
     send(&format!("update {version}\n"))
 }
 fn send(line: &str) -> Result<()> {
+    send_to(PIPE_PATH, line)
+}
+fn send_to(path: &str, line: &str) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
@@ -365,14 +391,27 @@ fn send(line: &str) -> Result<()> {
     runtime.block_on(async {
         use std::os::windows::{fs::OpenOptionsExt, io::IntoRawHandle};
         use tokio::net::windows::named_pipe::NamedPipeClient;
-        // A busy or absent service fails immediately. Never retry a request
-        // that might already have reached the installer, or run it locally.
-        let handle = fs::OpenOptions::new()
-            .access_mode(PIPE_ACCESS)
-            .share_mode(0)
-            .security_qos_flags(PIPE_QOS)
-            .custom_flags(FILE_FLAG_OVERLAPPED)
-            .open(PIPE_PATH)?;
+        // Never retry a request that might already have reached the installer, or run it
+        // locally. Opening sends nothing, so it can wait until the service has closed the
+        // previous connection.
+        let started = std::time::Instant::now();
+        let handle = loop {
+            let result = fs::OpenOptions::new()
+                .access_mode(PIPE_ACCESS)
+                .share_mode(0)
+                .security_qos_flags(PIPE_QOS)
+                .custom_flags(FILE_FLAG_OVERLAPPED)
+                .open(path);
+            match result {
+                Err(e)
+                    if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32)
+                        && started.elapsed() < Duration::from_secs(5) =>
+                {
+                    std::thread::sleep(Duration::from_millis(20))
+                }
+                result => break result?,
+            }
+        };
         // SAFETY: this is an overlapped named-pipe client handle; ownership
         // transfers exactly once, inside the active Tokio I/O runtime.
         let pipe = unsafe { NamedPipeClient::from_raw_handle(handle.into_raw_handle())? };
@@ -380,7 +419,7 @@ fn send(line: &str) -> Result<()> {
     })
 }
 use windows_sys::Win32::{
-    Foundation::GENERIC_READ,
+    Foundation::{ERROR_PIPE_BUSY, GENERIC_READ},
     Storage::FileSystem::{
         FILE_FLAG_OVERLAPPED, FILE_WRITE_DATA, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
     },
@@ -430,34 +469,43 @@ struct Pair {
     token: String,
 }
 
-/// Upgrades every package if the server has scheduled it for now. Returns the problems.
+/// Upgrades every package if the server has scheduled it for now. Returns the problems, or
+/// None if nothing was scheduled.
 fn upgrade_all(
     post: &impl Fn(&str) -> RequestBuilder,
     started: std::time::Instant,
-) -> Result<Vec<String>> {
+) -> Result<Option<Vec<String>>> {
     let Some(job) = response::<Option<upgrades::Job>>(post("rollouts/claim"))? else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
     let work = || -> Result<Vec<String>> {
         let inventory = json!(scan()?.items.values().collect::<Vec<_>>());
-        let time_left = || {
-            may_start_package(started.elapsed())
-                && std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .is_ok_and(|now| now.as_secs() < job.ends)
-        };
-        let updates = upgrades::updates(&outdated()?, &inventory);
-        Ok(upgrades::run(&updates, time_left, |u| send(&u.line())))
+        let time_left = || may_start_package(started.elapsed()) && now() < job.ends;
+        let (list, mut problems) = outdated();
+        let updates = upgrades::updates(&list, &inventory);
+        problems.extend(upgrades::run(&updates, time_left, |u| send(&u.line())));
+        Ok(problems)
     };
     let mut problems = work().unwrap_or_else(|e| vec![format!("Package upgrade failed: {e:#}")]);
-    let status = post(&format!("rollouts/{}", job.id))
-        .json(&json!({"success":problems.is_empty()}))
-        .send()?
-        .status();
-    if status != StatusCode::NO_CONTENT {
-        problems.push(format!("Upgrade result rejected: {status}"));
-    }
-    Ok(problems)
+    // An upgraded driver or VPN can interrupt the network. The server accepts a result once.
+    let result = json!({"success":problems.is_empty()});
+    let mut attempt = 1;
+    let error = loop {
+        match post(&format!("rollouts/{}", job.id)).json(&result).send() {
+            Ok(r) if r.status() == StatusCode::NO_CONTENT => return Ok(Some(problems)),
+            // An earlier attempt arrived, but its answer did not.
+            Ok(r) if r.status() == StatusCode::CONFLICT && attempt > 1 => {
+                return Ok(Some(problems));
+            }
+            Ok(r) => break r.status().to_string(),
+            Err(e) if attempt == 4 => break e.to_string(),
+            Err(e) => eprintln!("Cannot send the upgrade result: {e}"),
+        }
+        attempt += 1;
+        std::thread::sleep(Duration::from_secs(10));
+    };
+    problems.push(format!("Upgrade result not delivered: {error}"));
+    Ok(Some(problems))
 }
 
 pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
@@ -535,6 +583,7 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
                 .is_none_or(|(rev, _)| *rev == plan.revision),
             "profile changed after removal claim"
         );
+        let mut upgraded = false;
         let mut upgrade_problems = Vec::new();
         if plan.upgrades
             && action == Action::Poll
@@ -542,7 +591,11 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
             && plan.policy(action)? == Policy::Automatic
         {
             match upgrade_all(&post, started) {
-                Ok(list) => upgrade_problems = list,
+                Ok(None) => (),
+                Ok(Some(list)) => {
+                    upgraded = true;
+                    upgrade_problems = list;
+                }
                 Err(e) => upgrade_problems.push(format!("Package upgrade failed: {e:#}")),
             }
             problems.clone_from(&upgrade_problems);
@@ -578,9 +631,8 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
             }
             outcome.body["problems"] = json!(upgrade_problems);
         }
-        let listing = outdated()
-            .inspect_err(|e| eprintln!("Cannot list updates: {e:#}"))
-            .ok();
+        // The queries can take minutes, which a long upgrade has already used up.
+        let listing = may_start_package(started.elapsed()).then(|| store.updates(upgraded));
         upgrades::attach(&mut outcome.body, listing.as_ref());
         // Last, so the updater only has to wait for this report. A failed package
         // must not block it, because the update may contain the fix.
@@ -646,10 +698,48 @@ fn real_update_table_is_understood() {
         return;
     }
     let inventory = json!(scan().unwrap().items.values().collect::<Vec<_>>());
-    let list = outdated().unwrap();
-    println!("{}\n{}", list.winget, list.choco);
+    let (list, problems) = outdated();
+    assert!(problems.is_empty(), "{problems:?}");
+    println!("{list:?}");
     let updates = upgrades::updates(&list, &inventory);
     println!("{updates:?}");
-    let table = list.winget.lines().any(|line| line.starts_with("-----"));
+    let winget = list.winget.unwrap();
+    let table = winget.lines().any(|line| line.starts_with("-----"));
     assert_eq!(table, updates.iter().any(|u| u.source == "winget"));
+}
+
+/// The service has one pipe instance and closes a connection shortly after its answer.
+#[test]
+fn the_next_request_waits_for_the_previous_connection() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::windows::named_pipe::ServerOptions;
+    const PATH: &str = r"\\.\pipe\PackMeshAgentTest";
+    let (ready, wait) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let mut pipe = ServerOptions::new()
+                .first_pipe_instance(true)
+                .max_instances(1)
+                .create(PATH)
+                .unwrap();
+            ready.send(()).unwrap();
+            for _ in 0..2 {
+                pipe.connect().await.unwrap();
+                let mut line = [0; 10];
+                pipe.read_exact(&mut line).await.unwrap();
+                pipe.write_all(b"OK\n").await.unwrap();
+                std::thread::sleep(Duration::from_millis(300));
+                pipe.disconnect().unwrap();
+            }
+        });
+    });
+    wait.recv().unwrap();
+    for _ in 0..2 {
+        send_to(PATH, "choco:git\n").unwrap();
+    }
+    server.join().unwrap();
 }

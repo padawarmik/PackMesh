@@ -3,7 +3,8 @@
 Full upgrades are separate from routine missing-package installs. Migrate the
 server first (including `0012_rollouts.sql`), grant the runtime role SELECT,
 INSERT and UPDATE on `rollout_targets` and USAGE on `rollout_id`, and upgrade
-the agents. Older agents ignore this feature and will block their wave.
+the agents. Older Linux agents ignore this feature and will block their wave. The
+server refuses Windows agents older than 0.20.0.
 
 ## Central scheduling (0.8.0+)
 
@@ -112,7 +113,8 @@ These are left out:
 * App Installer (`Microsoft.AppInstaller`), which contains WinGet itself,
 * Windows Update.
 
-The number of available updates includes programs installed only for the paired
+The agent refreshes the list of updates every four hours and after an upgrade. The
+number of available updates includes programs installed only for the paired
 user, so it can stay above zero after a successful upgrade.
 
 ## Scheduling and reviewing
