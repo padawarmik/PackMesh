@@ -1,10 +1,11 @@
 import { t, locale } from "./i18n.ts";
 import { useEffect, useMemo, useState } from "react";
 import { Search, X } from "lucide-react";
+import { ask } from "./Confirm";
 import { validate, type Fleet, type Profiles } from "./profiles";
 import {
   compareInstalled,
-  removalFilter,
+  removalBlock,
   unmanagedKeys,
   matchesFilter,
   explicitSelection,
@@ -20,6 +21,8 @@ type Props = {
   load: (name: string) => Promise<Report>;
   remove?: (item: Installed) => void;
   publish: (draft: () => Profiles) => void;
+  /** Start with the packages that have an update. */
+  updates?: boolean;
 };
 export const sources = () => ({
   winget: "WinGet",
@@ -139,6 +142,7 @@ function Packages({
   fleet,
   publish,
   remove,
+  updates = false,
   peer,
   first,
   second,
@@ -148,6 +152,8 @@ function Packages({
   const [reason, setReason] = useState("");
   const [diff, setDiff] = useState(false);
   const [outside, setOutside] = useState(false);
+  const [pending, setPending] = useState(updates);
+  const updatable = useMemo(() => first.inventory?.filter(item => item.update).length ?? 0, [first]);
   const unmanaged = useMemo(() => unmanagedKeys(first), [first]);
   const [limit, setLimit] = useState(100);
   const [selection, setSelection] = useState(new Map<string, Installed>());
@@ -158,7 +164,7 @@ function Packages({
     () => compareInstalled(first.inventory, second?.inventory ?? null),
     [first, second],
   );
-  const canRemove = removalFilter(fleet, name, first.last_seen);
+  const block = removalBlock(fleet, name, first.last_seen);
   const needle = query.trim().toLowerCase();
   const comparable =
     !!second && second.inventory !== null && first.inventory !== null;
@@ -166,6 +172,7 @@ function Packages({
     row => matchesFilter(row, source, reason) &&
       row.item.name.toLowerCase().includes(needle) &&
       (!outside || unmanaged.has(row.key)) &&
+      (!pending || !!row.left?.update) &&
       (!comparable || !diff || row.difference !== "same"),
   );
   return (
@@ -221,6 +228,16 @@ function Packages({
               <option value="direct">{t("Instalowane jawnie", "Explicitly installed")}</option>
               <option value="dependency">{t("Zależności", "Dependencies")}</option>
             </select>
+            {(pending || !!updatable) && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={pending}
+                  onChange={(e) => setPending(e.target.checked)}
+                />{" "}
+                {t("Tylko do aktualizacji", "Updates only")} ({updatable})
+              </label>
+            )}
             {(outside || !!unmanaged.size) && (
               <label>
                 <input
@@ -248,9 +265,10 @@ function Packages({
               `Results: ${hits.length} of ${rows.length} · Selecting packages from ${name}.`,
             )}
           </p>
+          {fleet.admin && block.all && <p>{t("Odinstalowanie niedostępne:", "Uninstalling unavailable:")} {block.all}</p>}
           <div
             className="installed-list"
-            key={JSON.stringify([source, reason, query, diff, outside])}
+            key={JSON.stringify([source, reason, query, diff, outside, pending])}
           >
             <div className="installed-row muted">
               <span>{t("Pakiet i źródło", "Package and source")}</span>
@@ -286,13 +304,19 @@ function Packages({
                   </label>
                   <div className="row">
                     <Version item={left} report={first} />
-                    {remove && left && canRemove(left) && (
+                    {fleet.admin && !block.all && left && (
                       <button
                         type="button"
                         className="danger"
                         aria-label={t(`Odinstaluj ${left.name}`, `Uninstall ${left.name}`)}
-                        title={t(`Odinstaluj ${left.name} z ${name}`, `Uninstall ${left.name} from ${name}`)}
-                        onClick={() => remove(left)}
+                        title={block.item(left) ?? t(`Odinstaluj ${left.name} z ${name}`, `Uninstall ${left.name} from ${name}`)}
+                        disabled={!remove || !!block.item(left)}
+                        onClick={async () => {
+                          if (!left.dependency || await ask(t(
+                            `${left.name} zainstalowano automatycznie, razem z innym pakietem. Odinstalować? Jeśli inny pakiet go wymaga, system odmówi.`,
+                            `${left.name} was installed automatically with another package. Uninstall it? The system refuses if another package needs it.`,
+                          ), t("Odinstaluj", "Uninstall"))) remove?.(left);
+                        }}
                       >
                         <X size={16} aria-hidden="true" />
                       </button>

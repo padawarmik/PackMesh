@@ -249,6 +249,9 @@ checks the current plan, source, version and explicit installation locally. It
 skips normal installs, rollouts and agent updates during this operation.
 The system installer rechecks native targets before a non-recursive Pacman
 removal (including foreign packages) or `dpkg --remove` on amd64 Debian/Ubuntu.
+APT marks many ordinary programs from the system installer as automatically installed;
+from 0.21.0 they can be removed too. dpkg refuses a package that another installed one
+depends on, and the agent refuses held, essential, required and important ones.
 User Flatpaks require an unambiguous app ref. No dependency cleanup or purge is
 requested. Package hooks can still run. Success requires a fresh inventory
 without the package. There is no automatic retry after a failed removal.

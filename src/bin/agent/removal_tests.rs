@@ -45,25 +45,45 @@ fn exact_explicit_native_only() {
 }
 
 #[test]
-fn dpkg_requires_exact_healthy_nonessential_manual_package() {
+fn only_apt_may_remove_automatically_installed_packages() {
+    for (source, apt, dependency, expected) in [
+        ("apt", true, json!(true), true),
+        ("apt", true, json!(false), true),
+        ("apt", true, Value::Null, false),
+        ("pacman", false, json!(true), false),
+        ("flatpak", true, json!(true), false),
+    ] {
+        let r = target(
+            source,
+            if source == "flatpak" {
+                "org.app.Test"
+            } else {
+                "tool"
+            },
+        );
+        let rows = json!([{"source":source,"name":r.name,"version":"1","dependency":dependency}]);
+        let result = eligible(&r, apt, &Packages::new(), &rows);
+        assert_eq!(result.is_ok(), expected, "{source} {dependency}");
+    }
+}
+
+#[test]
+fn dpkg_requires_an_exact_healthy_nonessential_package() {
     let r = target("apt", "tool");
     let row = "install ok installed\ttool\tamd64\t1\tno\tno\toptional\n";
-    assert_eq!(apt_target(&r, row, "tool\n").unwrap(), "tool:amd64");
-    assert!(apt_target(&r, row, "").is_err());
+    assert_eq!(apt_target(&r, row).unwrap(), "tool:amd64");
     for (from, to) in [
         ("install ok", "hold ok"),
         ("amd64", "i386"),
         ("no\tno", "yes\tno"),
         ("no\tno", "no\tyes"),
         ("optional", "required"),
+        ("optional", "important"),
         ("1", "2"),
     ] {
-        assert!(
-            apt_target(&r, &row.replace(from, to), "tool\n").is_err(),
-            "{to}"
-        );
+        assert!(apt_target(&r, &row.replace(from, to)).is_err(), "{to}");
     }
-    assert!(apt_target(&r, &row.repeat(2), "tool\n").is_err());
+    assert!(apt_target(&r, &row.repeat(2)).is_err());
 }
 
 #[test]

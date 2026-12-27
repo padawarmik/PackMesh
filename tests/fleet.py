@@ -1026,6 +1026,19 @@ policy['devices']['laptop']['mode'] = 'read_only'
 api(profiles, admin, {'revision': report['revision'], 'profiles': policy}, method='PUT')
 assert 'removal' not in api(device + '/claim', key, poll)
 api(remove, admin, target, 409)
+# APT marks ordinary programs as automatically installed. Agents remove them since 0.21.0.
+policy['devices']['laptop'] = {'groups': [], 'mode': 'auto', 'include': ['git']}
+api(profiles, admin, {'revision': api(state, admin)['revision'], 'profiles': policy}, method='PUT')
+key = enroll('laptop')
+apt_target = {'name': 'libreoffice', 'source': 'apt', 'version': '1'}
+apt_report = {'revision': api(state, admin)['revision'], 'missing': [], 'mode': 'auto',
+              'inventory': [apt_target | {'dependency': True}, apt_target | {'name': 'systemd', 'dependency': True}]}
+for version, expected in [('0.20.0', 409), ('0.21.0', 200)]:
+    first = api(device + '/claim', key, poll | {'agent_version': version}, platform='debian')
+    api(device + '/report', key, apt_report | {'agent_version': version, 'operation_id': (first or {}).get('operation_id')}, 204, platform='debian')
+    api(remove, admin, apt_target | {'name': 'systemd'}, 409)
+    api(remove, admin, apt_target, expected)
+assert api(device + '/claim', key, poll | {'agent_version': '0.21.0'}, platform='debian')['removal'] == apt_target
 print('Removal: capability, inventory, profile, exclusive claim and completion passed')
 policy['devices']['laptop'] = {'groups': [], 'mode': 'auto', 'include': ['winget:Git.Git']}
 api(profiles, admin, {'revision': api(state, admin)['revision'], 'profiles': policy}, method='PUT')
@@ -1049,7 +1062,7 @@ else:
 assert api(device + '/claim', key, poll, platform='windows')['removal'] == win_target
 api(device + '/report', key, win_body | {'operation_id': op, 'inventory': win_items[1:]}, 204, platform='windows')
 assert laptop_state()['operation']['result'] == 'ok'
-print('Windows removal: local approval, manager identity and registry exclusion passed')
+print('Windows removal: reported capability, manager identity and registry exclusion passed')
 # Drift, package history and group maintenance windows share one enrolled Arch device.
 policy['groups'].update(prod=['git'], lab=[])
 policy['devices']['laptop'] = {'groups': ['prod', 'lab'], 'mode': 'auto', 'include': ['aur:paru']}
@@ -1325,6 +1338,12 @@ assert {'device': 'laptop', 'source': 'pacman', 'name': 'jq'}.items() <= found['
 assert all('jq' in p['name'].lower() for p in found['packages'])
 assert api('/v1/admin/packages?q=%25%25', admin) == {'packages': [], 'more': False}, 'wildcards are plain text'
 api('/v1/admin/packages?q=j', admin, status=400)
+api('/v1/admin/packages', admin, status=400)
+send(installed('git'), installed('jq') | {'update': '9'})
+pending = api('/v1/admin/packages?updates=true', admin)['packages']
+assert {'jq'} <= {p['name'] for p in pending} and all(p['update'] for p in pending), pending
+assert [p['name'] for p in api('/v1/admin/packages?q=jq&updates=true', admin)['packages']] == ['jq']
+assert api('/v1/admin/packages?q=git&updates=true', admin)['packages'] == []
 api('/v1/admin/packages?q=jq%00x', admin, status=400)
 api('/v1/admin/packages?q=jq', status=401)
 assert {op['device'] for op in tool(reader, 'list_operations', device='busy', routine=True)} == {'busy'}

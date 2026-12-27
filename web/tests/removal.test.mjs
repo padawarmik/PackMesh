@@ -24,7 +24,21 @@ function allowed(d = {}, p = profile, overrides = {}, seen = 100) {
   return inventory.removalFilter({ ...fleet, devices: [{ ...device, ...d }],
     profiles: { groups: {}, devices: { lab: p } }, ...overrides }, "lab", seen);
 }
-test("Windows only offers manager-backed, locally approved and unambiguous IDs", () => {
+test("APT packages marked as dependencies need agent 0.21.0, and a reason explains each block", () => {
+  const lib = { ...item, source: "apt", dependency: true };
+  assert.ok(!allowed({ platform: "debian", agent_version: "0.20.0" })(lib));
+  assert.ok(allowed({ platform: "debian", agent_version: "0.21.0" })(lib));
+  assert.ok(!allowed({ platform: "debian", agent_version: "0.21.0" })({ ...lib, name: "systemd" }));
+  assert.ok(!allowed({ agent_version: "0.21.0" })({ ...lib, source: "pacman" }));
+  const block = (d, p = profile) => inventory.removalBlock({ ...fleet, devices: [{ ...device, ...d }],
+    profiles: { groups: {}, devices: { lab: p } } }, "lab", 100);
+  assert.equal(block({}).all, undefined);
+  assert.equal(block({}).item(item), undefined);
+  assert.match(block({}, { ...profile, mode: "manual" }).all, /automatycznym/);
+  assert.match(block({}, { ...profile, include: ["bat"] }).item(item), /profilu/);
+  assert.match(block({ platform: "windows", agent_version: "0.20.0" }).item({ ...item, name: "A.B", source: "winget" }), /0\.21\.0/);
+});
+test("Windows only offers manager-backed, reported and unambiguous IDs", () => {
   const can = allowed({ platform: "windows" }, { ...profile, include: ["choco:git.git"] });
   const app = { ...item, name: "Vendor.App", version: "1.2", source: "winget", removable: true };
   assert.ok(can(app));

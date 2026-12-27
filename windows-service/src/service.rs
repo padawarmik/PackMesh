@@ -382,7 +382,11 @@ fn note(text: &str) {
         .and_then(|mut file| writeln!(file, "{time} {text}"));
 }
 fn execute(request: Request<'_>) -> Result<(), String> {
-    let verb = if request.upgrade { "upgrade " } else { "" };
+    let verb = match request.removal_version {
+        Some(_) => "remove ",
+        None if request.upgrade => "upgrade ",
+        None => "",
+    };
     let name = match request.package {
         Package::Winget(id) => format!("{verb}winget:{id}"),
         Package::Choco(id) => format!("{verb}choco:{id}"),

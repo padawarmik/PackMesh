@@ -62,7 +62,7 @@ export function api(onUnauthorized?: () => void) {
     catalog: (q: string, source?: CatalogSource) => request<Catalog>(
       `/v1/admin/catalog?q=${encodeURIComponent(q)}${source ? `&source=${encodeURIComponent(source)}` : ""}`,
     ),
-    packages: (q: string) => request<Found>(`/v1/admin/packages?q=${encodeURIComponent(q)}`),
+    packages: (q: string, updates = false) => request<Found>(`/v1/admin/packages?q=${encodeURIComponent(q)}${updates ? "&updates=true" : ""}`),
     operations: ({ device, kind, status, routine }: OperationFilter, before?: number) => {
       const query = new URLSearchParams();
       for (const [key, value] of Object.entries({ device, kind, status, routine, before }))

@@ -155,12 +155,6 @@ fn load(dir: &Path) -> Result<Credential> {
     Ok(serde_json::from_slice(&dpapi(&blob, false)?)?)
 }
 
-fn policy() -> Option<Vec<u8>> {
-    fs::read(r"C:\Program Files\PackMesh\policy.json")
-        .ok()
-        .filter(|bytes| bytes.len() <= 65536)
-}
-
 // Read-only JSON for the desktop app. Takes no lock, reserves no work and never prints the token.
 pub(super) fn status() -> Result<()> {
     let dir = directory("LOCALAPPDATA")?.join("PackMesh");
@@ -613,10 +607,8 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
             || {
                 reason = "inventory_failed";
                 let mut inventory = scan()?;
-                if plan.removals
-                    && let Some(policy) = policy()
-                {
-                    inventory.mark_removable(&policy);
+                if plan.removals {
+                    inventory.mark_removable();
                 }
                 Ok(inventory)
             },

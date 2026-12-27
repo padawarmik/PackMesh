@@ -78,12 +78,13 @@ pub(super) async fn remove(
     if profiles.mode(&name) != Some(Mode::Auto) || target.version.is_empty() {
         return Err(Status::CONFLICT);
     }
-    let platform: String = sqlx::query_scalar(
-        "SELECT platform FROM device_access WHERE name=$1 AND token_hash IS NOT NULL
+    let (platform, agent, explicit): (String, Option<String>, bool) = sqlx::query_as(
+        "SELECT platform, agent_version, inventory @> jsonb_build_array($3::jsonb || '{\"dependency\":false}'::jsonb)
+         FROM device_access WHERE name=$1 AND token_hash IS NOT NULL
          AND removal_supported AND reported_mode='auto' AND revision=$2
          AND last_seen >= now()-interval '30 minutes'
          AND inventory @> jsonb_build_array($3::jsonb || CASE WHEN platform='windows'
-             THEN '{\"dependency\":false,\"removable\":true}'::jsonb ELSE '{\"dependency\":false}'::jsonb END) FOR UPDATE",
+             THEN '{\"removable\":true}'::jsonb ELSE '{}'::jsonb END) FOR UPDATE",
     )
     .bind(&name)
     .bind(revision)
@@ -92,6 +93,14 @@ pub(super) async fn remove(
     .await
     .map_err(|e| db(e))?
     .ok_or(Status::CONFLICT)?;
+    // Older agents refuse packages that APT marks as automatically installed.
+    let automatic = target.source == "apt"
+        && agent
+            .and_then(|v| semver::Version::parse(&v).ok())
+            .is_some_and(|v| v >= semver::Version::new(0, 21, 0));
+    if !explicit && !automatic {
+        return Err(Status::CONFLICT);
+    }
     let platform = serde_json::from_value(json!(platform)).map_err(|e| stored(e))?;
     let wanted = profiles
         .desired_for(&name, platform)
@@ -102,7 +111,10 @@ pub(super) async fn remove(
             platform.supports(&format!("{}:{id}", target.source))
                 && !id.starts_with("packmesh")
                 && !id.starts_with("chocolatey")
-                && !matches!(id.as_str(), "microsoft.desktopappinstaller" | "winget")
+                && !matches!(
+                    id.as_str(),
+                    "microsoft.desktopappinstaller" | "microsoft.appinstaller" | "winget"
+                )
                 && !target.version.eq_ignore_ascii_case("unknown")
                 && target.version.as_bytes()[0].is_ascii_alphanumeric()
                 && target

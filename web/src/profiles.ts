@@ -445,6 +445,8 @@ export function updatesItself(platform?: Platform | null, version?: string | nul
 }
 /** Scheduled package upgrades. Other platforms report their own permission instead. */
 export const upgradesWindows = (version?: string | null) => atLeast(version, 0, 20, 0);
+/** Uninstalls Windows packages without a local list, and APT packages marked as dependencies. */
+export const removesAll = (version?: string | null) => atLeast(version, 0, 21, 0);
 export function windowsScope() {
   return t(
     "Windows: tryb automatyczny dotyczy tylko pakietów WinGet i Chocolatey. Od agenta 0.17.0 instalacja nie wymaga zgody na komputerze. Wpisy rejestru służą wyłącznie do odczytu.",
