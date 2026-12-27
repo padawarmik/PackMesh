@@ -118,12 +118,12 @@ impl Store {
         load(&self.dir)
     }
     /// Asks the sources again only after some hours, or after an upgrade.
-    fn updates(&self, refresh: bool) -> upgrades::Listing {
+    fn updates(&self) -> upgrades::Listing {
         let path = self.dir.join("updates.json");
         let saved = fs::read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<upgrades::Listing>(&bytes).ok())
-            .filter(|list| !refresh && list.fresh(now()));
+            .filter(|list| list.fresh(now()));
         saved.unwrap_or_else(|| {
             let (list, problems) = outdated();
             for problem in problems {
@@ -491,11 +491,16 @@ fn upgrade_all(
     let result = json!({"success":problems.is_empty()});
     let mut attempt = 1;
     let error = loop {
-        match post(&format!("rollouts/{}", job.id)).json(&result).send() {
+        let request = post(&format!("rollouts/{}", job.id)).timeout(Duration::from_secs(20));
+        match request.json(&result).send() {
             Ok(r) if r.status() == StatusCode::NO_CONTENT => return Ok(Some(problems)),
             // An earlier attempt arrived, but its answer did not.
             Ok(r) if r.status() == StatusCode::CONFLICT && attempt > 1 => {
                 return Ok(Some(problems));
+            }
+            // The server or its proxy may be restarting.
+            Ok(r) if r.status().is_server_error() && attempt < 4 => {
+                eprintln!("Cannot send the upgrade result: {}", r.status())
             }
             Ok(r) => break r.status().to_string(),
             Err(e) if attempt == 4 => break e.to_string(),
@@ -583,7 +588,6 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
                 .is_none_or(|(rev, _)| *rev == plan.revision),
             "profile changed after removal claim"
         );
-        let mut upgraded = false;
         let mut upgrade_problems = Vec::new();
         if plan.upgrades
             && action == Action::Poll
@@ -593,7 +597,8 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
             match upgrade_all(&post, started) {
                 Ok(None) => (),
                 Ok(Some(list)) => {
-                    upgraded = true;
+                    // Outdated now, even if there is no time to ask again in this sync.
+                    let _ = fs::remove_file(store.dir.join("updates.json"));
                     upgrade_problems = list;
                 }
                 Err(e) => upgrade_problems.push(format!("Package upgrade failed: {e:#}")),
@@ -632,7 +637,7 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
             outcome.body["problems"] = json!(upgrade_problems);
         }
         // The queries can take minutes, which a long upgrade has already used up.
-        let listing = may_start_package(started.elapsed()).then(|| store.updates(upgraded));
+        let listing = may_start_package(started.elapsed()).then(|| store.updates());
         upgrades::attach(&mut outcome.body, listing.as_ref());
         // Last, so the updater only has to wait for this report. A failed package
         // must not block it, because the update may contain the fix.

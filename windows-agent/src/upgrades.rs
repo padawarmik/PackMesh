@@ -15,8 +15,10 @@ impl Listing {
         self.winget.is_some() && self.choco.is_some()
     }
     /// Chocolatey limits requests per address, and every sync would send one per package.
+    /// A failed source is asked again sooner.
     pub fn fresh(&self, now: u64) -> bool {
-        self.complete() && now >= self.at && now - self.at < 4 * 3600
+        let hours = if self.complete() { 4 } else { 1 };
+        now >= self.at && now - self.at < hours * 3600
     }
 }
 
@@ -238,7 +240,7 @@ Current.App is up to date\r
         choco: None,
         ..listing
     };
-    assert!(!partial.fresh(100));
+    assert!(partial.fresh(3699) && !partial.fresh(3700));
     let mut body = before;
     attach(&mut body, Some(&partial));
     assert_eq!(body["inventory"][0]["update"], "1.2.3");
