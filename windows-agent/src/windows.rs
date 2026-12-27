@@ -290,6 +290,56 @@ pub(super) fn scan() -> Result<Inventory> {
     }
     Ok(inventory)
 }
+/// A slow or unavailable source must not hold up the report.
+fn listing(exe: &Path, args: &[&str], accepted: &[u32]) -> Result<String> {
+    use std::io::Seek;
+    // A file, not a pipe, which could fill up while waiting.
+    let mut output = tempfile::tempfile()?;
+    let mut child = command(exe)?
+        .args(args)
+        .stdout(output.try_clone()?)
+        .spawn()?;
+    let status = security::wait(&mut child, Duration::from_secs(120))?;
+    let code = status.code().unwrap_or(-1) as u32;
+    ensure!(
+        status.success() || accepted.contains(&code),
+        "update query failed: exit code 0x{code:08X}"
+    );
+    output.rewind()?;
+    let mut bytes = Vec::new();
+    output.take(4 * 1024 * 1024).read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+pub(super) fn outdated() -> Result<upgrades::Listing> {
+    let mut list = upgrades::Listing {
+        winget: String::new(),
+        choco: String::new(),
+    };
+    let winget = manager("winget")?;
+    if winget.try_exists()? {
+        let args = [
+            "upgrade",
+            "--source",
+            "winget",
+            "--accept-source-agreements",
+            "--disable-interactivity",
+        ];
+        // Both codes mean that there is nothing to update.
+        list.winget = listing(&winget, &args, &[0x8A150014, 0x8A15002B])?;
+    }
+    let choco = manager("choco")?;
+    if choco.try_exists()? {
+        let args = [
+            "outdated",
+            "--limit-output",
+            "--no-color",
+            "--ignore-unfound",
+        ];
+        // 2 means that there are updates, if enhanced exit codes are on.
+        list.choco = listing(&choco, &args, &[2])?;
+    }
+    Ok(list)
+}
 pub(super) fn install(t: Target, confirm: bool) -> Result<bool> {
     if confirm {
         eprint!("Install {}:{}? [y/N] ", t.source, t.id);
@@ -380,6 +430,36 @@ struct Pair {
     token: String,
 }
 
+/// Upgrades every package if the server has scheduled it for now. Returns the problems.
+fn upgrade_all(
+    post: &impl Fn(&str) -> RequestBuilder,
+    started: std::time::Instant,
+) -> Result<Vec<String>> {
+    let Some(job) = response::<Option<upgrades::Job>>(post("rollouts/claim"))? else {
+        return Ok(Vec::new());
+    };
+    let work = || -> Result<Vec<String>> {
+        let inventory = json!(scan()?.items.values().collect::<Vec<_>>());
+        let time_left = || {
+            may_start_package(started.elapsed())
+                && std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .is_ok_and(|now| now.as_secs() < job.ends)
+        };
+        let updates = upgrades::updates(&outdated()?, &inventory);
+        Ok(upgrades::run(&updates, time_left, |u| send(&u.line())))
+    };
+    let mut problems = work().unwrap_or_else(|e| vec![format!("Package upgrade failed: {e:#}")]);
+    let status = post(&format!("rollouts/{}", job.id))
+        .json(&json!({"success":problems.is_empty()}))
+        .send()?
+        .status();
+    if status != StatusCode::NO_CONTENT {
+        problems.push(format!("Upgrade result rejected: {status}"));
+    }
+    Ok(problems)
+}
+
 pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
     standard_user()?;
     if matches!(action, Action::Pair | Action::Provision | Action::Apply) {
@@ -455,6 +535,18 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
                 .is_none_or(|(rev, _)| *rev == plan.revision),
             "profile changed after removal claim"
         );
+        let mut upgrade_problems = Vec::new();
+        if plan.upgrades
+            && action == Action::Poll
+            && removal.is_none()
+            && plan.policy(action)? == Policy::Automatic
+        {
+            match upgrade_all(&post, started) {
+                Ok(list) => upgrade_problems = list,
+                Err(e) => upgrade_problems.push(format!("Package upgrade failed: {e:#}")),
+            }
+            problems.clone_from(&upgrade_problems);
+        }
         let mut outcome = reconcile(
             &plan,
             action,
@@ -478,6 +570,18 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
                 install(t, confirm).inspect_err(|e| problems.push(t.problem(e)))
             },
         )?;
+        if !upgrade_problems.is_empty() {
+            outcome.failed = true;
+            outcome.body["apply_failed"] = json!(true);
+            if let Some(list) = outcome.body["problems"].as_array() {
+                upgrade_problems.extend(list.iter().filter_map(|p| Some(p.as_str()?.to_owned())));
+            }
+            outcome.body["problems"] = json!(upgrade_problems);
+        }
+        let listing = outdated()
+            .inspect_err(|e| eprintln!("Cannot list updates: {e:#}"))
+            .ok();
+        upgrades::attach(&mut outcome.body, listing.as_ref());
         // Last, so the updater only has to wait for this report. A failed package
         // must not block it, because the update may contain the fix.
         let failed = fs::read_to_string(r"C:\Program Files\PackMesh\update-failed").ok();
@@ -533,4 +637,19 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
     }
     ensure!(!result?, "package operation failed");
     Ok(())
+}
+
+/// The real output of WinGet on this computer, in case its table changes.
+#[test]
+fn real_update_table_is_understood() {
+    if !manager("winget").unwrap().try_exists().unwrap() {
+        return;
+    }
+    let inventory = json!(scan().unwrap().items.values().collect::<Vec<_>>());
+    let list = outdated().unwrap();
+    println!("{}\n{}", list.winget, list.choco);
+    let updates = upgrades::updates(&list, &inventory);
+    println!("{updates:?}");
+    let table = list.winget.lines().any(|line| line.starts_with("-----"));
+    assert_eq!(table, updates.iter().any(|u| u.source == "winget"));
 }

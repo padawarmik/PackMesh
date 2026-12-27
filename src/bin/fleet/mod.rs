@@ -400,7 +400,7 @@ async fn plan(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) ->
     let auto_update =
         updates::offer(&f.pool, &profiles, revision, &name, &bearer(&h)?, platform).await?;
     Ok(Json(
-        json!({"platform":platform,"protocol":1,"security_reports":true,"server_version":updates::TARGET,"auto_update":auto_update,"security_checks":profiles.security_checks(&name),"revision":revision,"operations":true,"removals":true,"rollouts":linux,"central_rollouts":linux,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":linux && profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
+        json!({"platform":platform,"protocol":1,"security_reports":true,"server_version":updates::TARGET,"auto_update":auto_update,"security_checks":profiles.security_checks(&name),"revision":revision,"operations":true,"removals":true,"rollouts":linux,"central_rollouts":linux,"upgrades":!linux,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":linux && profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
     ))
 }
 async fn packages_for_device(

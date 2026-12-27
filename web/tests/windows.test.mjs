@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { agentReport, compare, managed, validate } from "../src/profiles.ts";
 import { compareInstalled, explicitSelection, stage } from "../src/inventory.ts";
-import { rolloutBlock } from "../src/api.ts";
+import { rolloutBlock, rolloutPlan } from "../src/api.ts";
 
 import { readFileSync } from "node:fs";
 test("Windows scheduled polling stays inside the five-minute claim window", () => {
@@ -53,11 +53,17 @@ test("inventory separates Windows sources and excludes registry entries from pub
   assert.throws(() => stage(staged.draft, target, [peer[0]], false, devices));
   assert.throws(() => stage(profiles, { kind: "device", name: "box" }, [{ ...items[1], name: "VLC" }], false, devices));
 });
-test("Windows updates its agent but cannot opt into Linux rollouts", () => {
-  const box = { name: "box", platform: "windows", paired: true, maintenance: { starts: 1, ends: 100 } };
+test("Windows upgrades packages from agent 0.20.0, without a local window", () => {
+  const box = { name: "box", platform: "windows", paired: true };
   const profile = { groups: [], mode: "auto" };
   const fleet = { groups: {}, devices: { box: profile } };
-  assert.match(rolloutBlock(box, fleet, 10) ?? "", /Windows/);
+  for (const agent_version of [undefined, "0.19.1"])
+    assert.match(rolloutBlock({ ...box, agent_version }, fleet, 10) ?? "", /0\.20\.0/);
+  const current = { ...box, agent_version: "0.20.0" };
+  assert.equal(rolloutBlock(current, fleet, 10), undefined);
+  assert.ok(rolloutBlock({ ...current, paired: false }, fleet, 10));
+  assert.ok(rolloutBlock(current, { groups: {}, devices: { box: { groups: [], mode: "manual" } } }, 10));
+  assert.deepEqual(rolloutPlan({ devices: [current], profiles: fleet }, ["box"], 10), { devices: ["box"], starts: 10, ends: 86410 });
   assert.match(agentReport({ ...box, agent_version: "0.13.0" }), /okna parowania/);
   assert.match(agentReport({ ...box, agent_version: "0.13.1", update_status: "waiting" }), /oczekuje/);
 });

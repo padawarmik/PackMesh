@@ -1,6 +1,6 @@
 use super::{
-    acl, powershell, refusal, reply, setup_script, tail, Package, Policy, Request, CHOCO,
-    CHOCO_SETUP, MAX_REPLY, MAX_REQUEST, RESUME, ROOT, TEMP, UPDATE,
+    acl, powershell, refusal, reply, setup_script, succeeded, tail, Package, Policy, Request,
+    CHOCO, CHOCO_SETUP, MAX_REPLY, MAX_REQUEST, RESUME, ROOT, TEMP, UPDATE,
 };
 use std::{
     ffi::OsString,
@@ -382,9 +382,10 @@ fn note(text: &str) {
         .and_then(|mut file| writeln!(file, "{time} {text}"));
 }
 fn execute(request: Request<'_>) -> Result<(), String> {
+    let verb = if request.upgrade { "upgrade " } else { "" };
     let name = match request.package {
-        Package::Winget(id) => format!("winget:{id}"),
-        Package::Choco(id) => format!("choco:{id}"),
+        Package::Winget(id) => format!("{verb}winget:{id}"),
+        Package::Choco(id) => format!("{verb}choco:{id}"),
         Package::Agent(version) => format!("update {version}"),
     };
     let result = run_request(request);
@@ -410,7 +411,7 @@ fn run_request(request: Request<'_>) -> io::Result<()> {
     prepare_temp()?;
     if matches!(request.package, Package::Choco(_)) {
         let root = Path::new(r"C:\ProgramData\chocolatey");
-        if request.removal_version.is_none() && !Path::new(CHOCO).exists() {
+        if request.removal_version.is_none() && !request.upgrade && !Path::new(CHOCO).exists() {
             // Its setup runs scripts from this directory as SYSTEM.
             claim_chocolatey()?;
             protected_tree(root)?;
@@ -511,7 +512,7 @@ fn finish(mut cmd: Command, start: Instant) -> io::Result<()> {
     })?;
     loop {
         match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) if status.code().is_some_and(succeeded) => return Ok(()),
             Ok(Some(status)) => {
                 let code = status.code().unwrap_or(-1);
                 return Err(failed(format!("exit code 0x{code:08X}")));

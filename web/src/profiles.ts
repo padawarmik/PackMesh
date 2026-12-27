@@ -435,7 +435,7 @@ export function isApt(platform?: Platform | null) {
   return platform === "debian" || platform === "ubuntu";
 }
 export function upgradeLabel(platform?: Platform | null) {
-  if (platform === "windows") return "Windows";
+  if (platform === "windows") return "Windows · WinGet, Chocolatey";
   return isApt(platform) ? `${platform === "debian" ? "Debian" : "Ubuntu"} · APT` : "Arch Linux · pacman -Syu";
 }
 /** Windows and APT agents gained updates later than Arch. Older ones need one manual install. */
@@ -443,6 +443,8 @@ export function updatesItself(platform?: Platform | null, version?: string | nul
   if (platform === "windows") return atLeast(version, 0, 13, 1);
   return !isApt(platform) || atLeast(version, 0, 16, 0);
 }
+/** Scheduled package upgrades. Other platforms report their own permission instead. */
+export const upgradesWindows = (version?: string | null) => atLeast(version, 0, 20, 0);
 export function windowsScope() {
   return t(
     "Windows: tryb automatyczny dotyczy tylko pakietów WinGet i Chocolatey. Od agenta 0.17.0 instalacja nie wymaga zgody na komputerze. Wpisy rejestru służą wyłącznie do odczytu.",

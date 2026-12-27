@@ -1,6 +1,6 @@
 import { t, locale } from "./i18n.ts";
 import type { Change, Report } from "./inventory";
-import type { Device, Fleet, Operation, Profiles } from "./profiles";
+import { upgradesWindows, type Device, type Fleet, type Operation, type Profiles } from "./profiles.ts";
 export type Rollout = {
   id: number; starts: number; ends: number; final: boolean;
   waves: {wave: number; final: boolean; devices: {device: string; status: string; snapshot: number | null}[]}[];
@@ -108,10 +108,12 @@ export type Catalog = Record<CatalogSource, CatalogItem[] | null>;
 type Period = { starts: number; ends: number };
 
 export function rolloutBlock(d: Device, profiles: Profiles, now: number, key?: string | null) {
-  if (d.platform === "windows") return t("Aktualizacje systemu Windows nie są obsługiwane", "Windows system upgrades are not supported");
   if (!d.paired) return t("Urządzenie niesparowane", "Device not paired");
   if (profiles.devices[d.name]?.mode !== "auto") return t("Wymagany tryb Auto", "Auto mode required");
   if (d.next_window === null) return t("Okna grup nie mają wspólnego terminu", "Group windows have no time in common");
+  // Any program of the paired Windows account may install packages, so there is no separate approval.
+  if (d.platform === "windows")
+    return upgradesWindows(d.agent_version) ? undefined : t("Wymagany agent 0.20.0 lub nowszy", "Requires agent 0.20.0 or later");
   const w = d.maintenance;
   if (w === undefined) return t("Nieznane okno — sprawdź wersję i raport agenta", "Unknown maintenance window — check the agent version and report");
   if (!w) return t("Na urządzeniu włącz zarządzanie centralne lub zatwierdź termin na pełną aktualizację systemu", "On the device, enable central management or approve a maintenance window for a full system upgrade");
@@ -140,8 +142,8 @@ export function rolloutPlan(fleet: Fleet, devices: string[], now: number, period
     if (!d) throw Error(`${t("Nie znaleziono urządzenia", "Device not found")}: ${name}`);
     const reason = rolloutBlock(d, fleet.profiles, now, fleet.rollout_key);
     const w = d.maintenance;
-    if (reason || !w) throw Error(`${name}: ${reason}`);
-    if ("public_key" in w) continue;
+    if (reason) throw Error(`${name}: ${reason}`);
+    if (!w || "public_key" in w) continue;
     if (starts < w.starts || (period && ends > w.ends))
       throw Error(`${name}: ${t("termin poza lokalnym oknem serwisowym.", "outside the local maintenance window.")}`);
     ends = Math.min(ends, w.ends);

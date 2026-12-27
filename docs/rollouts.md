@@ -91,6 +91,30 @@ updates requiring dependency changes may remain pending. The local trust
 boundary is the `sudo` group and all configured APT repositories and hooks,
 rather than `wheel` and Pacman. Review pending manual steps before scheduling.
 
+## Windows (0.20.0+)
+
+A rollout upgrades every WinGet and Chocolatey package with an available update,
+also packages that are not in a profile. It needs agent 0.20.0 and Auto mode, but
+no signing key or local window: any process of the paired account may already
+install packages from these sources. Group maintenance windows apply.
+
+The packages are upgraded one after another. A failed one does not stop the
+others, but the device then counts as failed and the next waves do not start. The
+reasons are in the **Problems** tab. No new package starts after 25 minutes or
+after the end of the window; schedule another upgrade for the rest. A package
+that needs a restart counts as upgraded. PackMesh does not restart Windows, but an
+installer may close a running program.
+
+These are left out:
+
+* programs installed only for one user, because the service runs as SYSTEM,
+* packages pinned in WinGet or Chocolatey, and ones whose version WinGet cannot read,
+* App Installer (`Microsoft.AppInstaller`), which contains WinGet itself,
+* Windows Update.
+
+The number of available updates includes programs installed only for the paired
+user, so it can stay above zero after a successful upgrade.
+
 ## Scheduling and reviewing
 
 Open **Aktualizacje**. Select paired Auto devices in the desired order. Choose

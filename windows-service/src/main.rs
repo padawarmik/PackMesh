@@ -161,6 +161,7 @@ fn powershell(script: &str) -> Command {
 struct Request<'a> {
     package: Package<'a>,
     removal_version: Option<&'a str>,
+    upgrade: bool,
 }
 
 const PATH: &str = r"C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0";
@@ -217,8 +218,14 @@ impl Request<'_> {
                     return cmd;
                 }
                 let mut cmd = winget();
-                cmd.args(["install", "--id", id, "--exact", "--source", "winget"])
-                    .args(["--scope", "machine", "--silent", "--disable-interactivity"])
+                if self.upgrade {
+                    // Keeps the installed scope. LocalSystem sees only system-wide programs.
+                    cmd.arg("upgrade");
+                } else {
+                    cmd.args(["install", "--scope", "machine"]);
+                }
+                cmd.args(["--id", id, "--exact", "--source", "winget"])
+                    .args(["--silent", "--disable-interactivity"])
                     .args(["--accept-package-agreements", "--accept-source-agreements"]);
                 cmd
             }
@@ -231,13 +238,16 @@ impl Request<'_> {
                         .arg("--yes");
                 } else {
                     cmd.args([
-                        "install",
+                        if self.upgrade { "upgrade" } else { "install" },
                         id,
                         "--yes",
                         "--no-progress",
                         "--require-checksums",
                         "--source=https://community.chocolatey.org/api/v2/",
                     ]);
+                    if self.upgrade {
+                        cmd.arg("--fail-on-not-installed");
+                    }
                 }
                 cmd
             }
@@ -335,9 +345,14 @@ impl Policy {
             return newer(version).then_some(Request {
                 package: Package::Agent(version),
                 removal_version: None,
+                upgrade: false,
             });
         }
-        let (key, removal_version, allowed) = if let Some(args) = request.strip_prefix("remove ") {
+        let upgrade = request.strip_prefix("upgrade ");
+        let (key, removal_version, allowed) = if let Some(key) = upgrade {
+            // Installed IDs such as Microsoft.VCRedist.2015+.x64 contain a plus sign.
+            (key, None, valid_package(&key.replace('+', "_")))
+        } else if let Some(args) = request.strip_prefix("remove ") {
             let (key, version) = args.split_once(' ')?;
             if version.len() > 256
                 || !version.as_bytes().first()?.is_ascii_alphanumeric()
@@ -365,6 +380,7 @@ impl Policy {
         Some(Request {
             package,
             removal_version,
+            upgrade: upgrade.is_some(),
         })
     }
 }
@@ -446,6 +462,11 @@ fn tail(output: &[u8]) -> String {
         .map_or(String::new(), |(_, rest)| rest.into())
 }
 
+/// Installers report a needed or started restart with codes of their own.
+fn succeeded(code: i32) -> bool {
+    matches!(code as u32, 0 | 1641 | 3010 | 0x8A15_0109 | 0x8A15_010B)
+}
+
 fn trusted_writer(sid: &str) -> bool {
     matches!(
         sid,
@@ -480,6 +501,7 @@ mod tests {
         let winget = Request {
             package: Package::Winget("Vendor.App"),
             removal_version: None,
+            upgrade: false,
         }
         .command();
         assert!(winget.get_program().to_str().unwrap().starts_with(APPS));
@@ -487,13 +509,13 @@ mod tests {
             winget.get_args().collect::<Vec<_>>(),
             [
                 "install",
+                "--scope",
+                "machine",
                 "--id",
                 "Vendor.App",
                 "--exact",
                 "--source",
                 "winget",
-                "--scope",
-                "machine",
                 "--silent",
                 "--disable-interactivity",
                 "--accept-package-agreements",
@@ -518,6 +540,7 @@ mod tests {
         let choco = Request {
             package: Package::Choco("git.install"),
             removal_version: None,
+            upgrade: false,
         }
         .command();
         assert_eq!(
@@ -608,6 +631,45 @@ mod tests {
             |_| panic!()
         )
         .starts_with(b"ERROR\n"));
+    }
+    #[test]
+    fn upgrades_accept_installed_ids_only() {
+        let policy = Policy::parse(br#"{"sid":"S-1-5-21-1-2-3-1001"}"#).unwrap();
+        let args = |line: &str| -> Vec<String> {
+            let request = policy.authorize(line.as_bytes()).unwrap();
+            assert!(request.upgrade && request.removal_version.is_none());
+            let cmd = request.command();
+            cmd.get_args().map(|a| a.to_str().unwrap().into()).collect()
+        };
+        let winget = args("upgrade winget:Microsoft.VCRedist.2015+.x64\n");
+        assert_eq!(
+            winget[..3],
+            ["upgrade", "--id", "Microsoft.VCRedist.2015+.x64"]
+        );
+        let choco = args("upgrade choco:git\n");
+        assert_eq!(choco[..2], ["upgrade", "git"]);
+        assert_eq!(choco.last().unwrap(), "--fail-on-not-installed");
+        for bad in [
+            "upgrade choco:all\n",
+            "upgrade choco:--help\n",
+            "upgrade winget:App\n",
+            "upgrade winget:+A.B\n",
+            "upgrade winget:A.B --force\n",
+            "upgrade  winget:A.B\n",
+            "upgrade A.B\n",
+            "winget:A.B+\n",
+        ] {
+            assert!(policy.authorize(bad.as_bytes()).is_none(), "{bad}");
+        }
+    }
+    #[test]
+    fn a_required_restart_is_a_success() {
+        for code in [0, 3010, 1641, 0x8A150109_u32 as i32, 0x8A15010B_u32 as i32] {
+            assert!(succeeded(code));
+        }
+        for code in [1, -1, 0x8A15010A_u32 as i32, 0x8A15002B_u32 as i32] {
+            assert!(!succeeded(code));
+        }
     }
     #[test]
     fn output_keeps_the_end_without_progress() {
@@ -818,14 +880,16 @@ mod tests {
             policy.authorize(b"winget:Vendor.App\n"),
             Some(Request {
                 package: Package::Winget("Vendor.App"),
-                removal_version: None
+                removal_version: None,
+                upgrade: false,
             })
         );
         assert_eq!(
             policy.authorize(b"choco:app\n"),
             Some(Request {
                 package: Package::Choco("app"),
-                removal_version: None
+                removal_version: None,
+                upgrade: false,
             })
         );
         for bad in [

@@ -151,6 +151,10 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
           "W trybie centralnym termin ustalasz tutaj. Urządzenia z lokalnym oknem można aktualizować tylko w jego granicach.",
           "With central management, you set the schedule here. Devices with a local maintenance window can only be upgraded within that window.",
         )}</p>
+        {fleet.devices.some(d => d.platform === "windows") && <p>{t(
+          "Windows: aktualizowane są wszystkie pakiety WinGet i Chocolatey zainstalowane dla całego komputera, bez Windows Update. Instalator może zamknąć działający program.",
+          "Windows: all WinGet and Chocolatey packages installed for the whole computer are upgraded, without Windows Update. An installer may close a running program.",
+        )}</p>}
         <details>
           <summary>{t("Jak włączyć zarządzanie centralne?", "How do I enable central management?")}</summary>
           {fleet.rollout_key ? <>
