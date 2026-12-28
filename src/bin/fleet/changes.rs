@@ -80,13 +80,19 @@ const FOUND: usize = 500;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Search {
+    #[serde(default)]
     q: String,
+    /// Only packages with an available update. Lists all of them without a query.
+    #[serde(default)]
+    updates: bool,
 }
 
 /// Find an installed package on every paired device, best matches first.
 pub(super) async fn find(State(f): State<Fleet>, Query(search): Query<Search>) -> Api<Json<Value>> {
     let q = search.q.trim();
-    if !(2..=100).contains(&q.chars().count()) || q.contains(char::is_control) {
+    let length = q.chars().count();
+    let all = search.updates && length == 0;
+    if !(all || (2..=100).contains(&length)) || q.contains(char::is_control) {
         return Err(INVALID);
     }
     let rows: Vec<String> = sqlx::query_scalar(
@@ -97,11 +103,12 @@ pub(super) async fn find(State(f): State<Fleet>, Query(search): Query<Search>) -
          FROM (SELECT d.name AS device, item, lower(item->>'name') AS name, lower($1) AS q
                FROM device_access d CROSS JOIN LATERAL jsonb_array_elements(d.inventory) item
                WHERE d.token_hash IS NOT NULL AND d.inventory IS NOT NULL) i
-         WHERE strpos(name, q) > 0
+         WHERE strpos(name, q) > 0 AND (NOT $3 OR item->>'update' IS NOT NULL)
          ORDER BY name <> q, strpos(name, q) <> 1, name, item->>'source', device LIMIT $2",
     )
     .bind(q)
     .bind(FOUND as i64 + 1)
+    .bind(search.updates)
     .fetch_all(&f.pool)
     .await
     .map_err(|e| db(e))?;

@@ -334,7 +334,23 @@ fn select(report: &Value, listing: &Listing) -> Result<Value, String> {
                 }
         })
         .collect();
-    let page: Vec<_> = matches.iter().skip(listing.offset).take(PAGE).collect();
+    let page: Vec<_> = matches
+        .iter()
+        .skip(listing.offset)
+        .take(PAGE)
+        .map(|item| {
+            // One kernel can have thousands of vulnerabilities. The most important come first.
+            let mut item = (*item).clone();
+            if let Some(list) = item.get_mut("advisories").and_then(Value::as_array_mut)
+                && list.len() > 20
+            {
+                let total = list.len();
+                list.truncate(20);
+                item["advisories_total"] = json!(total);
+            }
+            item
+        })
+        .collect();
     Ok(json!({"last_seen":report["last_seen"],"total":matches.len(),"packages":page}))
 }
 
@@ -525,6 +541,18 @@ fn patches_merge_but_never_drop_devices_or_touch_files() {
     let mut shown = before.clone();
     hide_files(&mut shown);
     assert!(!shown.to_string().contains("private"));
+}
+
+#[test]
+fn long_vulnerability_lists_are_cut() {
+    let report = json!({"last_seen":1,"unmanaged":[],"inventory":[
+        {"name":"linux","source":"apt","dependency":true,"advisories":vec![json!({"cve":"CVE-2026-0001"}); 21]},
+        {"name":"jq","source":"apt","dependency":false}]});
+    let all = serde_json::from_value(json!({"device":"x"})).unwrap();
+    let packages = select(&report, &all).unwrap()["packages"].clone();
+    assert_eq!(packages[0]["advisories"].as_array().unwrap().len(), 20);
+    assert_eq!(packages[0]["advisories_total"], 21);
+    assert_eq!(packages[1], report["inventory"][1]);
 }
 
 #[test]

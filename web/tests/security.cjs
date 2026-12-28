@@ -21,6 +21,8 @@ const path = require("node:path");
     }}});
     devices.push({...devices[0], name: "BEAST", revision: 1, reported_mode: "read_only",
       system: {os: "CachyOS", security: {source: "arch_audit", status: "disabled", patches: []}}});
+    devices.push({...devices[0], name: "noble", platform: "ubuntu", system: {os: "Ubuntu 24.04", vulnerable_packages: 1,
+      security: {source: "apt", status: "unsupported", patches: []}}});
     const fleet = { admin: false, user: "viewer", server_version: "0.14.0", devices, revision: 1, history: [], operations: [],
       profiles: { groups: {}, devices: Object.fromEntries(devices.map(d => [d.name, {groups: []}])) } };
     const calls = [];
@@ -30,6 +32,8 @@ const path = require("node:path");
       if (url.endsWith("/inventory")) {
         const name = url.split("/").at(-2);
         calls.push(name);
+        if (name === "noble") return route.fulfill({ json: { last_seen: 100, inventory: [{ name: "libssl3t64", source: "apt",
+          version: "3.0.13", vulnerable: true, advisories: [{ cve: "CVE-2026-3333", severity: "Medium", fixed: "3.0.14" }] }] } });
         const advisories = name === "lab" ? [{ cve: "CVE-2023-0433", severity: "High", fixed: "9.0.1225-1" },
           { cve: "CVE-2022-0001", severity: "Low" }] : undefined;
         return route.fulfill({ json: { last_seen: 100, inventory: [{ name: "vim", source: "pacman", version: "9.0.1224-1", vulnerable: true, advisories }] } });
@@ -43,7 +47,9 @@ const path = require("node:path");
     const vim = page.getByRole("button", {name: "vim"});
     await vim.click();
     await page.getByText("9.0.1225-1").waitFor();
-    assert.deepEqual(calls.sort(), ["lab", "old"]);
+    assert.deepEqual(calls.sort(), ["lab", "noble", "old"]);
+    assert.equal(await page.getByRole("link", {name: "CVE-2026-3333"}).getAttribute("href"), "https://ubuntu.com/security/CVE-2026-3333");
+    await page.locator("tbody").getByText("Ubuntu · 3.0.13").waitFor();
     await page.getByText("KB1234567").waitFor();
     await page.getByText("libexample").waitFor();
     // The server omits an unset fix. That is an answer from the tracker, not missing data.
@@ -52,9 +58,9 @@ const path = require("node:path");
     assert.match(await cell("KB1234567"), /Dostępna w Windows Update/);
     assert.match(await cell("old"), /Brak danych/);
     await page.locator(".security-warning").getByText("ubuntu · Błąd skanowania").waitFor();
-    assert.equal(await page.locator("tbody tr").count(), 6);
+    assert.equal(await page.locator("tbody tr").count(), 7);
     assert.deepEqual(await page.locator("tbody [data-level]").evaluateAll(all => all.map(e => e.dataset.level)),
-      ["Critical", "High", "High", "Low", "Unknown", "Unknown"]);
+      ["Critical", "High", "High", "Low", "Unknown", "Medium", "Unknown"]);
     if (process.env.SHOTS) await page.screenshot({path: `${process.env.SHOTS}/security.png`, fullPage: true});
     await page.getByRole("searchbox").fill("kb123");
     assert.equal(await page.locator("tbody tr").count(), 1);

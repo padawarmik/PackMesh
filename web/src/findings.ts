@@ -53,11 +53,13 @@ export function groupRows(rows: Row[]): Group[] {
   const groups = new Map<string, Row[]>();
   for (const row of rows) {
     const key = JSON.stringify([row.source, row.name]);
-    groups.set(key, [...(groups.get(key) ?? []), row]);
+    const rowsOfPackage = groups.get(key);
+    if (rowsOfPackage) rowsOfPackage.push(row);
+    else groups.set(key, [row]);
   }
   const rank = (severity: string) => levels.indexOf(severity);
   return [...groups].map(([key, items]) => {
-    const severity = levels[Math.min(...items.map(r => rank(r.severity)))];
+    const severity = levels[items.reduce((best, r) => Math.min(best, rank(r.severity)), levels.length - 1)];
     return {
       key, name: items[0].name, source: items[0].source, severity, rows: items,
       cves: new Set(items.flatMap(r => r.cves)).size,

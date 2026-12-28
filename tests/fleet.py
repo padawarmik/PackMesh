@@ -1,4 +1,6 @@
 """Exercise the local server against the disposable DB created in postgres.sh."""
+import bz2
+import gzip
 import fcntl
 import json
 import os
@@ -535,7 +537,7 @@ print('enabled' if sys.argv[2] == 'is-enabled' else 'active')
         assert laptop_state()['revision'] == 5 and laptop_state()['system'] is None
         print('Provision: authenticated retry, confirmed inventory and revoked token recovery passed')
     sync = [agent, "sync", origin, "laptop"]
-    for exe, output in [("dpkg", "amd64"), ("dpkg-query", "install ok installed\tgit\tamd64\t1.0\ninstall ok installed\tlibc6\ti386\t2.0"), ("apt-mark", "libc6:i386")]:
+    for exe, output in [("dpkg", "amd64"), ("dpkg-query", "install ok installed\tgit\tamd64\t1.0\tgit\t1.0\ninstall ok installed\tlibc6\ti386\t2.0\tglibc\t2.0"), ("apt-mark", "libc6:i386")]:
         stub = Path(tmp) / exe
         stub.write_text(f"#!/bin/sh\necho '{output}'\n")
         stub.chmod(0o700)
@@ -1026,6 +1028,19 @@ policy['devices']['laptop']['mode'] = 'read_only'
 api(profiles, admin, {'revision': report['revision'], 'profiles': policy}, method='PUT')
 assert 'removal' not in api(device + '/claim', key, poll)
 api(remove, admin, target, 409)
+# APT marks ordinary programs as automatically installed. Agents remove them since 0.21.0.
+policy['devices']['laptop'] = {'groups': [], 'mode': 'auto', 'include': ['git']}
+api(profiles, admin, {'revision': api(state, admin)['revision'], 'profiles': policy}, method='PUT')
+key = enroll('laptop')
+apt_target = {'name': 'libreoffice', 'source': 'apt', 'version': '1'}
+apt_report = {'revision': api(state, admin)['revision'], 'missing': [], 'mode': 'auto',
+              'inventory': [apt_target | {'dependency': True}, apt_target | {'name': 'systemd', 'dependency': True}]}
+for version, expected in [('0.20.0', 409), ('0.21.0', 200)]:
+    first = api(device + '/claim', key, poll | {'agent_version': version}, platform='debian')
+    api(device + '/report', key, apt_report | {'agent_version': version, 'operation_id': (first or {}).get('operation_id')}, 204, platform='debian')
+    api(remove, admin, apt_target | {'name': 'systemd'}, 409)
+    api(remove, admin, apt_target, expected)
+assert api(device + '/claim', key, poll | {'agent_version': '0.21.0'}, platform='debian')['removal'] == apt_target
 print('Removal: capability, inventory, profile, exclusive claim and completion passed')
 policy['devices']['laptop'] = {'groups': [], 'mode': 'auto', 'include': ['winget:Git.Git']}
 api(profiles, admin, {'revision': api(state, admin)['revision'], 'profiles': policy}, method='PUT')
@@ -1049,7 +1064,7 @@ else:
 assert api(device + '/claim', key, poll, platform='windows')['removal'] == win_target
 api(device + '/report', key, win_body | {'operation_id': op, 'inventory': win_items[1:]}, 204, platform='windows')
 assert laptop_state()['operation']['result'] == 'ok'
-print('Windows removal: local approval, manager identity and registry exclusion passed')
+print('Windows removal: reported capability, manager identity and registry exclusion passed')
 # Drift, package history and group maintenance windows share one enrolled Arch device.
 policy['groups'].update(prod=['git'], lab=[])
 policy['devices']['laptop'] = {'groups': ['prod', 'lab'], 'mode': 'auto', 'include': ['aur:paru']}
@@ -1325,6 +1340,12 @@ assert {'device': 'laptop', 'source': 'pacman', 'name': 'jq'}.items() <= found['
 assert all('jq' in p['name'].lower() for p in found['packages'])
 assert api('/v1/admin/packages?q=%25%25', admin) == {'packages': [], 'more': False}, 'wildcards are plain text'
 api('/v1/admin/packages?q=j', admin, status=400)
+api('/v1/admin/packages', admin, status=400)
+send(installed('git'), installed('jq') | {'update': '9'})
+pending = api('/v1/admin/packages?updates=true', admin)['packages']
+assert {'jq'} <= {p['name'] for p in pending} and all(p['update'] for p in pending), pending
+assert [p['name'] for p in api('/v1/admin/packages?q=jq&updates=true', admin)['packages']] == ['jq']
+assert api('/v1/admin/packages?q=git&updates=true', admin)['packages'] == []
 api('/v1/admin/packages?q=jq%00x', admin, status=400)
 api('/v1/admin/packages?q=jq', status=401)
 assert {op['device'] for op in tool(reader, 'list_operations', device='busy', routine=True)} == {'busy'}
@@ -1401,8 +1422,8 @@ revision = api(profiles, admin, {'revision': document['revision'], 'profiles': d
 keys = {name: enroll(name) for name in ['noisy', 'box', 'pc', 'desk']}
 
 
-def tell(name, **extra):
-    api(f'/v1/devices/{name}/report', keys[name], {'revision': revision, 'missing': []} | extra, 204)
+def tell(name, platform=None, **extra):
+    api(f'/v1/devices/{name}/report', keys[name], {'revision': revision, 'missing': []} | extra, 204, platform=platform)
 
 
 affected = entry | {'name': 'openssl', 'source': 'pacman', 'vulnerable': True, 'advisories': [
@@ -1454,6 +1475,76 @@ time.sleep(3)
 tell('noisy', inventory=[affected])
 assert titled('noisy: critical vulnerabilities'), 'a vulnerability can come back after a clean scan'
 print('Notifications: delayed delivery, retries, thresholds, recovery and privacy passed')
+# The server looks up Debian and Ubuntu vulnerabilities by source package.
+oval = '''<oval_definitions>
+<definition id="d" class="vulnerability">
+<title>CVE-2026-3333 on Ubuntu 24.04 LTS (noble) - critical</title>
+<severity>Critical</severity>
+<criterion test_ref="t" comment="openssl source package in noble, is affected and has been fixed (note: '3.0.13-0ubuntu3.9')." />
+</definition>
+<definition id="e" class="vulnerability">
+<title>CVE-2026-5555 on Ubuntu 24.04 LTS (noble) - critical</title>
+<severity>Critical</severity>
+<criterion test_ref="t" comment="openssl source package in noble, might be affected and may need fixing." />
+</definition>
+</oval_definitions>
+'''
+tracker = {'openssl': {'CVE-2026-4444': {'releases': {'trixie': {'status': 'open', 'urgency': 'not yet assigned'}}}}}
+feeds = {'/noble': bz2.compress(oval.encode()), '/debian': gzip.compress(json.dumps(tracker).encode())}
+fetched = []
+
+
+class Feeds(BaseHTTPRequestHandler):
+    def do_GET(self):
+        fetched.append(self.path)
+        body = feeds[self.path]
+        self.send_response(200)
+        if self.path == '/debian':
+            self.send_header('Content-Encoding', 'gzip')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def scan(name, platform, os_name, version, agent_version='0.21.0', status='partial', binary='libssl3t64'):
+    package = {'name': binary, 'version': version, 'source': 'apt', 'dependency': True,
+               'origin': {'name': 'openssl', 'version': version}}
+    system = {'os': os_name, 'kernel': 'linux', 'kind': 'desktop', 'packages': 1,
+              'security': {'source': 'apt', 'status': status, 'patches': []}}
+    tell(name, platform=platform, agent_version=agent_version, system=system, inventory=[package])
+    count = next(d for d in api(state, admin)['devices'] if d['name'] == name)['system'].get('vulnerable_packages')
+    return count, api(f'/v1/admin/devices/{name}/inventory', admin)['inventory'][0].get('advisories')
+
+
+sent.clear()
+unfixed = {'cve': 'CVE-2026-5555', 'severity': 'Critical'}  # Listed, but without an alert until there is a fix.
+noble = ('desk', 'ubuntu', 'Ubuntu 24.04.3 LTS')
+trixie = ('box', 'debian', 'Debian GNU/Linux 13 (trixie)')
+assert scan(*noble, '3.0.13-0ubuntu3.8') == (None, None), 'no data is not the same as no vulnerabilities'
+scan(*trixie, '3.5.1-1')
+Thread(target=HTTPServer(('127.0.0.1', int(os.environ['CVE_PORT'])), Feeds).serve_forever, daemon=True).start()
+end = time.time() + 20
+while scan(*noble, '3.0.13-0ubuntu3.8')[0] is None or scan(*trixie, '3.5.1-1')[0] is None:
+    assert time.time() < end, fetched
+    time.sleep(0.5)
+assert scan(*noble, '3.0.13-0ubuntu3.8') == (1, [{'cve': 'CVE-2026-3333', 'severity': 'Critical', 'fixed': '3.0.13-0ubuntu3.9'}, unfixed])
+assert scan(*trixie, '3.5.1-1') == (1, [{'cve': 'CVE-2026-4444', 'severity': 'Unknown'}])
+assert titled('desk: critical vulnerabilities') == ['CVE-2026-3333 (openssl)']
+# Without a result the vulnerability is not known to be gone, so it is not reported twice.
+# The agent's own check of patches and the binary package with the details do not matter.
+for status in ['partial', 'unsupported', 'error']:
+    assert scan(*noble, '3.0.13-0ubuntu3.8', agent_version='0.20.0', status=status) == (None, None)
+    time.sleep(3)
+    assert scan(*noble, '3.0.13-0ubuntu3.8', status=status, binary='openssl')[0] == 1
+    time.sleep(3)
+assert len(titled('desk: critical vulnerabilities')) == 1, sent
+assert scan(*noble, '3.0.13-0ubuntu3.8', status='disabled') == (None, None)
+assert scan(*noble, '3.0.13-0ubuntu3.9') == (1, [unfixed])
+assert sorted(fetched) == ['/debian', '/noble'], fetched
+print('Vulnerabilities: Debian and Ubuntu data, missing data, old agents and alerts passed')
 auth(origin + "/auth/logout", session, 403, "POST")
 with subscribe() as stream:
     api("/auth/logout", admin, status=204, method="POST")

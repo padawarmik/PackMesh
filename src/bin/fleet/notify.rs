@@ -230,7 +230,10 @@ fn difference<'a>(
 /// Everything that is wrong now. A problem counts from its second occurrence: one failed
 /// download is not worth a message. Only servers are expected to run all the time;
 /// other computers may simply be off. After a failed security scan the vulnerabilities
-/// already sent stay active: nothing is known.
+/// already sent stay active: nothing is known. The same applies to Debian and Ubuntu while
+/// the server has no vulnerability data, for example just after it starts. The source package
+/// names a vulnerability there: the binary package with the details can change.
+/// They have many critical vulnerabilities without a fix, which nobody can act on yet.
 async fn active(pool: &PgPool) -> sqlx::Result<BTreeSet<Alert>> {
     let rows: Vec<Alert> = sqlx::query_as(
         "WITH paired AS (SELECT * FROM device_access WHERE token_hash IS NOT NULL),
@@ -241,10 +244,12 @@ async fn active(pool: &PgPool) -> sqlx::Result<BTreeSet<Alert>> {
             WHERE last_seen < now() - interval '1 hour' AND name IN (SELECT name FROM servers)
          UNION SELECT 'problem', p.device, p.summary FROM agent_problems p JOIN paired a ON a.name=p.device
             WHERE p.count > 1 AND (a.last_seen IS NULL OR p.last_at >= a.last_seen)
-         UNION SELECT 'critical', a.name, concat(v->>'cve', ' (', item->>'name', ')') FROM paired a,
+         UNION SELECT 'critical', a.name, concat(v->>'cve', ' (', regexp_replace(regexp_replace(
+                coalesce(item->'origin'->>'name', item->>'name'), '(:|-amd64$).*', ''), '^linux-signed', 'linux'), ')')
+            FROM paired a,
             jsonb_array_elements(CASE jsonb_typeof(a.inventory) WHEN 'array' THEN a.inventory ELSE '[]' END) item,
             jsonb_array_elements(CASE jsonb_typeof(item->'advisories') WHEN 'array' THEN item->'advisories' ELSE '[]' END) v
-            WHERE v->>'severity'='Critical'
+            WHERE v->>'severity'='Critical' AND (item->>'source'<>'apt' OR v->>'fixed' IS NOT NULL)
          UNION SELECT 'critical', a.name, v->>'name' FROM paired a,
             jsonb_array_elements(CASE jsonb_typeof(a.system_info->'security'->'patches')
                 WHEN 'array' THEN a.system_info->'security'->'patches' ELSE '[]' END) v
@@ -252,7 +257,10 @@ async fn active(pool: &PgPool) -> sqlx::Result<BTreeSet<Alert>> {
          UNION SELECT 'critical', n.device, n.item FROM notifications n JOIN paired a ON a.name=n.device
             WHERE n.kind='critical' AND a.system_info->>'vulnerable_packages' IS NULL
                 AND coalesce(a.system_info->'security'->>'status','error')
-                    NOT IN ('partial','disabled','disabled_locally','unsupported')
+                    NOT IN ('disabled','disabled_locally')
+                AND (a.platform IN ('debian','ubuntu')
+                    OR coalesce(a.system_info->'security'->>'status','error')
+                        NOT IN ('partial','unsupported'))
          UNION SELECT 'agent', device, canary_version FROM operations
             WHERE split_part(canary_version,'/',1)=$1 AND result<>'confirmed'
                 AND (result NOT IN ('selected','offered') OR requested_at < now()-interval '1 day')

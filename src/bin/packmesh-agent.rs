@@ -515,6 +515,14 @@ async fn sync(
         }
     }
     report["inventory"] = rows;
+    // Older servers reject unknown fields.
+    if !plan.package_sources
+        && let Some(items) = report["inventory"].as_array_mut()
+    {
+        for fields in items.iter_mut().filter_map(|item| item.as_object_mut()) {
+            fields.remove("origin");
+        }
+    }
     if report["system"].is_object() {
         let extended = plan.protocol == Some(1) && plan.security_reports;
         let apt = plan.platform.is_apt();
@@ -654,6 +662,9 @@ struct Plan {
     security_reports: bool,
     #[serde(default)]
     security_checks: bool,
+    /// Source packages let the server look up vulnerabilities.
+    #[serde(default)]
+    package_sources: bool,
     #[serde(default)]
     platform: Platform,
     protocol: Option<u64>,

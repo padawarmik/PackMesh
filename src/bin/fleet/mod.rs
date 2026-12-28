@@ -1,5 +1,6 @@
 mod catalog;
 mod changes;
+mod cves;
 mod maintenance;
 mod mcp;
 mod notify;
@@ -68,6 +69,7 @@ struct Fleet {
     pool: PgPool,
     auth: Arc<oidc::Auth>,
     ntfy: Option<Arc<notify::Ntfy>>,
+    cves: Arc<cves::Cves>,
     /// Number of the latest change. Clients skip notifications they already have.
     changes: tokio::sync::watch::Sender<u64>,
 }
@@ -400,7 +402,7 @@ async fn plan(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) ->
     let auto_update =
         updates::offer(&f.pool, &profiles, revision, &name, &bearer(&h)?, platform).await?;
     Ok(Json(
-        json!({"platform":platform,"protocol":1,"security_reports":true,"server_version":updates::TARGET,"auto_update":auto_update,"security_checks":profiles.security_checks(&name),"revision":revision,"operations":true,"removals":true,"rollouts":linux,"central_rollouts":linux,"upgrades":!linux,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":linux && profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
+        json!({"platform":platform,"protocol":1,"security_reports":true,"server_version":updates::TARGET,"auto_update":auto_update,"security_checks":profiles.security_checks(&name),"package_sources":platform.is_apt(),"revision":revision,"operations":true,"removals":true,"rollouts":linux,"central_rollouts":linux,"upgrades":!linux,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":linux && profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
     ))
 }
 async fn packages_for_device(
@@ -457,6 +459,9 @@ struct InstalledPackage {
     version: String,
     source: String,
     dependency: bool,
+    /// The source package and its version, unless both equal the installed ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<Origin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     removable: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -465,6 +470,13 @@ struct InstalledPackage {
     vulnerable: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     advisories: Option<Vec<Advisory>>,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Origin {
+    name: String,
+    version: String,
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -567,6 +579,11 @@ fn valid_inventory(items: &[InstalledPackage], platform: Platform) -> bool {
                 !matches!(item.source.as_str(), "pacman" | "foreign")
                     || item.vulnerable != Some(true)
                     || !entries.iter().all(Advisory::valid)
+            })
+            || item.origin.as_ref().is_some_and(|origin| {
+                item.source != "apt"
+                    || !packmesh::valid_apt_name(&origin.name)
+                    || !valid_fix(&origin.version)
             })
             || (item.removable.is_some() && !matches!(item.source.as_str(), "winget" | "choco"))
             || item.name.len() > 255
@@ -718,7 +735,7 @@ async fn report(
     State(f): State<Fleet>,
     h: HeaderMap,
     Path(name): Path<String>,
-    Json(r): Json<Report>,
+    Json(mut r): Json<Report>,
 ) -> axum::response::Result<Status> {
     let (revision, profiles, packages) = authorized(&f, &h, &name).await?;
     if revision != r.revision {
@@ -776,6 +793,28 @@ async fn report(
             .is_some_and(|security| !security.valid(platform))
     {
         return Err((INVALID, [("X-PackMesh-Error", "invalid-report")]).into());
+    }
+    // Older agents do not report source packages, which would hide vulnerabilities.
+    let sources = r
+        .agent_version
+        .as_deref()
+        .and_then(|v| semver::Version::parse(v).ok())
+        .is_some_and(|v| v >= semver::Version::new(0, 21, 0));
+    if sources
+        && let (Some(system), Some(items)) = (&mut r.system, &mut r.inventory)
+        && system
+            .security
+            .as_ref()
+            .is_none_or(|report| !report.status.starts_with("disabled"))
+        && let Some(flaws) = f.cves.get(platform, &system.os)
+    {
+        let mut list = std::mem::take(items);
+        (system.vulnerable_packages, *items) = tokio::task::spawn_blocking(move || {
+            let count = cves::annotate(&mut list, &flaws);
+            (count, list)
+        })
+        .await
+        .map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
     }
     let inventory = r
         .inventory
@@ -878,6 +917,7 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .0,
         auth: Arc::new(oidc::Auth::load(bind)?),
         ntfy: notify::Ntfy::load()?.map(Arc::new),
+        cves: Default::default(),
     };
     let metrics_port = env::var("PACKMESH_METRICS_PORT")
         .unwrap_or_else(|_| "9090".into())
@@ -887,6 +927,7 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .with_state(fleet.pool.clone());
     let listener = tokio::net::TcpListener::bind((bind, metrics_port)).await?;
     tokio::spawn(operations::sweep(fleet.clone()));
+    tokio::spawn(cves::run(fleet.pool.clone(), fleet.cves.clone()));
     if let Some(ntfy) = &fleet.ntfy {
         tokio::spawn(notify::run(fleet.pool.clone(), ntfy.clone()));
     }

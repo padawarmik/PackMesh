@@ -323,7 +323,7 @@ function Dashboard({
     ...(admin ? [["problems", t("Problemy", "Problems")] as const, ["settings", t("Ustawienia", "Settings")] as const] : []),
   ] as const;
   const view = hash.split("/")[2];
-  const tab = view === "compare" ? view : tabs.find(([id]) => id === view)?.[0] ?? "status";
+  const tab = view === "compare" ? view : view === "updates" ? "packages" : tabs.find(([id]) => id === view)?.[0] ?? "status";
   function setTab(id: typeof tab) {
     if (!selected) return;
     setError("");
@@ -804,6 +804,8 @@ function Dashboard({
             )}
             {tab === "packages" && selected.paired && (
               <Inventory
+                key={view}
+                updates={view === "updates"}
                 name={selected.name}
                 fleet={fleet}
                 load={client.inventory}

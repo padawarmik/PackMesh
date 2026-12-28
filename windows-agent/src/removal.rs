@@ -10,24 +10,17 @@ pub(super) struct Removal {
 
 impl Inventory {
     // Dashboard hint only. The service independently authorizes every request.
-    pub(super) fn mark_removable(&mut self, bytes: &[u8]) {
-        #[derive(Deserialize)]
-        struct LocalPolicy {
-            removals: BTreeSet<String>,
-        }
-        let Ok(policy) = serde_json::from_slice::<LocalPolicy>(
-            bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes),
-        ) else {
-            return;
-        };
+    pub(super) fn mark_removable(&mut self) {
         for item in self.items.values_mut() {
             let key = format!("{}:{}", item.source, item.name);
             let id = item.name.to_ascii_lowercase();
-            item.removable = policy.removals.contains(&key)
-                && target(&key).is_ok()
+            item.removable = target(&key).is_ok()
                 && !id.starts_with("packmesh")
                 && !id.starts_with("chocolatey")
-                && !matches!(id.as_str(), "microsoft.desktopappinstaller" | "winget")
+                && !matches!(
+                    id.as_str(),
+                    "microsoft.desktopappinstaller" | "microsoft.appinstaller" | "winget"
+                )
                 && !item.version.eq_ignore_ascii_case("unknown")
                 && item
                     .version

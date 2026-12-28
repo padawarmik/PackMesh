@@ -1,5 +1,5 @@
 import { t } from "./i18n.ts";
-import { aptName, type Fleet, managed, packageKey, resolvePackage, windowsName, type Device, type Profiles } from "./profiles.ts";
+import { aptName, type Fleet, managed, packageKey, removesAll, resolvePackage, windowsName, type Device, type Profiles } from "./profiles.ts";
 export type Installed = {
   name: string;
   version: string;
@@ -24,9 +24,9 @@ export const protectedNames = [
   "dash", "coreutils", "util-linux", "systemd", "init", "dbus", "sudo", "doas",
   "polkit", "pam", "shadow", "passwd", "pacman", "apt", "dpkg", "flatpak",
   "grub", "mkinitcpio", "dracut", "networkmanager", "network-manager", "openssh", "openssh-server", "ca-certificates",
-  "linux", "packmesh",
+  "linux", "packmesh", "cryptsetup", "lvm2", "mdadm", "shim-signed",
 ];
-export const protectedPrefixes = ["packmesh-", "linux-", "systemd-", "grub-", "initramfs-", "libpam-"];
+export const protectedPrefixes = ["packmesh-", "linux-", "systemd-", "grub-", "initramfs-", "libpam-", "cryptsetup-"];
 export const protectedSuffixes = ["-keyring"];
 function protectedPackage(name: string) {
   const base = name.split(":")[0];
@@ -34,31 +34,53 @@ function protectedPackage(name: string) {
     protectedSuffixes.some(s => base.endsWith(s));
 }
 
-export function removalFilter(fleet: Fleet, name: string, seen: Report["last_seen"]) {
+/** Why a package cannot be uninstalled from here. `all` applies to the whole device. */
+export function removalBlock(fleet: Fleet, name: string, seen: Report["last_seen"]):
+  { all?: string; item: (item: Installed) => string | undefined } {
   const device = fleet.devices.find(d => d.name === name);
-  if (!fleet.admin || !device?.paired || device.removal_supported !== true ||
-      device.revision !== fleet.revision || device.reported_mode !== "auto" ||
-      device.connection !== "online" ||
-      seen === null || seen !== device.last_seen ||
-      (device.operation && !device.operation.finished_at) ||
-      fleet.profiles.devices[name]?.mode !== "auto") return () => false;
+  const all = !fleet.admin ? t("Tylko administrator może odinstalować pakiety.", "Only an administrator can uninstall packages.")
+    : !device?.paired ? t("Urządzenie nie jest sparowane.", "The device is not paired.")
+    : fleet.profiles.devices[name]?.mode !== "auto" ? t("Odinstalowanie działa tylko w trybie automatycznym.", "Uninstalling works only in automatic mode.")
+    : device.connection !== "online" ? t("Urządzenie jest offline.", "The device is offline.")
+    : device.operation && !device.operation.finished_at ? t("Trwa inna operacja na tym urządzeniu.", "Another operation is running on this device.")
+    : device.removal_supported === false ? t("Agent nie zgłosił obsługi odinstalowania. Sprawdź jego wersję i harmonogram.", "The agent has not reported support for uninstalling. Check its version and schedule.")
+    : device.revision !== fleet.revision || device.reported_mode !== "auto" || seen === null || seen !== device.last_seen ||
+      device.removal_supported !== true ? t("Poczekaj na nowy raport z urządzenia.", "Wait for a new report from the device.")
+    : undefined;
+  if (all || !device) return { all, item: () => all };
   const desired = managed(fleet.profiles, name, device.platform);
   const windowsIds = device.platform === "windows"
     ? new Set([...desired].map(pkg => pkg.split(":")[1]?.toLowerCase())) : undefined;
-  return (item: Installed) => {
-    if (!item.version || item.dependency !== false) return false;
+  const inProfile = t("Pakiet jest w profilu. Najpierw usuń go z profilu.", "The package is in the profile. Remove it from the profile first.");
+  const system = t("Pakiet jest potrzebny systemowi lub PackMesh.", "The system or PackMesh needs this package.");
+  const current = removesAll(device.agent_version);
+  const outdated = t("Wymagany agent 0.21.0 lub nowszy.", "Requires agent 0.21.0 or later.");
+  return { item(item) {
     if (windowsIds) {
       const id = item.name.toLowerCase();
-      return item.removable === true && windowsName(`${item.source}:${item.name}`) &&
-        !windowsIds.has(id) && !/^(?:packmesh|chocolatey|microsoft\.desktopappinstaller$|winget$)/.test(id) &&
-        /^[A-Za-z0-9][A-Za-z0-9._+-]{0,255}$/.test(item.version) && item.version.toLowerCase() !== "unknown";
+      if (item.source === "registry") return t("Programu nie zainstalował WinGet ani Chocolatey.", "The program does not belong to WinGet or Chocolatey.");
+      if (windowsIds.has(id)) return inProfile;
+      if (/^(?:packmesh|chocolatey|microsoft\.(?:desktop)?appinstaller$|winget$)/.test(id)) return system;
+      if (item.name.includes("+")) return t("PackMesh nie odinstalowuje pakietów ze znakiem + w nazwie.", "PackMesh does not uninstall packages with + in the name.");
+      if (item.removable !== true && !current) return outdated;
+      return item.removable === true && item.dependency === false && windowsName(`${item.source}:${item.name}`) &&
+        /^[A-Za-z0-9][A-Za-z0-9._+-]{0,255}$/.test(item.version) && item.version.toLowerCase() !== "unknown"
+        ? undefined : t("Nie można jednoznacznie określić pakietu lub jego wersji.", "The package or its version is ambiguous.");
     }
-    if (!["pacman", "foreign", "apt", "flatpak"].includes(item.source)) return false;
-    if (protectedPackage(item.name)) return false;
-    if (item.source === "flatpak") return !desired.has(`flatpak:${item.name}`);
+    if (!["pacman", "foreign", "apt", "flatpak"].includes(item.source) || !item.version)
+      return t("Nie można jednoznacznie określić pakietu lub jego wersji.", "The package or its version is ambiguous.");
+    if (protectedPackage(item.name)) return system;
     const native = item.name.replace(/:amd64$/, "");
-    return !desired.has(native) && !desired.has(`aur:${native}`);
-  };
+    if (item.source === "flatpak" ? desired.has(`flatpak:${item.name}`) : desired.has(native) || desired.has(`aur:${native}`)) return inProfile;
+    if (item.dependency === false) return undefined;
+    // APT marks ordinary programs from the system installer as dependencies too.
+    if (item.source === "apt") return current ? undefined : outdated;
+    return t("Pakiet jest zależnością innego.", "The package is a dependency.");
+  } };
+}
+export function removalFilter(fleet: Fleet, name: string, seen: Report["last_seen"]) {
+  const block = removalBlock(fleet, name, seen);
+  return (item: Installed) => !block.item(item);
 }
 // The server decides what is unmanaged; match its names to inventory rows.
 export function unmanagedKeys(report: Report) {

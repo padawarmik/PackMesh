@@ -66,7 +66,10 @@ fn eligible(r: &Removal, apt: bool, desired: &Packages, rows: &Value) -> Result<
         || row["source"] != r.source
         || row["version"] != r.version
         || r.version.trim().is_empty()
-        || row["dependency"] != false
+        || !row["dependency"].is_boolean()
+        // APT marks ordinary programs from the system installer as dependencies. dpkg still
+        // refuses to remove a package that another one needs.
+        || (row["dependency"] == true && r.source != "apt")
     {
         return Err("stale or ineligible removal target".into());
     }
@@ -138,12 +141,18 @@ fn query(path: &str, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8(output.stdout)?)
 }
 
-fn apt_target(r: &Removal, status: &str, manual: &str) -> Result<String> {
-    let fields: Vec<_> = status
-        .strip_suffix('\n')
-        .unwrap_or(status)
-        .split('\t')
-        .collect();
+fn apt_target(r: &Removal, status: &str) -> Result<String> {
+    // A library can be installed for several architectures, with one row for each.
+    let mut rows = status
+        .lines()
+        .map(|row| row.split('\t').collect::<Vec<_>>())
+        .filter(|fields| {
+            matches!(fields[..], [_, name, arch, ..]
+                if inventory::apt_name("amd64", name, arch).as_ref() == Some(&r.name))
+        });
+    let (Some(fields), None) = (rows.next(), rows.next()) else {
+        return Err("dpkg does not list exactly one such package".into());
+    };
     let [
         "install ok installed",
         name,
@@ -154,15 +163,13 @@ fn apt_target(r: &Removal, status: &str, manual: &str) -> Result<String> {
         "optional" | "extra" | "standard",
     ] = fields[..]
     else {
-        return Err("protected, held or invalid dpkg package".into());
+        return Err(
+            "the package is held, or the system marks it as essential, required or important"
+                .into(),
+        );
     };
-    if inventory::apt_name("amd64", name, arch).as_ref() != Some(&r.name)
-        || version != r.version
-        || !manual
-            .lines()
-            .any(|line| line == r.name || line == format!("{name}:{arch}"))
-    {
-        return Err("stale or automatic dpkg package".into());
+    if version != r.version {
+        return Err("stale dpkg package".into());
     }
     Ok(format!("{name}:{arch}"))
 }
@@ -176,16 +183,6 @@ pub(super) fn serve(request: Request, apt: bool) -> Result<()> {
         if query("/usr/bin/dpkg", &["--print-architecture"])? != "amd64\n" {
             return Err("unsupported native architecture".into());
         }
-        let manual = query(
-            "/usr/bin/apt-mark",
-            &[
-                "-o",
-                "Dir::Cache::pkgcache=",
-                "-o",
-                "Dir::Cache::srcpkgcache=",
-                "showmanual",
-            ],
-        )?;
         let row = query(
             "/usr/bin/dpkg-query",
             &[
@@ -195,7 +192,7 @@ pub(super) fn serve(request: Request, apt: bool) -> Result<()> {
                 &r.name,
             ],
         )?;
-        let target = apt_target(&r, &row, &manual)?;
+        let target = apt_target(&r, &row)?;
         command("/usr/bin/dpkg")
             .args(["--remove", "--", &target])
             .status()?

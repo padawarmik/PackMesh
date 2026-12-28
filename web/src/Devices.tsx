@@ -213,10 +213,13 @@ export function DeviceSummary({
             <div><dt>Kernel</dt><dd>{system.kernel}</dd></div>
             {reboot && <div><dt>{t("Zainstalowany kernel", "Installed kernel")}</dt><dd>{system.installed_kernel}</dd></div>}
             <div><dt>{t("Zainstalowane", "Installed")}</dt><dd>{system.packages ?? "—"}</dd></div>
-            <div><dt>{t("Aktualizacje", "Updates")}{isApt(d.platform) && " APT"}</dt><dd>{system.pending_updates ?? "—"}</dd></div>
-            {vendorPatches(d) ? (
+            <div><dt>{t("Aktualizacje", "Updates")}{isApt(d.platform) && " APT"}</dt><dd>{system.pending_updates
+              ? <a href={`#device/${encodeURIComponent(d.name)}/updates`}>{system.pending_updates}</a>
+              : system.pending_updates ?? "—"}</dd></div>
+            {vendorPatches(d) && (
               <div><dt>{t("Poprawki bezpieczeństwa", "Security patches")}</dt><dd>{system.security?.status === "partial" ? system.security.patches.length : "—"}</dd></div>
-            ) : (
+            )}
+            {d.platform !== "windows" && (
               <div><dt>{t("Pakiety z podatnościami", "Vulnerable packages")}</dt><dd>{system.vulnerable_packages ?? "—"}</dd></div>
             )}
           </dl>

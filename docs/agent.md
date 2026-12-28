@@ -245,10 +245,14 @@ the dashboard shows a reason. Interactive approval still uses the normal `flathu
 An admin can queue one exact package from the last successful inventory in Auto.
 Only scheduled polls advertising removal support can claim it. A changed profile
 revision or newer inventory before claim invalidates the request. The agent
-checks the current plan, source, version and explicit installation locally. It
+checks the current plan, source and version locally, and on Arch also that the
+package was installed explicitly. It
 skips normal installs, rollouts and agent updates during this operation.
 The system installer rechecks native targets before a non-recursive Pacman
 removal (including foreign packages) or `dpkg --remove` on amd64 Debian/Ubuntu.
+APT marks many ordinary programs from the system installer as automatically installed;
+from 0.21.0 they can be removed too. dpkg refuses a package that another installed one
+depends on, and the agent refuses held, essential, required and important ones.
 User Flatpaks require an unambiguous app ref. No dependency cleanup or purge is
 requested. Package hooks can still run. Success requires a fresh inventory
 without the package. There is no automatic retry after a failed removal.
@@ -398,6 +402,36 @@ patches and ignores this setting.
 
 The check tools are not installed by this setting. The device form can add them
 to the profile; only Auto installs them unattended.
+
+## Vulnerabilities on Debian and Ubuntu (0.21.0+)
+
+With security checks on, the agent also reports the source package of each APT
+package. The server downloads public data and compares the versions itself, so the
+package list does not leave the server:
+
+- Debian 12 to 14: `https://security-tracker.debian.org/tracker/data/json`
+- Ubuntu 20.04, 22.04, 24.04, 25.10, 26.04 and 26.10:
+  `https://security-metadata.canonical.com/oval/`
+
+Allow outgoing HTTPS from the server to both hosts. It downloads only the releases
+in use, every 12 hours, and keeps them in memory. After a failure it tries again in
+15 minutes and uses the previous data for up to 7 days. Results change with the next
+report of a device, also after the server restarts.
+
+- The list includes vulnerabilities without a fix, so an up-to-date system still has
+  some. The dashboard folds packages with a low or unknown severity and no fix.
+- Severity on Ubuntu is Canonical's priority, not the CVSS score. Debian rates almost
+  no vulnerabilities, so most of them are `Unknown`. Those that Debian marks as
+  unimportant are left out.
+- Packages built from one source share its vulnerabilities. All of them are marked,
+  and one lists the CVEs. A report can hold 30,000 of them. With several old kernel
+  series the least important ones are left out: first those without a fix, then the
+  less severe.
+- Some fixes for Ubuntu need Ubuntu Pro. Every installed kernel is checked, not only
+  the running one. An old kernel series without support can have thousands of CVEs.
+  Kernel headers and tools are not counted, because they do not contain the kernel.
+- Derivatives, other releases and packages from other repositories have no reliable
+  data. A package from another repository can match a source of the same name.
 
 ## Optional Arch package health
 

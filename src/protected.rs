@@ -35,6 +35,10 @@ const NAMES: &[&str] = &[
     "ca-certificates",
     "linux",
     "packmesh",
+    "cryptsetup",
+    "lvm2",
+    "mdadm",
+    "shim-signed",
 ];
 const PREFIXES: &[&str] = &[
     "packmesh-",
@@ -43,6 +47,7 @@ const PREFIXES: &[&str] = &[
     "grub-",
     "initramfs-",
     "libpam-",
+    "cryptsetup-",
 ];
 const SUFFIXES: &[&str] = &["-keyring"];
 

@@ -469,7 +469,7 @@ fn service_receives_one_exact_request_and_only_ok_succeeds() {
         });
 }
 #[test]
-fn removal_requires_exact_local_permission_and_a_fresh_scan() {
+fn removal_requires_an_exact_version_and_a_fresh_scan() {
     let mut p = plan("auto");
     p.removals = true;
     p.operations = true;
@@ -478,15 +478,13 @@ fn removal_requires_exact_local_permission_and_a_fresh_scan() {
         name: "Vendor.App".into(),
         version: "2.0".into(),
     };
-    let policy =
-        br#"{"packages":["winget:Git.Git"],"removals":["winget:Vendor.App","choco:tool"]}"#;
     let scan = || {
         let mut inventory = Inventory::default();
         inventory.winget(
             br#"{"Sources":[{"Packages":[{"PackageIdentifier":"Vendor.App","Version":"2.0"}]}]}"#,
         )?;
         inventory.choco("tool|1.1")?;
-        inventory.mark_removable(policy);
+        inventory.mark_removable();
         Ok(inventory)
     };
     let mut attempts = Vec::new();
@@ -548,16 +546,20 @@ fn removal_requires_exact_local_permission_and_a_fresh_scan() {
     })
     .unwrap();
     assert!(result.failed, "unchanged inventory is not success");
-    let mut unapproved = Inventory::default();
-    unapproved.choco("tool|1.1").unwrap();
-    unapproved.mark_removable(br#"{"packages":["choco:tool"]}"#);
+    let mut protected = Inventory::default();
+    protected.choco("chocolatey|2.8.0\ntool|1.1").unwrap();
+    protected.mark_removable();
+    let marked = |name: &str| protected.items[&("choco", name.to_owned())].removable;
+    assert!(marked("tool") && !marked("chocolatey"));
+    r.name = "chocolatey".into();
+    r.version = "2.8.0".into();
     assert!(
         reconcile(
             &p,
             Action::Poll,
             Some(3),
             Some(&r),
-            || Ok(std::mem::take(&mut unapproved)),
+            || Ok(std::mem::take(&mut protected)),
             |_, _| panic!()
         )
         .unwrap()

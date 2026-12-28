@@ -55,8 +55,8 @@ foreach ($bad in @('S-1-5-21-1-2-3-4', $target), @($sid, 'https://other.example 
 }
 Write-Host 'PASS existing installation checks'
 
-Stage $New 'v0.20.0'
-Update-Release $root $pin 'v0.20.0'
+Stage $New 'v0.21.0'
+Update-Release $root $pin 'v0.21.0'
 Check-Running 'upgrade'
 $after = Hashes
 Check ($after -ne $before) 'Binaries were not replaced'
@@ -214,3 +214,19 @@ Check ($result -ceq 'OK') "Chocolatey upgrade failed: $Reason"
 Check ((& "$choco\bin\choco.exe" list jq --exact --limit-output) -notmatch '\|1\.7\.1$') 'Chocolatey did not upgrade the package'
 Check ((Request-Install 'upgrade choco:packmesh-does-not-exist') -ceq 'ERROR') 'An upgrade installed or accepted a missing package'
 Write-Host 'PASS Chocolatey upgrade'
+
+# Removals need no entry in policy.json, but the exact installed version.
+Get-Process WinDirStat* -ErrorAction SilentlyContinue | Stop-Process -Force
+Check ((Request-Install 'remove winget:WinDirStat.WinDirStat 0.0.1') -ceq 'ERROR') 'WinGet removed another version'
+Check (Installed 'WinDirStat') 'A refused removal uninstalled the package'
+$current = (Installed 'WinDirStat' | Select-Object -First 1).DisplayVersion
+$result = Request-Install "remove winget:WinDirStat.WinDirStat $current"
+Write-Host "remove WinDirStat ${current}: $result $Reason"
+if ($result -cne 'OK') { Show-WinGetLog }
+Check ($result -ceq 'OK' -and !(Installed 'WinDirStat')) 'WinGet did not uninstall the package'
+Write-Host 'PASS WinGet removal'
+$current = ((& "$choco\bin\choco.exe" list jq --exact --limit-output) -split '\|')[1]
+$result = Request-Install "remove choco:jq $current"
+Check ($result -ceq 'OK' -and !(Test-Path "$choco\lib\jq")) "Chocolatey removal failed: $Reason"
+Check ((Request-Install 'remove choco:chocolatey 2.8.0') -ceq 'ERROR' -and (Test-Path "$choco\bin\choco.exe")) 'Chocolatey removed itself'
+Write-Host 'PASS Chocolatey removal'

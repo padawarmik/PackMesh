@@ -3,13 +3,15 @@ resolver = "3"
 
 [package]
 name = "packmesh"
-version = "0.20.0"
+version = "0.21.0"
 edition = "2024"
 publish = false
 
 [dependencies]
 ed25519-dalek = "3"
 hex = "0.4"
+flate2 = "1"
+bzip2 = "0.6"
 semver = "1"
 tempfile = "3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
