@@ -198,6 +198,7 @@ pub(super) async fn list(State(f): State<Fleet>, Query(q): Query<Filter>) -> Api
             "issue token",
             "revoke token",
         ],
+        // Only in history: servers before 0.21.1 updated one device first.
         Kind::Agent => &["agent canary"],
     });
     const ACTIVE: &[&str] = &["queued", "running", "selected", "offered"];
@@ -260,21 +261,18 @@ pub(super) async fn claim(
                 $4::text IS NOT NULL AND agent_version IS DISTINCT FROM $4
                 AND (attempted_version IS DISTINCT FROM $4 OR coalesce(last_seen > version_attempt_at,false)),
                 coalesce((SELECT max(revision) FROM profile_revisions),0),
-                (update_status IS NOT NULL)::int + 2 * EXISTS(
-                    SELECT FROM operations WHERE canary_version=$5 AND result='confirmed')::int
+                (update_status IS NOT NULL)::int
          FROM device_access WHERE name=$1 AND token_hash=$2 FOR UPDATE",
     )
     .bind(&name)
     .bind(bearer(&h)?.as_slice())
     .bind(INTERVAL)
     .bind(p.agent_version.as_deref())
-    .bind(updates::canary(requested_platform(&h)?))
     .fetch_optional(&mut *tx)
     .await
     .map_err(|e| db(e))?
     .ok_or(DENIED)?;
-    // Bit 0 wakes a new agent once its first waiting report makes
-    // it eligible. Bit 1 releases waiting peers only after canary confirmation.
+    // The generation wakes a new agent once its first waiting report makes it eligible.
     let stamp = packmesh::PollStamp {
         revision,
         server_version: updates::TARGET.into(),
@@ -463,7 +461,6 @@ pub(super) async fn fail(
     }
     if finish(&mut tx, &name, r.operation_id, &r.reason).await? {
         problems::record(&mut tx, &name, &r.problems).await?;
-        updates::observe(&mut tx, &name, requested_platform(&h)?, None, None, true).await?;
     }
     tx.commit().await.map_err(|e| db(e))?;
     f.changed();

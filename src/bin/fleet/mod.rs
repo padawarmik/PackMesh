@@ -399,8 +399,7 @@ async fn plan(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) ->
     let (revision, profiles, packages) = authorized(&f, &h, &name).await?;
     let platform = requested_platform(&h)?;
     let linux = platform != Platform::Windows;
-    let auto_update =
-        updates::offer(&f.pool, &profiles, revision, &name, &bearer(&h)?, platform).await?;
+    let auto_update = updates::offer(&f.pool, &name, &bearer(&h)?).await?;
     Ok(Json(
         json!({"platform":platform,"protocol":1,"security_reports":true,"server_version":updates::TARGET,"auto_update":auto_update,"security_checks":profiles.security_checks(&name),"package_sources":platform.is_apt(),"revision":revision,"operations":true,"removals":true,"rollouts":linux,"central_rollouts":linux,"upgrades":!linux,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":linux && profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
     ))
@@ -858,16 +857,6 @@ async fn report(
         return Ok(Status::NO_CONTENT); // Roll back a duplicate snapshot.
     }
     problems::record(&mut tx, &name, &r.problems).await?;
-    updates::observe(
-        &mut tx,
-        &name,
-        platform,
-        r.agent_version.as_deref(),
-        r.update_status.as_deref(),
-        // On Windows one unsuitable package fails on its own and says nothing about the agent.
-        r.apply_failed && platform != Platform::Windows,
-    )
-    .await?;
     tx.commit().await.map_err(|e| db(e))?;
     f.changed();
     Ok(Status::NO_CONTENT)

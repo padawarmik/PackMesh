@@ -54,7 +54,7 @@ export const results = {
   get inventory_failed() { return t("Błąd odczytu pakietów", "Failed to read packages"); },
   get files_failed() { return t("Błąd plików", "File error"); },
   get report_failed() { return t("Błąd przesyłania raportu", "Failed to send report"); },
-  // Canary states. A canary is an audit record, so it always has a finish time.
+  // Canary states, recorded by servers before 0.21.1. They always have a finish time.
   get selected() { return t("Wybrano, czeka na agenta", "Selected, waiting for agent"); },
   get offered() { return t("Czeka na potwierdzenie", "Awaiting confirmation"); },
   get confirmed() { return t("Potwierdzono", "Confirmed"); },
@@ -474,8 +474,8 @@ export function legacyWarning() {
 
 export function updateGuide() {
   return t(
-    "Serwer wybiera jedno urządzenie testowe (canary), osobno dla Arch, Debiana z Ubuntu i Windows. Reszta floty czeka na udaną synchronizację nowej wersji. Błąd urządzenia testowego wstrzymuje tę wersję.",
-    "The server selects one test device (canary), separately for Arch, Debian with Ubuntu, and Windows. Other devices wait for the canary to sync successfully on the new version. A canary failure pauses rollout of that version.",
+    "Każde urządzenie aktualizuje agenta niezależnie, przy najbliższym sprawdzeniu po aktualizacji serwera. Błąd na jednym urządzeniu nie wstrzymuje pozostałych.",
+    "Each device updates its agent independently, at its next check after a server update. A failure on one device does not hold back the others.",
   );
 }
 
