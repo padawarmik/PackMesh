@@ -85,14 +85,14 @@ When a profile changes, the dashboard immediately recomputes package gaps from
 the last available inventory. This estimate does not change the reported mode,
 revision, timestamp or the actual packages. A new full report supersedes it.
 An idle poll advertises the running version. A version change triggers an early
-full sync; the claim alone cannot confirm a canary or refresh the GUI version.
+full sync; the claim alone cannot refresh the GUI version.
 
 With 0.7.3 on both ends, scheduled claims include `since`: the global profile
 revision, server version and update generation from the last granted poll.
 A change starts a full sync on the next timer tick with 0–3 seconds of jitter.
-This includes unrelated profile edits. The generation reflects updater readiness
-and confirmed canary completion. The first update may need a second tick after the
-agent reports updater support. No poll can authorize an update by itself.
+This includes unrelated profile edits. The generation reflects updater readiness.
+The first update may need a second tick after the agent reports updater support.
+No poll can authorize an update by itself.
 
 The agent atomically stores this non-secret stamp beside its credential before
 fetching the plan. A failed early scan falls back to the regular retry interval;
@@ -144,22 +144,19 @@ and disable all automatic installs, including system upgrades and agent updates.
 Compatibility is independent of release ordering. A newer agent never downgrades.
 
 Ordinary syncs (not interactive `--apply`) target the server's exact stable
-release. The first eligible device is the canary, separately for Arch, for Debian
-with Ubuntu, and for Windows. `updated` means the installer
-finished; the running process still reports its old version. The next sync must
-confirm the new agent before the rest of the fleet proceeds. If the canary stops
-reporting, check the device before proceeding. Check the user service journal,
+release. From server 0.21.1 every device updates independently at its next check
+after a server update; older servers updated one device of each kind first.
+`updated` means the installer finished; the running process still reports its old
+version until the next sync. On failure other devices proceed, and a Linux device
+tries again at each full sync. Check the user service journal,
 installer socket permissions (wheel, or sudo on APT systems), release artifacts and signing key on failure.
 Missing dependencies require a normal full system upgrade, not `pacman -Sy`.
 On Debian and Ubuntu, the installer downloads the release `.deb`, checks its
 signature against the pinned key and its version, and stops if APT would change
 any other package.
-The gate controls PackMesh-initiated agent updates only: a normal `pacman -Syu`
-can still upgrade the agent independently of the server.
+A normal `pacman -Syu` can also upgrade the agent independently of the server.
 
-An unsuccessful canary (including an apply failure) or a change to its pairing
-halts that release. A new release gets its own canary. The socket is a local
-trust boundary: any wheel (or sudo) member can directly request a newer signed agent
+The socket is a local trust boundary: any wheel (or sudo) member can directly request a newer signed agent
 from an existing stable release, regardless of pairing or dashboard policy.
 The installer checks both signatures against the pinned primary key and local
 trust, then installs only the verified local package without sync repositories.

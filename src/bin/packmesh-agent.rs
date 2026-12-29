@@ -554,7 +554,7 @@ async fn sync(
             });
         }
     }
-    // A replacement is not a successful canary until the new binary reports.
+    // A replacement is not confirmed until the new binary reports.
     if run.removal.is_none()
         && !provision
         && let Some(status) = plan.update_status(apply, |version| {

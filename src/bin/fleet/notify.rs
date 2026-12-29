@@ -162,15 +162,6 @@ fn raised(kind: &str, device: &str, items: &[&str]) -> Message {
             4,
             format!("#security/{device}"),
         ),
-        "agent" => (
-            format!("Agent update stopped on {device}"),
-            format!(
-                "The first device did not confirm agent {}. Other devices of this kind wait for it.",
-                items.join(", ")
-            ),
-            4,
-            page,
-        ),
         _ => (
             format!("System upgrade failed on {device}"),
             format!(
@@ -261,13 +252,9 @@ async fn active(pool: &PgPool) -> sqlx::Result<BTreeSet<Alert>> {
                 AND (a.platform IN ('debian','ubuntu')
                     OR coalesce(a.system_info->'security'->>'status','error')
                         NOT IN ('partial','unsupported'))
-         UNION SELECT 'agent', device, canary_version FROM operations
-            WHERE split_part(canary_version,'/',1)=$1 AND result<>'confirmed'
-                AND (result NOT IN ('selected','offered') OR requested_at < now()-interval '1 day')
          UNION SELECT 'rollout', name, rollout::text FROM rollout_targets
             WHERE state='failed' AND ends > extract(epoch FROM now())-86400",
     )
-    .bind(updates::TARGET)
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().collect())

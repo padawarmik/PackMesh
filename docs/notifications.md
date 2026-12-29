@@ -24,9 +24,8 @@ The server can push messages to a topic of [ntfy](https://ntfy.sh), hosted or yo
 | Message | When | Also when it ends |
 | --- | --- | --- |
 | Stopped reporting | No report for an hour from a device in the `server` group. Other devices may be off | yes |
-| Agent problems | The same problem occurred at least twice and is still current | yes |
+| Agent problems | The same problem, such as a failed agent update, occurred at least twice and is still current | yes |
 | Critical vulnerabilities | A new critical CVE on Arch, one with a published fix on Ubuntu, or a pending critical patch on Windows. Debian rates almost no vulnerabilities | no |
-| Agent update stopped | The first device of its kind refused the new agent, or did not confirm it within a day | no |
 | System upgrade failed | A device failed in a scheduled rollout | no |
 
 Each condition is sent once, and new items of one device share a message. If ntfy
