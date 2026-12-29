@@ -304,7 +304,7 @@ role needs read/insert on `profile_revisions`, sequence usage (including `rollou
 
 ```sh
 target/debug/packmesh-server migrate
-# Optional example fleet. Skip to start with eight unassigned groups in the dashboard.
+# Optional example fleet. Skip to start with ten unassigned groups in the dashboard.
 target/debug/packmesh-server publish profiles.example.json
 PACKMESH_WEB_DIR=web/dist target/debug/packmesh-server serve 8080
 ```
@@ -347,8 +347,10 @@ run it locally as the paired user after publishing.
 
 When upgrading to 0.3.1, the migration appends one revision if starter groups
 are missing. Existing groups, history and device assignments are preserved.
-No starter group is assigned automatically. New dashboards include the same
-groups in the first draft. Deleted groups stay deleted unless recreated.
+No starter group is assigned automatically. New dashboards include the current,
+larger set of starter groups in the first draft. Existing fleets keep their groups
+unchanged; missing ones are offered as templates when you add a group. Deleted
+groups stay deleted unless recreated.
 
 ### Packages outside the profile
 
