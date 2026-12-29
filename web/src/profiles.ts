@@ -557,14 +557,19 @@ export function deviceFromForm(data: FormData, device?: Profile): Profile {
 
 export function availableTemplates(groups: Profiles["groups"]) {
   const templates: Profiles["groups"] = {
-    base: ["git", "curl", "vim", "less", "man-db"],
-    server: ["openssh", "rsync", "tmux", "htop"],
-    desktop: ["firefox", "thunar", "alacritty", "noto-fonts"],
-    development: ["base-devel", "cmake", "python", "nodejs", "npm"],
-    devops: ["ansible", "podman", "kubectl", "jq"],
-    networking: ["iproute2", "bind", "traceroute", "mtr"],
-    media: ["mpv", "ffmpeg", "imagemagick", "audacity"],
-    gaming: ["lutris", "gamemode", "mangohud", "gamescope"],
+    base: ["git", "curl", "vim", "less", "man-db", "bash-completion", "ripgrep", "unzip", "wget"],
+    server: ["openssh", "rsync", "tmux", "htop", "btop", "ncdu", "smartmontools"],
+    desktop: ["firefox", "thunar", "alacritty", "noto-fonts", "noto-fonts-cjk", "noto-fonts-emoji", "pavucontrol"],
+    development: ["base-devel", "cmake", "python", "nodejs", "npm", "meld"],
+    devops: [
+      "ansible", "podman", "kubectl", "jq", "yq", "docker", "docker-compose",
+      "helm", "k9s", "kubectx", "argocd", "talosctl", "terraform", "sops", "age",
+    ],
+    networking: ["iproute2", "bind", "traceroute", "mtr", "ethtool", "inetutils", "iperf3"],
+    media: ["mpv", "ffmpeg", "imagemagick", "audacity", "vlc", "yt-dlp", "handbrake", "easyeffects"],
+    gaming: ["lutris", "gamemode", "mangohud", "gamescope", "goverlay"],
+    productivity: ["obsidian", "nextcloud-client", "element-desktop", "kdeconnect"],
+    remote: ["remmina", "freerdp", "tigervnc"],
   };
   for (const name of Object.keys(groups)) delete templates[name];
   return templates;

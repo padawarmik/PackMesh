@@ -111,12 +111,14 @@ test("starter groups are opt-in, editable copies and skip existing names", () =>
   const options = policy.availableTemplates(profiles.groups);
   assert.deepEqual(Object.keys(options), [
     "server", "desktop", "development", "devops", "networking", "media", "gaming",
+    "productivity", "remote",
   ]);
   const groups = policy.availableTemplates({});
   validate({ groups, devices: {} });
   assert.ok(groups.base.includes("git"));
   for (const list of Object.values(groups)) {
     assert.ok(list.length && list.every((pkg) => !pkg.includes(":")));
+    assert.equal(new Set(list).size, list.length);
   }
   options.server.push("custom");
   assert.ok(!policy.availableTemplates({}).server.includes("custom"));
