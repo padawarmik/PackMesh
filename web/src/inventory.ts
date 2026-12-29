@@ -38,44 +38,44 @@ function protectedPackage(name: string) {
 export function removalBlock(fleet: Fleet, name: string, seen: Report["last_seen"]):
   { all?: string; item: (item: Installed) => string | undefined } {
   const device = fleet.devices.find(d => d.name === name);
-  const all = !fleet.admin ? t("Tylko administrator może odinstalować pakiety.", "Only an administrator can uninstall packages.")
-    : !device?.paired ? t("Urządzenie nie jest sparowane.", "The device is not paired.")
-    : fleet.profiles.devices[name]?.mode !== "auto" ? t("Odinstalowanie działa tylko w trybie automatycznym.", "Uninstalling works only in automatic mode.")
-    : device.connection !== "online" ? t("Urządzenie jest offline.", "The device is offline.")
-    : device.operation && !device.operation.finished_at ? t("Trwa inna operacja na tym urządzeniu.", "Another operation is running on this device.")
-    : device.removal_supported === false ? t("Agent nie zgłosił obsługi odinstalowania. Sprawdź jego wersję i harmonogram.", "The agent has not reported support for uninstalling. Check its version and schedule.")
+  const all = !fleet.admin ? t("inventory.onlyAnAdministratorCanUninstall")
+    : !device?.paired ? t("inventory.theDeviceIsNotPaired")
+    : fleet.profiles.devices[name]?.mode !== "auto" ? t("inventory.uninstallingWorksOnlyInAutomatic")
+    : device.connection !== "online" ? t("inventory.theDeviceIsOffline")
+    : device.operation && !device.operation.finished_at ? t("inventory.anotherOperationIsRunningOn")
+    : device.removal_supported === false ? t("inventory.theAgentHasNotReported")
     : device.revision !== fleet.revision || device.reported_mode !== "auto" || seen === null || seen !== device.last_seen ||
-      device.removal_supported !== true ? t("Poczekaj na nowy raport z urządzenia.", "Wait for a new report from the device.")
+      device.removal_supported !== true ? t("inventory.waitForANewReport")
     : undefined;
   if (all || !device) return { all, item: () => all };
   const desired = managed(fleet.profiles, name, device.platform);
   const windowsIds = device.platform === "windows"
     ? new Set([...desired].map(pkg => pkg.split(":")[1]?.toLowerCase())) : undefined;
-  const inProfile = t("Pakiet jest w profilu. Najpierw usuń go z profilu.", "The package is in the profile. Remove it from the profile first.");
-  const system = t("Pakiet jest potrzebny systemowi lub PackMesh.", "The system or PackMesh needs this package.");
+  const inProfile = t("inventory.thePackageIsInThe");
+  const system = t("inventory.theSystemOrPackmeshNeeds");
   const current = removesAll(device.agent_version);
-  const outdated = t("Wymagany agent 0.21.0 lub nowszy.", "Requires agent 0.21.0 or later.");
+  const outdated = t("inventory.requiresAgent0210");
   return { item(item) {
     if (windowsIds) {
       const id = item.name.toLowerCase();
-      if (item.source === "registry") return t("Programu nie zainstalował WinGet ani Chocolatey.", "The program does not belong to WinGet or Chocolatey.");
+      if (item.source === "registry") return t("inventory.theProgramDoesNotBelong");
       if (windowsIds.has(id)) return inProfile;
       if (/^(?:packmesh|chocolatey|microsoft\.(?:desktop)?appinstaller$|winget$)/.test(id)) return system;
-      if (item.name.includes("+")) return t("PackMesh nie odinstalowuje pakietów ze znakiem + w nazwie.", "PackMesh does not uninstall packages with + in the name.");
+      if (item.name.includes("+")) return t("inventory.packmeshDoesNotUninstallPackages");
       if (item.removable !== true && !current) return outdated;
       return item.removable === true && item.dependency === false && windowsName(`${item.source}:${item.name}`) &&
         /^[A-Za-z0-9][A-Za-z0-9._+-]{0,255}$/.test(item.version) && item.version.toLowerCase() !== "unknown"
-        ? undefined : t("Nie można jednoznacznie określić pakietu lub jego wersji.", "The package or its version is ambiguous.");
+        ? undefined : t("inventory.thePackageOrItsVersion");
     }
     if (!["pacman", "foreign", "apt", "flatpak"].includes(item.source) || !item.version)
-      return t("Nie można jednoznacznie określić pakietu lub jego wersji.", "The package or its version is ambiguous.");
+      return t("inventory.thePackageOrItsVersion");
     if (protectedPackage(item.name)) return system;
     const native = item.name.replace(/:amd64$/, "");
     if (item.source === "flatpak" ? desired.has(`flatpak:${item.name}`) : desired.has(native) || desired.has(`aur:${native}`)) return inProfile;
     if (item.dependency === false) return undefined;
     // APT marks ordinary programs from the system installer as dependencies too.
     if (item.source === "apt") return current ? undefined : outdated;
-    return t("Pakiet jest zależnością innego.", "The package is a dependency.");
+    return t("inventory.thePackageIsADependency");
   } };
 }
 export function removalFilter(fleet: Fleet, name: string, seen: Report["last_seen"]) {
@@ -95,6 +95,7 @@ function inventoryKey({ source, name }: Installed) {
 export function compareInstalled(
   first: Report["inventory"],
   second: Report["inventory"],
+  ignoreVersions = false,
 ) {
   const index = (items: Report["inventory"]) =>
     new Map(items?.map((item) => [inventoryKey(item), item]));
@@ -109,7 +110,7 @@ export function compareInstalled(
           ? "unknown"
           : !left || !right
             ? "absent"
-            : left.version !== right.version
+            : !ignoreVersions && left.version !== right.version
               ? "version"
               : left.source !== right.source
                 ? "source"
@@ -133,9 +134,9 @@ function identifier({ name, source }: Installed, allowAur: boolean) {
     name.includes(":") ||
     !["pacman", "foreign", "flatpak"].includes(source)
   )
-    throw Error(t("Nieprawidłowy pakiet w raporcie.", "Invalid package in the report."));
+    throw Error(t("inventory.invalidPackageInTheReport"));
   if (source === "foreign" && !allowAur)
-    throw Error(t("Potwierdź użycie AUR dla pakietów obcych.", "Confirm use of the AUR for foreign packages."));
+    throw Error(t("inventory.confirmUseOfTheAur"));
   return source === "pacman"
     ? name
     : source === "foreign"
@@ -154,10 +155,10 @@ export function stage(
   const ids = [...new Set(items.map((item) => identifier(item, allowAur)))];
   const draft = structuredClone(profiles);
   const isDevice = target.kind === "device";
-  if (!name.trim()) throw Error(t("Podaj nazwę grupy.", "Enter a group name."));
+  if (!name.trim()) throw Error(t("inventory.enterAGroupName"));
   const exists = Object.hasOwn(isDevice ? draft.devices : draft.groups, name);
   if (target.kind === "new" ? exists : !exists)
-    throw Error(exists ? t("Grupa już istnieje.", "The group already exists.") : t("Nieznany cel.", "Unknown destination."));
+    throw Error(exists ? t("inventory.theGroupAlreadyExists") : t("inventory.unknownDestination"));
   const previous = isDevice
     ? (draft.devices[name].include ?? [])
     : exists
@@ -170,7 +171,7 @@ export function stage(
     existing.add(key);
     return true;
   });
-  if (!added.length) throw Error(t("Brak nowych pakietów do dodania.", "No new packages to add."));
+  if (!added.length) throw Error(t("inventory.noNewPackagesToAdd"));
   const affected = Object.keys(draft.devices).filter((id) =>
     isDevice ? id === name : draft.devices[id].groups.includes(name),
   );
@@ -188,7 +189,7 @@ export function stage(
   }
   if (isDevice && exceptions.length)
     throw Error(
-      t(`Wykluczenia: ${exceptions.join(", ")}. Zmień wybór lub edytuj profil.`, `Exclusions: ${exceptions.join(", ")}. Change your selection or edit the profile.`),
+      t("inventory.exclusionsChangeYourSelectionOr", { packages: exceptions.join(", ") }),
     );
   const updated = [...previous, ...added];
   if (isDevice) draft.devices[name].include = updated;
@@ -197,7 +198,7 @@ export function stage(
     draft, added, affected, exceptions,
     get changes() {
       return changes.map(({ id, pkg, resolved }) =>
-        `${id}: ${pkg} → ${resolved ?? t("pominięto", "skipped")}`);
+        `${id}: ${pkg} → ${resolved ?? t("inventory.skipped")}`);
     },
   };
 }

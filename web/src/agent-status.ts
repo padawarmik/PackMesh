@@ -27,10 +27,10 @@ export function agentStatus(d: Device, revision: number) {
   const notes: string[] = [];
   const checkTools = checkPackages(d).length > 0;
   const result = (label: string, tone = "amber") => ({ label, tone, notes, checkTools });
-  if (!d.paired) return result(t("Sparuj urządzenie", "Pair device"));
+  if (!d.paired) return result(t("agentStatus.pairDevice"));
   if (d.last_seen == null) {
-    notes.push(t("Uruchom pierwszą synchronizację na urządzeniu.", "Run the first sync on the device."));
-    return result(t("Czekam na pierwszy raport", "Awaiting first report"), "muted");
+    notes.push(t("agentStatus.runTheFirstSyncOn"));
+    return result(t("agentStatus.awaitingFirstReport"), "muted");
   }
   const windows = d.platform === "windows";
   const system = d.system;
@@ -38,43 +38,38 @@ export function agentStatus(d: Device, revision: number) {
   const offline = d.connection === "offline";
   const failed = d.update_status === "blocked" || d.update_status === "failed";
   if (offline) notes.push(windows
-    ? t("Sprawdź harmonogram agenta i połączenie z serwerem.", "Check the agent schedule and server connection.")
-    : t("Sprawdź packmesh-agent.timer i połączenie z serwerem.", "Check packmesh-agent.timer and the server connection."));
-  if (failed) notes.push(t("Sprawdź wynik aktualizacji w historii operacji.", "Review the update in operation history."));
-  if (d.revision !== revision) notes.push(t(`Agent nie potwierdził profilu #${revision}.`, `Profile #${revision} not yet confirmed.`));
+    ? t("agentStatus.checkTheAgentScheduleAnd")
+    : t("agentStatus.checkPackmeshAgentTimerAnd"));
+  if (failed) notes.push(t("agentStatus.reviewTheUpdateInOperation"));
+  if (d.revision !== revision) notes.push(t("agentStatus.profileNotYetConfirmed", { revision }));
   if (!system) {
-    notes.push(windows ? t("Brak raportu systemu. Sprawdź wersję agenta.", "No system report. Check the agent version.")
-      : t("Brak raportu systemu. Sprawdź w packmesh-agent: [2] Raport systemu.", "No system report. Check packmesh-agent: [2] System report."));
+    notes.push(windows ? t("agentStatus.noSystemReportCheckThe")
+      : t("agentStatus.noSystemReportCheckPackmesh"));
   } else if (scan === "disabled" && !windows) {
     notes.push(followsChecks(d.agent_version)
-      ? t("Włącz kontrolę bezpieczeństwa w ustawieniach urządzenia albo jego grupy.",
-        "Turn on security checks in the settings of the device or its group.")
-      : t("Zaktualizuj agenta do wersji 0.13.1, aby włączać kontrolę bezpieczeństwa z panelu. Na urządzeniu włączysz ją w packmesh-agent: [3] Stan aktualizacji.",
-        "Update the agent to 0.13.1 to turn on security checks from the dashboard. On the device, use packmesh-agent: [3] Update status."));
-    if (d.platform === "arch") notes.push(t("Kontrola korzysta z sieci przy każdej synchronizacji.", "Checks use the network on every sync."));
+      ? t("agentStatus.turnOnSecurityChecksIn")
+      : t("agentStatus.updateTheAgentTo0"));
+    if (d.platform === "arch") notes.push(t("agentStatus.checksUseTheNetworkOn"));
   } else if (scan === "disabled_locally") {
-    notes.push(t("Panel włącza kontrolę, ale wyłączono ją na urządzeniu i ten wybór ma pierwszeństwo. Aby go cofnąć, wybierz tam w aplikacji PackMesh „Kontrola według ustawień panelu”.",
-      "The dashboard turns on checks, but they are off on the device and that choice takes precedence. To undo it, choose “Use the dashboard setting for checks” in the PackMesh app there."));
-    notes.push(t("Bez pulpitu: packmesh-agent configure health panel", "Without a desktop: packmesh-agent configure health panel"));
+    notes.push(t("agentStatus.theDashboardTurnsOnChecks"));
+    notes.push(t("agentStatus.withoutADesktopPackmeshAgent"));
   } else if (scan === "error" || scan === "unsupported") {
-    notes.push(windows ? t("Sprawdź dostęp do lokalnych danych Windows Update.", "Check access to local Windows Update data.")
-      : isApt(d.platform) ? t("Sprawdź python3-apt i lokalny indeks APT.", "Check python3-apt and the local APT index.")
-      : t("Sprawdź działanie arch-audit i dostęp do Arch Security Tracker.", "Check arch-audit and connectivity to Arch Security Tracker."));
+    notes.push(windows ? t("agentStatus.checkAccessToLocalWindows")
+      : isApt(d.platform) ? t("agentStatus.checkPython3AptAndThe")
+      : t("agentStatus.checkArchAuditAndConnectivity"));
   } else if (scan !== "partial" && system.vulnerable_packages == null) {
-    notes.push(t("Brak danych o bezpieczeństwie. Sprawdź wersję agenta i ustawienia raportowania.",
-      "No security data. Check agent version and reporting settings."));
+    notes.push(t("agentStatus.noSecurityDataCheckAgent"));
   }
   if (d.platform === "arch" && system && system.pending_updates == null && scan !== "disabled" && scan !== "disabled_locally") {
-    notes.push(t("Brak liczby aktualizacji. Sprawdź checkupdates.", "Update count unavailable. Check checkupdates."));
+    notes.push(t("agentStatus.updateCountUnavailableCheckCheckupdates"));
   }
-  if (offline) return result(t("Brak kontaktu", "No contact"));
-  if (failed) return result(t("Problem z aktualizacją", "Update issue"));
-  if (scan === "disabled") return result(t("Kontrole wyłączone", "Checks disabled"));
-  if (scan === "disabled_locally") return result(t("Kontrole wyłączone na urządzeniu", "Checks off on the device"));
-  if (scan === "error") return result(t("Błąd kontroli", "Check failed"));
-  if (scan === "unsupported") return result(t("Kontrola niedostępna", "Check unavailable"));
-  if (notes.length) return result(t("Sprawdź raport", "Review report"));
-  if (scan === "partial" && system?.vulnerable_packages == null) notes.push(t("Tylko poprawki z lokalnych danych dostawcy, nie pełny audyt CVE.",
-    "Vendor patches from local data only, not a full CVE audit."));
-  return result(t("Raportuje", "Reporting"), "mint");
+  if (offline) return result(t("common.noContact"));
+  if (failed) return result(t("agentStatus.updateIssue"));
+  if (scan === "disabled") return result(t("agentStatus.checksDisabled"));
+  if (scan === "disabled_locally") return result(t("agentStatus.checksOffOnTheDevice"));
+  if (scan === "error") return result(t("agentStatus.checkFailed"));
+  if (scan === "unsupported") return result(t("agentStatus.checkUnavailable"));
+  if (notes.length) return result(t("agentStatus.reviewReport"));
+  if (scan === "partial" && system?.vulnerable_packages == null) notes.push(t("agentStatus.vendorPatchesFromLocalData"));
+  return result(t("agentStatus.reporting"), "mint");
 }

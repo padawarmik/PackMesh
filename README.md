@@ -236,7 +236,9 @@ Import selects explicitly installed packages from the whole report, regardless
 of filters. Review the selection before adding it to the device profile. Comparing
 two inventories shows missing and extra packages relative to the second device,
 version differences, and a suggested group of explicit packages with matching
-sources. Foreign packages require confirmation before mapping them to AUR.
+sources. With **Differences only** on, select **Ignore version differences** to
+hide packages that differ only by version. Foreign packages require confirmation
+before mapping them to AUR.
 Use the device list to change mode or attach/detach a group in one revision.
 
 For an online device in **Auto**, the **×** beside an eligible installed
@@ -438,6 +440,17 @@ target/debug/packmesh-server profiles.example.json 8080
 target/debug/packmesh-agent 127.0.0.1:8080 laptop tests/installed.txt
 # ["firefox","mpv"]
 ```
+
+## Translations
+
+Texts live in `web/src/locales/` (dashboard) and `agent-gui/locales/` (desktop
+app), one JSON file per language: Polish, English, German, Italian, French and
+`pl-fun`, an informal Polish version. Choose the dashboard language in the side
+panel. The desktop app follows the system language and falls back to English; set
+`PACKMESH_LANG`, for example to `pl-fun`, to override it.
+
+To add a language, translate both files and list them in `web/src/i18n.ts` and
+`agent-gui/src/i18n.rs`. Tests check for missing texts and placeholders.
 
 ## Checks
 

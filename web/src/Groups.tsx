@@ -6,7 +6,7 @@ export function Groups({ profiles, admin, busy, edit }: {
   profiles: Profiles; admin: boolean; busy: boolean; edit: (name: string) => void;
 }) {
   const groups = Object.entries(profiles.groups);
-  if (!groups.length) return <section className="box empty">{t("Brak grup.", "No groups.")}</section>;
+  if (!groups.length) return <section className="box empty">{t("groups.noGroups")}</section>;
   return (
     <div className="group-grid">
       {groups.map(([name, packages]) => {
@@ -17,16 +17,16 @@ export function Groups({ profiles, admin, busy, edit }: {
             <div className="spread">
               <h2><Layers /> {name}</h2>
               {admin && (
-                <button className="outline" disabled={busy} onClick={() => edit(name)}>{t("Edytuj", "Edit")}</button>
+                <button className="outline" disabled={busy} onClick={() => edit(name)}>{t("groups.edit")}</button>
               )}
             </div>
             <div className="chips">
               {packages.map(pkg => <code key={pkg}>{pkg}</code>)}
-              {!packages.length && <small>{t("Brak pakietów", "No packages")}</small>}
+              {!packages.length && <small>{t("groups.noPackages")}</small>}
             </div>
             <footer>
               <span title={members.join(", ")}>
-                <MonitorSmartphone /> {members.length ? members.join(", ") : t("Nieprzypisana do urządzeń", "Not assigned to any device")}
+                <MonitorSmartphone /> {members.length ? members.join(", ") : t("groups.notAssignedToAnyDevice")}
               </span>
               {w && (
                 <span title={w.timezone}>
@@ -34,7 +34,7 @@ export function Groups({ profiles, admin, busy, edit }: {
                 </span>
               )}
               {profiles.security_checks?.includes(name) && (
-                <span><ShieldCheck /> {t("Kontrola bezpieczeństwa włączona", "Security checks on")}</span>
+                <span><ShieldCheck /> {t("groups.securityChecksOn")}</span>
               )}
             </footer>
           </section>

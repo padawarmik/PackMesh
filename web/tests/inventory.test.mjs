@@ -25,6 +25,10 @@ test("compare the installed union by source and name, preserving unknown vs abse
     "unknown",
   );
   assert.equal(inventory.compareInstalled([git], [git])[0].difference, "same");
+  const newer = { ...git, version: "2" };
+  assert.equal(inventory.compareInstalled([git], [newer], true)[0].difference, "same");
+  assert.equal(inventory.compareInstalled([git], [{ ...newer, source: "foreign" }], true)[0].difference, "source");
+  assert.equal(inventory.compareInstalled([git], [], true)[0].difference, "absent");
 });
 const profiles = {
   groups: { base: ["git"] },

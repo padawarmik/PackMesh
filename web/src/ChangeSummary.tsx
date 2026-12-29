@@ -7,7 +7,7 @@ function Packages({ sign, list }: { sign: string; list: string[] }) {
   return (
     <span className="chips">
       {list.slice(0, SHOWN).map(pkg => <code key={pkg}>{sign}{pkg}</code>)}
-      {list.length > SHOWN && <small title={list.slice(SHOWN).join(", ")}>{t(`i ${list.length - SHOWN} więcej`, `and ${list.length - SHOWN} more`)}</small>}
+      {list.length > SHOWN && <small title={list.slice(SHOWN).join(", ")}>{t("changeSummary.andMore", { count: list.length - SHOWN })}</small>}
     </span>
   );
 }
@@ -27,49 +27,46 @@ export function ChangeSummary({ title, before, after, reports }: {
   return (
     <section className="change-summary" aria-label={title}>
       <h3>{title}</h3>
-      {!devices.length && <p>{t("Żadne urządzenie się nie zmieni.", "No device changes.")}</p>}
+      {!devices.length && <p>{t("changeSummary.noDeviceChanges")}</p>}
       <ul>
         {devices.map(d => (
           <li key={d.name}>
             <strong>{d.name}</strong>
-            {d.state === "new" && <> · {t("nowe urządzenie", "new device")}</>}
-            {d.state === "deleted" && <span className="danger"> · {t("zostanie usunięte i straci dostęp", "will be deleted and lose access")}</span>}
+            {d.state === "new" && <> · {t("changeSummary.newDevice")}</>}
+            {d.state === "deleted" && <span className="danger"> · {t("changeSummary.willBeDeletedAndLose")}</span>}
             {!!d.notes.length && <> · {d.notes.join(" · ")}</>}
             {d.unknown && (
-              <div><small className="amber">{t(
-                "System nieznany przed pierwszym raportem. Pakiety pokazano jak dla Archa.",
-                "The system is unknown until the first report. Packages are shown as for Arch.",
-              )}</small></div>
+              <div><small className="amber">{t("changeSummary.theSystemIsUnknownUntil")}</small></div>
             )}
             {!!d.installs.length && (
               <div>
                 <Packages sign="+" list={d.installs} />{" "}
-                <small className="amber">{t("zainstaluje się samo, jeśli brakuje", "installs on its own if missing")}</small>
+                <small className="amber">{t("changeSummary.installsOnItsOwnIf")}</small>
               </div>
             )}
             {!!d.added.length && (
               <div>
                 <Packages sign="+" list={d.added} />{" "}
-                <small>{t("bez automatycznej instalacji", "not installed automatically")}</small>
+                <small>{t("changeSummary.notInstalledAutomatically")}</small>
               </div>
             )}
             {!!d.waiting.length && (
               <div>
                 <Packages sign="+" list={d.waiting} />{" "}
-                <small className="amber">{t("brakuje już teraz, też się zainstaluje", "already missing, will be installed too")}</small>
+                <small className="amber">{t("changeSummary.alreadyMissingWillBeInstalled")}</small>
               </div>
             )}
             {!!d.dropped.length && (
               <div>
                 <Packages sign="−" list={d.dropped} />{" "}
-                <small>{t("zniknie z profilu, zostanie na urządzeniu", "leaves the profile, stays on the device")}</small>
+                <small>{t("changeSummary.leavesTheProfileStaysOn")}</small>
               </div>
             )}
           </li>
         ))}
       </ul>
-      {!!groups.length && <p>{t("Grupy:", "Groups:")} {groups.map(g => `${g.name} (${g.notes.join(", ")})`).join(", ")}</p>}
-      {mappings && <p>{t("Zmienią się nazwy pakietów dla poszczególnych systemów.", "Package names for individual systems change.")}</p>}
+      {!!groups.length && <p>{t("changeSummary.groups")} {groups.map(g => `${g.name} (${g.notes.join(", ")})`).join(", ")}</p>}
+      {mappings && <p>{t("changeSummary.packageNamesForIndividualSystems")}</p>}
     </section>
   );
 }

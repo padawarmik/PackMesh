@@ -1,5 +1,5 @@
 import { windowsInstall } from "./windows-install.ts";
-import { language, locale, setLanguage, t } from "./i18n.ts";
+import { language, languages, locale, setLanguage, t, type Language } from "./i18n.ts";
 import { lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { api, Conflict } from "./api";
@@ -68,28 +68,27 @@ type Panel =
 function message(e: unknown) {
   return e instanceof Error
     ? e.message
-    : t("Żądanie nie powiodło się.", "Request failed.");
+    : t("main.requestFailed");
 }
 
 function App() {
   const [lang, change] = useState(language);
   useEffect(() => {
-    document.documentElement.lang = lang;
+    document.documentElement.lang = locale().slice(0, 2);
     document.title =
-      "PackMesh · " + t("Panel administracyjny", "Admin dashboard");
+      "PackMesh · " + t("main.adminDashboard");
   }, [lang]);
   const picker = (
     <select
       className="language"
-      aria-label={t("Język", "Language")}
+      aria-label={t("main.language")}
       value={lang}
       onChange={(e) => {
-        setLanguage(e.target.value === "en" ? "en" : "pl");
+        setLanguage(e.target.value as Language);
         change(language());
       }}
     >
-      <option value="pl">PL</option>
-      <option value="en">EN</option>
+      {Object.entries(languages).map(([id, { name }]) => <option key={id} value={id}>{name}</option>)}
     </select>
   );
   const [view, setView] = useState<Fleet | "pending" | "login" | "error">(
@@ -121,19 +120,19 @@ function App() {
       <section className="box">
         {brand}
         {picker}
-        <h1>{t("Panel administracyjny", "Admin dashboard")}</h1>
+        <h1>{t("main.adminDashboard")}</h1>
         {view === "pending" ? (
-          <p role="status">{t("Sprawdzanie sesji…", "Checking session…")}</p>
+          <p role="status">{t("main.checkingSession")}</p>
         ) : view === "error" ? (
           <>
             <p role="alert">{error}</p>
             <button className="outline" onClick={() => location.reload()}>
-              {t("Spróbuj ponownie", "Try again")}
+              {t("main.tryAgain")}
             </button>
           </>
         ) : (
           <a className="primary" href="/auth/login">
-            {t("Zaloguj przez OIDC", "Sign in with OIDC")}
+            {t("main.signInWithOidc")}
           </a>
         )}
       </section>
@@ -146,17 +145,14 @@ function WindowsCommand({ name }: { name: string }) {
     <details>
       <summary>Windows x64 (PowerShell)</summary>
       <a href="https://github.com/padawarmik/PackMesh/tree/main/packaging/windows" target="_blank" rel="noreferrer">
-        {t("Wymagania, uprawnienia i ponowne parowanie", "Prerequisites, permissions and re-pairing")}
+        {t("main.prerequisitesPermissionsAndRePairing")}
       </a>
       {command ? (
         <>
-          <p>{t(
-            "Instaluje PackMesh albo aktualizuje istniejącą instalację. Uruchom w Windows PowerShell x64 jako zwykły użytkownik. Zatwierdź UAC dla usługi i zadania w tle. Wpisz kod w pierwszym oknie. W trybie automatycznym urządzenie samo instaluje pakiety z profilu.",
-            "Installs PackMesh or updates an existing installation. Run in x64 Windows PowerShell as a standard user. Approve UAC for the service and background task. Enter the code in the original window. In automatic mode the device installs the packages in its profile on its own.",
-          )}</p>
-          <CopyCommand label={t("Kopiuj instalator Windows", "Copy Windows installer")} command={command} />
+          <p>{t("main.installsPackmeshOrUpdatesAn")}</p>
+          <CopyCommand label={t("main.copyWindowsInstaller")} command={command} />
         </>
-      ) : <p>{t("Windows wymaga zgodnego adresu HTTPS i identyfikatora urządzenia.", "Windows requires a supported HTTPS origin and device ID.")}</p>}
+      ) : <p>{t("main.windowsRequiresASupportedHttps")}</p>}
     </details>
   );
 }
@@ -166,24 +162,18 @@ function PairCommand({ name }: { name: string }) {
   const target = `${quote(window.location.origin)} ${quote(name)}`;
   return (
     <>
-      <h3>{t("Zainstaluj lub napraw agenta", "Install or repair the agent")}</h3>
+      <h3>{t("main.installOrRepairTheAgent")}</h3>
       <p>
-        {t(
-          "Wklej polecenie jako zwykły użytkownik. Instalator zna serwer i urządzenie. Jeśli poprosi o kod, wpisz go w terminalu. Nie aktualizuje całego systemu.",
-          "Paste as a regular user. The installer knows the server and device. Enter the code in the terminal if prompted. It does not upgrade the whole system.",
-        )}
+        {t("main.pasteAsARegularUser")}
       </p>
       <CopyCommand
-        label={t("Kopiuj instalator", "Copy installer command")}
+        label={t("main.copyInstallerCommand")}
         command={
           '(installer=$(mktemp) || exit 1; trap \'rm -f -- "$installer"\' EXIT; curl -fsSLo "$installer" --proto \'=https\' --proto-redir \'=https\' https://github.com/padawarmik/PackMesh/releases/latest/download/install.sh && bash "$installer" ' + target + ')'
         }
       />
       <p>
-        {t(
-          "Agent wyśle pierwszy raport i włączy synchronizację w tle zgodnie z opublikowanym profilem. W trybie Auto może instalować pakiety.",
-          "The agent sends an initial report and enables background sync using the published profile. Auto mode can install packages.",
-        )}
+        {t("main.theAgentSendsAnInitial")}
       </p>
     </>
   );
@@ -216,7 +206,7 @@ function Modal({
       <button
         className="close"
         disabled={busy}
-        aria-label={t("Zamknij", "Close")}
+        aria-label={t("main.close")}
         onClick={close}
       >
         ×
@@ -270,7 +260,7 @@ function Updated({ at }: { at: number }) {
   }, []);
   return (
     <div className="updated" title={new Date(at).toLocaleString(locale())}>
-      {t("Zaktualizowano:", "Updated:")} {ago(at / 1000)}
+      {t("main.updated")} {ago(at / 1000)}
     </div>
   );
 }
@@ -287,12 +277,12 @@ function Dashboard({
   logout: () => void;
 }) {
   const pages = [
-    ["overview", t("Przegląd", "Overview"), LayoutDashboard, t("Urządzenia", "Devices")],
-    ["groups", t("Grupy", "Groups"), Layers, t("Grupy pakietów", "Package groups")],
-    ["packages", t("Pakiety", "Packages"), Package, t("Zainstalowane pakiety", "Installed packages")],
-    ["updates", t("Aktualizacje", "Updates"), Download],
-    ["security", t("Bezpieczeństwo", "Security"), ShieldCheck],
-    ["history", t("Historia", "History"), History],
+    ["overview", t("main.overview"), LayoutDashboard, t("main.devices")],
+    ["groups", t("common.groups"), Layers, t("main.packageGroups")],
+    ["packages", t("common.packages"), Package, t("main.installedPackages")],
+    ["updates", t("common.updates"), Download],
+    ["security", t("main.security"), ShieldCheck],
+    ["history", t("main.history"), History],
   ] as const;
   const [fleet, setFleet] = useState(initial);
   const [hash, setHash] = useState(location.hash);
@@ -317,10 +307,10 @@ function Dashboard({
   const { revision, devices, history, admin } = fleet;
   const user = fleet.user_name || fleet.user;
   const tabs = [
-    ["status", t("Stan", "Status")],
-    ["packages", t("Pakiety", "Packages")],
-    ["changes", t("Zmiany", "Changes")],
-    ...(admin ? [["problems", t("Problemy", "Problems")] as const, ["settings", t("Ustawienia", "Settings")] as const] : []),
+    ["status", t("main.status")],
+    ["packages", t("common.packages")],
+    ["changes", t("main.changes")],
+    ...(admin ? [["problems", t("main.problems")] as const, ["settings", t("main.settings")] as const] : []),
   ] as const;
   const view = hash.split("/")[2];
   const tab = view === "compare" ? view : view === "updates" ? "packages" : tabs.find(([id]) => id === view)?.[0] ?? "status";
@@ -456,10 +446,7 @@ function Dashboard({
       await refresh();
     } catch {
       setError(
-        t(
-          "Zmiana zapisana, ale dane są nieaktualne. Odśwież widok.",
-          "Change saved, but the data is stale. Refresh the page.",
-        ),
+        t("main.changeSavedButTheData"),
       );
     }
   }
@@ -470,10 +457,7 @@ function Dashboard({
       try {
         const result = await client.publish(revision, draft);
         await finish(
-          t(
-            `Opublikowano rewizję #${result.revision}.`,
-            `Published revision #${result.revision}.`,
-          ),
+          t("main.publishedRevision", { revision: result.revision }),
         );
       } catch (e) {
         if (!(e instanceof Conflict)) throw e;
@@ -484,29 +468,23 @@ function Dashboard({
   }
   const feedback = (
     <>
-      {busy && <p role="status">{t("Przetwarzanie…", "Processing…")}</p>}
+      {busy && <p role="status">{t("main.processing")}</p>}
       {error && <p role="alert">{error}</p>}
       {stale && (
         <p role="status">
-          {t(
-            "Nie udało się odświeżyć danych. Ponowię próbę.",
-            "Refresh failed. Retrying shortly.",
-          )}
+          {t("main.refreshFailedRetryingShortly")}
         </p>
       )}
       {deferred && (
         <p role="status">
-          {t(
-            "Nowsza wersja profilu pojawi się po wyjściu z edytora. Twoje zmiany nie zostały nadpisane.",
-            "A newer profile will appear when you leave the editor. Your changes have not been overwritten.",
-          )}
+          {t("main.aNewerProfileWillAppear")}
         </p>
       )}
       {removal && (
         <p role={operation?.finished_at && operation.result !== "ok" ? "alert" : "status"}>
           {operation && operation.result !== "queued"
-            ? `${t("Odinstalowanie", "Uninstall")} · ${results[operation.result]}`
-            : t("Zlecono odinstalowanie", "Uninstall queued")}
+            ? `${t("main.uninstall")} · ${results[operation.result]}`
+            : t("main.uninstallQueued")}
           {": "}{removal.pkg} · #{removal.id}
         </p>
       )}
@@ -554,16 +532,16 @@ function Dashboard({
     <div className="shell">
       <header className="side">
         {brand}
-        <nav aria-label={t("Widoki", "Views")}>{nav}</nav>
+        <nav aria-label={t("main.views")}>{nav}</nav>
         <div className="side-foot">
           <div className="account">
             <div className="identity" title={fleet.user}>
               <strong>{user}</strong>
-              <small>{admin ? "Administrator" : t("Obserwator", "Viewer")}</small>
+              <small>{admin ? "Administrator" : t("main.viewer")}</small>
             </div>
             <button
-              title={t(`Wyloguj: ${user}`, `Sign out: ${user}`)}
-              aria-label={t("Wyloguj", "Sign out")}
+              title={t("main.signOutUser", { user })}
+              aria-label={t("main.signOut")}
               disabled={busy}
               onClick={() =>
                 run(async () => {
@@ -576,8 +554,8 @@ function Dashboard({
             </button>
           </div>
           <div className="server-version">
-            {t("Serwer v", "Server v")}
-            {fleet.server_version} · {t("Rewizja #", "Revision #")}
+            {t("main.serverV")}
+            {fleet.server_version} · {t("common.revision")}
             {revision}
           </div>
           <Updated at={updated} />
@@ -585,8 +563,8 @@ function Dashboard({
             {picker}
             {admin && (
               <button
-                title={t("Agenci AI (MCP)", "AI agents (MCP)")}
-                aria-label={t("Agenci AI (MCP)", "AI agents (MCP)")}
+                title={t("common.aiAgentsMcp")}
+                aria-label={t("common.aiAgentsMcp")}
                 disabled={busy}
                 onClick={() => open({ kind: "mcp" })}
               >
@@ -595,8 +573,8 @@ function Dashboard({
             )}
             {admin && (
               <button
-                title={t("Powiadomienia (ntfy)", "Notifications (ntfy)")}
-                aria-label={t("Powiadomienia (ntfy)", "Notifications (ntfy)")}
+                title={t("common.notificationsNtfy")}
+                aria-label={t("common.notificationsNtfy")}
                 disabled={busy}
                 onClick={() => open({ kind: "notifications" })}
               >
@@ -605,8 +583,8 @@ function Dashboard({
             )}
             {admin && (
               <button
-                title={t("Edytor JSON", "JSON editor")}
-                aria-label={t("Edytor JSON", "JSON editor")}
+                title={t("common.jsonEditor")}
+                aria-label={t("common.jsonEditor")}
                 disabled={busy}
                 onClick={() => open({ kind: "json" })}
               >
@@ -614,8 +592,8 @@ function Dashboard({
               </button>
             )}
             <button
-              title={t("Odśwież", "Refresh")}
-              aria-label={t("Odśwież", "Refresh")}
+              title={t("main.refresh")}
+              aria-label={t("main.refresh")}
               disabled={busy}
               onClick={() => run(refresh)}
             >
@@ -635,21 +613,21 @@ function Dashboard({
               >
                 <ArrowLeft />
                 {from?.startsWith("#security")
-                  ? t("Wróć do bezpieczeństwa", "Back to security")
+                  ? t("main.backToSecurity")
                   : from?.startsWith("#device/")
-                    ? `${t("Wróć do", "Back to")} ${deviceName(from)}`
+                    ? `${t("main.backTo")} ${deviceName(from)}`
                     : from?.startsWith("#packages")
-                      ? t("Wróć do pakietów", "Back to packages")
-                      : t("Wróć do przeglądu", "Back to overview")}
+                      ? t("main.backToPackages")
+                      : t("main.backToOverview")}
               </button>
             )}
             <h1>{page === "device"
-              ? selected?.name ?? t("Nie znaleziono urządzenia", "Device not found")
+              ? selected?.name ?? t("common.deviceNotFound")
               : current[3] ?? current[1]}</h1>
             {selected && <DeviceMeta device={selected} />}
             {selected?.operation && selected.operation.action !== "remove" && (
               <p aria-live="polite" className={selected.operation.finished_at && selected.operation.result !== "ok" ? "amber" : ""}>
-                {t("Synchronizacja #", "Sync #")}
+                {t("main.sync")}
                 {selected.operation.id} · {results[selected.operation.result]}
               </p>
             )}
@@ -662,7 +640,7 @@ function Dashboard({
                   disabled={busy}
                   onClick={() => open({ kind: "bulk" })}
                 >
-                  <ListChecks /> {t("Zmień wiele", "Bulk edit")}
+                  <ListChecks /> {t("main.bulkEdit")}
                 </button>
               )}
               <button
@@ -670,7 +648,7 @@ function Dashboard({
                 disabled={busy}
                 onClick={() => open({ kind: "device" })}
               >
-                <Plus /> {t("Dodaj urządzenie", "Add device")}
+                <Plus /> {t("common.addDevice")}
               </button>
             </div>
           )}
@@ -678,12 +656,12 @@ function Dashboard({
             <div className="row device-actions">
               {devices.length > 1 && (
                 <button className="outline" aria-pressed={tab === "compare"} onClick={() => setTab(tab === "compare" ? "status" : "compare")}>
-                  <Columns2 /> {t("Porównaj profil", "Compare profile")}
+                  <Columns2 /> {t("main.compareProfile")}
                 </button>
               )}
               {admin && (
                 <>
-                  <Menu label={t("Więcej", "More")}>
+                  <Menu label={t("main.more")}>
                   {selected.paired && (
                   <button
                     disabled={busy}
@@ -697,7 +675,7 @@ function Dashboard({
                       )
                     }
                   >
-                    {t("Wygeneruj kod", "Generate code")}
+                    {t("main.generateCode")}
                   </button>
                   )}
                   <button
@@ -706,25 +684,19 @@ function Dashboard({
                     onClick={async () => {
                       if (
                         await ask(
-                          t(
-                            `Cofnąć dostęp dla ${selected.name}? Profil pozostanie.`,
-                            `Revoke access for ${selected.name}? The profile will be kept.`,
-                          ),
-                          t("Cofnij dostęp", "Revoke access"),
+                          t("main.revokeAccessForTheProfile", { name: selected.name }),
+                          t("main.revokeAccess"),
                         )
                       )
                         run(async () => {
                           await client.revoke(selected.name);
                           await finish(
-                            t(
-                              `Cofnięto dostęp dla ${selected.name}.`,
-                              `Access revoked for ${selected.name}.`,
-                            ),
+                            t("main.accessRevokedFor", { name: selected.name }),
                           );
                         });
                     }}
                   >
-                    {t("Cofnij dostęp", "Revoke access")}
+                    {t("main.revokeAccess")}
                   </button>
                   </Menu>
                   {selected.paired && (
@@ -738,12 +710,12 @@ function Dashboard({
                         run(async () => {
                           const id = await client.sync(selected.name);
                           setNotice(
-                            t(`Synchronizacja #${id}.`, `Sync #${id}.`),
+                            t("main.syncNumber", { id }),
                           );
                         })
                       }
                     >
-                      {t("Synchronizuj teraz", "Sync now")}
+                      {t("main.syncNow")}
                     </button>
                   )}
                   {!selected.paired && (
@@ -760,7 +732,7 @@ function Dashboard({
                       )
                     }
                   >
-                    {t("Wygeneruj kod", "Generate code")}
+                    {t("main.generateCode")}
                   </button>
                   )}
                 </>
@@ -774,7 +746,7 @@ function Dashboard({
               onClick={() => open({ kind: "group" })}
             >
               <Plus />
-              {t("Dodaj grupę", "Add group")}
+              {t("common.addGroup")}
             </button>
           )}
         </div>
@@ -795,12 +767,12 @@ function Dashboard({
             </div>
             {!removal && selected.operation?.action === "remove" && (
               <p role={selected.operation.finished_at && selected.operation.result !== "ok" ? "alert" : "status"}>
-                {t("Odinstalowanie #", "Uninstall #")}{selected.operation.id} · {results[selected.operation.result]}
+                {t("main.uninstallNumber")}{selected.operation.id} · {results[selected.operation.result]}
               </p>
             )}
             {(tab === "packages" || tab === "changes" || tab === "problems") && <div className="box pad"><Lazy key={tab}>
             {tab === "packages" && !selected.paired && (
-              <p>{t("Lista pojawi się po sparowaniu urządzenia.", "The list appears once the device is paired.")}</p>
+              <p>{t("main.theListAppearsOnceThe")}</p>
             )}
             {tab === "packages" && selected.paired && (
               <Inventory
@@ -817,10 +789,7 @@ function Dashboard({
                         const id = await client.remove(selected.name, item);
                         setRemoval({ id, pkg: item.name });
                       } catch {
-                        setError(t(
-                          `Nie udało się zlecić odinstalowania: ${item.name}. Odśwież raport.`,
-                          `Failed to queue uninstall: ${item.name}. Refresh the report.`,
-                        ));
+                        setError(t("main.failedToQueueUninstallRefresh", { name: item.name }));
                       }
                     })}
                 publish={publish}
@@ -861,11 +830,11 @@ function Dashboard({
         )}
         {page === "overview" && !!devices.length && (
           <div className="row controls">
-            <div className="tabs" role="group" aria-label={t("Szybki filtr", "Quick filter")}>
+            <div className="tabs" role="group" aria-label={t("main.quickFilter")}>
               {([
-                ["All", t("Wszystkie", "All"), devices.length],
-                ["attention", t("Wymagają uwagi", "Need attention"), devices.filter((d) => needsAttention(d, revision)).length],
-                ["online", "Online", devices.filter((d) => d.connection === "online").length],
+                ["All", t("common.all"), devices.length],
+                ["attention", t("main.needAttention"), devices.filter((d) => needsAttention(d, revision)).length],
+                ["online", t("main.online"), devices.filter((d) => d.connection === "online").length],
               ] as const).map(([id, label, count]) => (
                 <button key={id} aria-pressed={filter === id} className={filter === id ? "on" : ""} onClick={() => setFilter(id)}>
                   {label} <span>{count}</span>
@@ -876,22 +845,19 @@ function Dashboard({
               <Search />
               <input
                 type="search"
-                aria-label={t("Szukaj urządzenia", "Search devices")}
-                placeholder={t(
-                  "Urządzenie, grupa lub brakujący pakiet",
-                  "Device, group or missing package",
-                )}
+                aria-label={t("main.searchDevices")}
+                placeholder={t("main.deviceGroupOrMissingPackage")}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
             <select
-              aria-label={t("Stan urządzenia", "Device status")}
+              aria-label={t("main.deviceStatus")}
               value={["attention", "online"].includes(filter) ? "All" : filter}
               onChange={(e) => setFilter(e.target.value)}
             >
               <option value="All">
-                {t("Wszystkie stany", "All statuses")}
+                {t("main.allStatuses")}
               </option>
               {[...new Set(devices.map((d) => status(d, revision)))].map(
                 (s) => (
@@ -903,17 +869,17 @@ function Dashboard({
         )}
         {page === "overview" && !devices.length && (
           <section className="box empty">
-            {t("Brak urządzeń.", "No devices.")}
+            {t("common.noDevices")}
           </section>
         )}
         {page === "overview" && !!devices.length && (
           <div className="cards box">
             <div className="columns" aria-hidden="true">
-              <span>{t("Urządzenie", "Device")}</span>
-              <span>{t("Stan agenta", "Agent status")}</span>
-              <span>{t("Tryb i grupy", "Mode and groups")}</span>
-              <span>{t("Pakiety w profilu", "Profile packages")}</span>
-              <span>{t("Aktualizacje", "Updates")}</span>
+              <span>{t("common.device")}</span>
+              <span>{t("common.agentStatus")}</span>
+              <span>{t("main.modeAndGroups")}</span>
+              <span>{t("common.profilePackages")}</span>
+              <span>{t("common.updates")}</span>
             </div>
             {visible.map((d) => (
               <Card
@@ -925,7 +891,7 @@ function Dashboard({
             ))}
             {!visible.length && (
               <button onClick={reset}>
-                {t("Brak wyników. Wyczyść filtry", "No results. Clear filters")}
+                {t("main.noResultsClearFilters")}
               </button>
             )}
           </div>
@@ -980,45 +946,33 @@ function Dashboard({
             {admin && panel.kind === "code" && (
               <>
                 <h2 id="title">
-                  {t("Parowanie:", "Pairing:")} {panel.name}
+                  {t("main.pairing")} {panel.name}
                 </h2>
                 <WindowsCommand name={panel.name} />
                 <strong>Linux</strong>
                 <PairCommand name={panel.name} />
                 <p>
-                  {t(
-                    "Jeśli pojawi się prośba o kod, wpisz go w ciągu 10 minut. Użycie kodu unieważni poprzedni token urządzenia.",
-                    "If prompted, enter the code within 10 minutes. Using it invalidates the previous device token.",
-                  )}
+                  {t("main.ifPromptedEnterTheCode")}
                 </p>
                 <pre className="code">{panel.code}</pre>
                 <p>
-                  {t(
-                    "Zamknij okno, aby ukryć kod. Po sparowaniu odśwież widok.",
-                    "Close the dialog to hide the code. Refresh after pairing.",
-                  )}
+                  {t("main.closeTheDialogToHide")}
                 </p>
               </>
             )}
             {panel.kind === "conflict" && (
               <>
-                <h2 id="title">{t("Konflikt rewizji", "Revision conflict")}</h2>
+                <h2 id="title">{t("main.revisionConflict")}</h2>
                 <p>
-                  {t(
-                    "Nie opublikowano zmian opartych na rewizji #",
-                    "Changes were not published for revision #",
-                  )}
+                  {t("main.changesWereNotPublishedFor")}
                   {panel.id}.
-                  {t(
-                    "Ktoś w tym czasie opublikował inną zmianę. Wprowadź swoje zmiany ponownie w aktualnych profilach.",
-                    "Someone published another change in the meantime. Make your changes again in the current profiles.",
-                  )}
+                  {t("main.someonePublishedAnotherChangeIn")}
                 </p>
                 {/* The same revision means that the current profiles have not loaded yet. */}
-                {panel.id !== revision && <ChangeSummary title={t("Twój projekt względem aktualnych profili", "Your draft compared with the current profiles")}
+                {panel.id !== revision && <ChangeSummary title={t("main.yourDraftComparedWithThe")}
                   before={profiles} after={panel.profiles} reports={devices} />}
                 <details>
-                  <summary>{t("Projekt w JSON", "Draft in JSON")}</summary>
+                  <summary>{t("main.draftInJson")}</summary>
                   <pre>{JSON.stringify(panel.profiles, null, 2)}</pre>
                 </details>
               </>
@@ -1026,15 +980,15 @@ function Dashboard({
             {panel.kind === "revision" && (
               <>
                 <h2 id="title">
-                  {t("Rewizja #", "Revision #")}
+                  {t("common.revision")}
                   {panel.id}
                 </h2>
                 {panel.id !== revision && (
-                  <ChangeSummary title={t("Po przywróceniu tej rewizji", "After restoring this revision")}
+                  <ChangeSummary title={t("main.afterRestoringThisRevision")}
                     before={profiles} after={panel.profiles} reports={devices} />
                 )}
                 <details>
-                  <summary>{t("Cała rewizja w JSON", "Full revision in JSON")}</summary>
+                  <summary>{t("main.fullRevisionInJson")}</summary>
                   <pre>{JSON.stringify(panel.profiles, null, 2)}</pre>
                 </details>
                 {admin && panel.id !== revision && (
@@ -1043,20 +997,14 @@ function Dashboard({
                     onClick={async () => {
                       if (
                         await ask(
-                          t(
-                            `Zastąpić wszystkie profile i pliki rewizją #${panel.id}? Pominięte urządzenia stracą dostęp.`,
-                            `Replace all profiles and files with revision #${panel.id}? Omitted devices will lose access.`,
-                          ),
-                          t("Przywróć", "Restore"),
+                          t("main.replaceAllProfilesAndFiles", { revision: panel.id }),
+                          t("main.restore"),
                         )
                       )
                         publish(() => panel.profiles);
                     }}
                   >
-                    {t(
-                      "Przywróć jako nową rewizję",
-                      "Restore as a new revision",
-                    )}
+                    {t("main.restoreAsANewRevision")}
                   </button>
                 )}
               </>

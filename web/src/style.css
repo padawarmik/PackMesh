@@ -190,10 +190,10 @@ nav b { margin-left: auto; font: 12px var(--mono); color: var(--muted); }
 .identity small { display: block; }
 .updated { color: var(--muted); font-size: 12px; margin-top: 2px; }
 .server-version { color: var(--muted); font-size: 12px; margin-top: 8px; }
-.actionsBar { display: flex; align-items: center; margin-top: 12px; }
+.actionsBar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
 .actionsBar button { padding: 0; width: 38px; color: var(--muted); }
 .actionsBar button:hover { color: var(--fg); }
-select.language { margin-right: auto; }
+.actionsBar .language { flex: 1 0 100%; }
 main { width: 100%; max-width: 1240px; margin-inline: auto; padding: 38px clamp(16px, 3.4vw, 48px) 64px; }
 .title { margin-bottom: 24px; gap: 14px; }
 
@@ -390,7 +390,9 @@ section > .operation ~ .link { margin: 12px 20px; }
   .side .brand img { width: 28px; height: 28px; }
   .side-foot { display: flex; flex-direction: row-reverse; gap: 14px; margin: 0 0 0 auto; padding: 0; border: 0; }
   .side .identity, .side .server-version, .side .updated { display: none; }
-  .actionsBar { margin: 0; }
+  .actionsBar { flex-wrap: nowrap; gap: 0; margin: 0; }
+  .actionsBar button { flex: none; }
+  .actionsBar .language { flex: none; width: 76px; text-overflow: ellipsis; }
   :is(.actionsBar, .account) button { min-height: 44px; }
   nav {
     position: fixed;

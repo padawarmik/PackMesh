@@ -46,7 +46,7 @@ export function Packages({ find, initial, devices }: {
     const timer = setTimeout(() => {
       find(q, updates).then(
         result => { if (active) setFound(result); },
-        e => { if (active) setError(e instanceof Error ? e.message : t("Wyszukiwanie nie powiodło się.", "Search failed.")); },
+        e => { if (active) setError(e instanceof Error ? e.message : t("common.searchFailed")); },
       );
     }, 300);
     return () => { active = false; clearTimeout(timer); };
@@ -56,18 +56,18 @@ export function Packages({ find, initial, devices }: {
   return (
     <section className="box pad found-packages">
       <div className="row">
-        <input type="search" autoFocus maxLength={100} aria-label={t("Nazwa pakietu", "Package name")}
-          placeholder={t("Nazwa pakietu, np. openssl", "Package name, for example openssl")}
+        <input type="search" autoFocus maxLength={100} aria-label={t("common.packageName")}
+          placeholder={t("packages.packageNameForExampleOpenssl")}
           value={query} onChange={e => setQuery(e.target.value)} />
         <label>
           <input type="checkbox" checked={updates} onChange={e => setUpdates(e.target.checked)} />{" "}
-          {t("Tylko do aktualizacji", "Updates only")}
+          {t("common.updatesOnly")}
         </label>
       </div>
-      <p>{t(`Przeszukuje ostatnie raporty urządzeń (${reporting} z ${devices.length}).`, `Searches the latest device reports (${reporting} of ${devices.length}).`)}</p>
+      <p>{t("packages.searchesTheLatestDeviceReports", { count: reporting, total: devices.length })}</p>
       {error && <p role="alert">{error}</p>}
-      {ready && !found && !error && <p role="status">{t("Szukam…", "Searching…")}</p>}
-      {found && !found.packages.length && <p role="status">{updates ? t("Brak pakietów do aktualizacji w ostatnich raportach.", "No packages to update in the latest reports.") : t("Żadne urządzenie nie ma takiego pakietu.", "No device has such a package.")}</p>}
+      {ready && !found && !error && <p role="status">{t("common.searching")}</p>}
+      {found && !found.packages.length && <p role="status">{updates ? t("packages.noPackagesToUpdateIn") : t("packages.noDeviceHasSuchA")}</p>}
       {found && byPackage(found.packages).map(items => (
         <div className="found" key={`${items[0].source}:${items[0].name}`}>
           <h3>{items[0].name} <small>{labels[items[0].source as keyof typeof labels] ?? items[0].source}</small></h3>
@@ -76,14 +76,14 @@ export function Packages({ find, initial, devices }: {
               <li key={p.device}>
                 <a href={`#device/${encodeURIComponent(p.device)}/packages`}>{p.device}</a>
                 <code>{p.version || "—"}</code>
-                {p.update && <span className="amber">{t("dostępna", "available")}: {p.update}</span>}
-                {p.vulnerable && <span className="danger">{t("znana podatność", "known vulnerability")}</span>}
+                {p.update && <span className="amber">{t("packages.available")}: {p.update}</span>}
+                {p.vulnerable && <span className="danger">{t("packages.knownVulnerability")}</span>}
               </li>
             ))}
           </ul>
         </div>
       ))}
-      {found?.more && <p>{t("To tylko początek wyników. Wpisz dokładniejszą nazwę.", "Only the first results are shown. Enter a more exact name.")}</p>}
+      {found?.more && <p>{t("packages.onlyTheFirstResultsAre")}</p>}
     </section>
   );
 }

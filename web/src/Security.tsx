@@ -28,16 +28,16 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
   // Groups switched from their default state.
   const [toggled, setToggled] = useState<string[]>([]);
   const [showMinor, setShowMinor] = useState(false);
-  const labels = [t("Krytyczny", "Critical"), t("Wysoki", "High"), t("Średni", "Medium"), t("Niski", "Low"), t("Nieznany", "Unknown")];
+  const labels = [t("security.critical"), t("security.high"), t("security.medium"), t("security.low"), t("common.unknown")];
   const statuses = {
-    partial: t("Niepełne pokrycie", "Partial coverage"),
-    disabled: t("Skanowanie wyłączone", "Scanning disabled"),
-    disabled_locally: t("Skanowanie wyłączone na urządzeniu", "Scanning turned off on the device"),
-    unsupported: t("Skanowanie nieobsługiwane", "Scanning unsupported"),
-    error: t("Błąd skanowania", "Scan failed"),
-    absent: t("Brak raportu bezpieczeństwa", "No security report"),
-    clean: t("Nie wykryto podatności", "No vulnerabilities detected"),
-    affected: t("Wykryto podatności", "Vulnerabilities detected"),
+    partial: t("security.partialCoverage"),
+    disabled: t("security.scanningDisabled"),
+    disabled_locally: t("security.scanningTurnedOffOnThe"),
+    unsupported: t("security.scanningUnsupported"),
+    error: t("security.scanFailed"),
+    absent: t("security.noSecurityReport"),
+    clean: t("security.noVulnerabilitiesDetected"),
+    affected: t("security.vulnerabilitiesDetected"),
   };
   const coverage = fleet.devices.map(({ name, paired, system, platform }) => {
     const report = paired ? system?.security : undefined;
@@ -93,40 +93,40 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
   const isOpen = (key: string, rows: Row[]) =>
     toggled.includes(key) !== (!!needle && rows.some(r => r.cves.some(id => id.toLowerCase().includes(needle))));
   const fix = (r: Row) => r.fixed ? <code>{r.fixed}</code> : <span className="muted">{!r.tracked
-    ? t("Dostępna w Windows Update", "Available in Windows Update")
-    : r.cves.length ? t("Brak poprawki w trackerze", "No fix in the tracker") : t("Brak danych", "Unknown")}</span>;
+    ? t("security.availableInWindowsUpdate")
+    : r.cves.length ? t("security.noFixInTheTracker") : t("security.unknown")}</span>;
   const pill = (name: string) => <span className="pill" data-level={name}>{labels[levels.indexOf(name)]}</span>;
-  const columns = [t("Poziom zagrożenia", "Severity"), "CVE", t("Pakiet / poprawka", "Package / patch"), t("Urządzenie", "Device"), t("Wersja z poprawką", "Fixed version")];
-  const search = t("Szukaj CVE, KB, pakietu lub urządzenia", "Search CVE, KB, package or device");
-  const severity = t("Poziom zagrożenia", "Severity");
+  const columns = [t("security.severity"), "CVE", t("security.packagePatch"), t("common.device"), t("security.fixedVersion")];
+  const search = t("security.searchCveKbPackageOr");
+  const severity = t("security.severity");
   return <section className="security-page">
     <div className="security-stats">
-      <div><small>{t("Urządzenia z wynikiem skanu", "Devices with scan results")}</small><strong>{scanned.length} / {fleet.devices.length}</strong></div>
-      <div><small>{t("Urządzenia z podatnościami", "Devices with vulnerabilities")}</small><strong>{targets.length}</strong></div>
-      <div><small>{t("Podatne pakiety", "Vulnerable packages")}</small><strong>{vulnerable}</strong></div>
-      <div><small>{t("Oczekujące poprawki APT i Windows", "Pending APT and Windows patches")}</small><strong>{patches.length}</strong></div>
-      <div><small>{t("Różne CVE", "Distinct CVEs")}</small><strong>{result ? cves.size : "…"}</strong></div>
+      <div><small>{t("security.devicesWithScanResults")}</small><strong>{scanned.length} / {fleet.devices.length}</strong></div>
+      <div><small>{t("security.devicesWithVulnerabilities")}</small><strong>{targets.length}</strong></div>
+      <div><small>{t("security.vulnerablePackages")}</small><strong>{vulnerable}</strong></div>
+      <div><small>{t("security.pendingAptAndWindowsPatches")}</small><strong>{patches.length}</strong></div>
+      <div><small>{t("security.distinctCves")}</small><strong>{result ? cves.size : "…"}</strong></div>
     </div>
     {!!unscanned.length && <div className="box flex security-warning">
       <TriangleAlert className="amber" />
-      <strong>{t("Bez kontroli bezpieczeństwa:", "Not being checked:")}</strong>
+      <strong>{t("security.notBeingChecked")}</strong>
       {unscanned.map(d => <a key={d.name} href={`#device/${encodeURIComponent(d.name)}`}>{d.name} · {statuses[d.status]}</a>)}
     </div>}
     {!!result?.unavailable.length && <div role="alert" className="flex">
-      {t("Szczegóły niedostępne lub raport uległ zmianie:", "Details unavailable or report changed:")}
+      {t("security.detailsUnavailableOrReportChanged")}
       {result.unavailable.map(deviceLink)}
-      <button className="outline" onClick={() => setRetry(n => n + 1)}>{t("Ponów", "Retry")}</button>
+      <button className="outline" onClick={() => setRetry(n => n + 1)}>{t("security.retry")}</button>
     </div>}
     <div className="box">
       <div className="boxhead">
-        <h2>{t("Podatności i poprawki", "Vulnerabilities and patches")}</h2>
+        <h2>{t("security.vulnerabilitiesAndPatches")}</h2>
         <input type="search" aria-label={search} placeholder={search} value={query} onChange={e => { setQuery(e.target.value); setToggled([]); }} />
         <select aria-label={severity} value={level} onChange={e => setLevel(e.target.value)}>
-          <option value="">{t("Wszystkie poziomy", "All levels")}</option>
+          <option value="">{t("security.allLevels")}</option>
           {levels.map((s, i) => <option key={s} value={s}>{labels[i]}</option>)}
         </select>
         <button className="outline" disabled={!result || !visible.length} onClick={() => download(visible)}>
-          <Download /> {t("Eksport CSV", "Export CSV")}
+          <Download /> {t("security.exportCsv")}
         </button>
       </div>
       {!!visible.length && <div className="security-table"><table>
@@ -149,7 +149,7 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
               </span></td>
               <td data-label={columns[3]}><span>{g.devices.map((name, i) => <Fragment key={name}>{i > 0 && ", "}{deviceLink(name)}</Fragment>)}</span></td>
               <td data-label={columns[4]}>{fixes || !g.rows.every(r => r.tracked && r.cves.length)
-                ? <span className="muted">{t(`Z podaną wersją: ${fixes} z ${g.rows.length}`, `With a version: ${fixes} of ${g.rows.length}`)}</span>
+                ? <span className="muted">{t("security.withAVersionOf", { count: fixes, total: g.rows.length })}</span>
                 : fix(g.rows[0])}</td>
             </tr>}
             {(single || open) && g.rows.slice(0, 500).map((r, i) => <tr key={i} className={single ? undefined : "security-detail"}>
@@ -162,21 +162,21 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
               <td data-label={columns[4]}>{fix(r)}</td>
             </tr>)}
             {open && g.rows.length > 500 && <tr className="security-detail"><td colSpan={5}>
-              {t(`Pokazano 500 z ${g.rows.length}. Pełna lista jest w eksporcie CSV.`, `Showing 500 of ${g.rows.length}. The CSV export has the full list.`)}
+              {t("security.showing500OfTheCsv", { total: g.rows.length })}
             </td></tr>}
           </Fragment>;
         })}</tbody>
       </table></div>}
       {!!minor.length && <button className="link security-minor" aria-expanded={showMinor} onClick={() => setShowMinor(!showMinor)}>
         {showMinor ? <ChevronDown /> : <ChevronRight />}
-        {t(`Pakiety o niskim lub nieznanym poziomie bez poprawki: ${minor.length}`, `Low or unknown severity packages without a fix: ${minor.length}`)}
+        {t("security.lowOrUnknownSeverityPackages", { count: minor.length })}
       </button>}
-      {!result ? <p role="status">{t("Pobieranie raportów…", "Loading reports…")}</p> : !visible.length &&
-        <p role="status">{targets.length || patches.length ? t("Brak pasujących szczegółów.", "No matching details.") :
-          !scanned.length ? t("Brak wyników skanowania.", "No scan results.") : t("Brak zgłoszonych problemów w sprawdzonym zakresie.", "No issues reported within the checked scope.")}</p>}
+      {!result ? <p role="status">{t("security.loadingReports")}</p> : !visible.length &&
+        <p role="status">{targets.length || patches.length ? t("security.noMatchingDetails") :
+          !scanned.length ? t("security.noScanResults") : t("security.noIssuesReportedWithinThe")}</p>}
     </div>
     <details className="box security-coverage">
-      <summary>{t("Zakres kontroli", "Coverage")} · {scanned.length} / {fleet.devices.length}</summary>
+      <summary>{t("security.coverage")} · {scanned.length} / {fleet.devices.length}</summary>
       {Object.entries(statuses).map(([key, label]) => {
         const group = coverage.filter(d => d.status === key);
         return group.length > 0 && <div className="flex" key={key}>
@@ -184,8 +184,8 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
           {group.map(d => <a key={d.name} href={`#device/${encodeURIComponent(d.name)}`}>{d.name} · {d.platform ?? "—"}</a>)}
         </div>;
       })}
-      <small>{t("Na Debianie i Ubuntu pełny skan wymaga agenta 0.21.0. „Niepełne pokrycie” oznacza, że widać tylko poprawki z lokalnych danych systemu, a ich brak nie oznacza braku podatności. Kontrola nie obejmuje Flatpak ani aplikacji spoza Windows Update.", "On Debian and Ubuntu the full scan needs agent 0.21.0. “Partial coverage” means that only patches from local system data are visible, and no patches does not mean no vulnerabilities. Flatpaks and apps outside Windows Update are not covered.")}</small>
+      <small>{t("security.onDebianAndUbuntuThe")}</small>
     </details>
-    <small>{t("Źródła: Arch Security Tracker, Debian Security Tracker, Ubuntu Security, APT i Windows Update · ostatnie raporty agentów.", "Sources: Arch Security Tracker, Debian Security Tracker, Ubuntu Security, APT and Windows Update · latest agent reports.")}</small>
+    <small>{t("security.sourcesArchSecurityTrackerDebian")}</small>
   </section>;
 }

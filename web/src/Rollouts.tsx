@@ -54,24 +54,24 @@ function ScheduleForm({ disabled, submit }: {
   return (
     <form onSubmit={e => { e.preventDefault(); submit(period); }}>
       <div className="row">
-        <label>{t("Dzień", "Day")}
+        <label>{t("rollouts.day")}
           <select value={day} onChange={e => setDay(e.target.value)}>
             {/* A page left open past midnight keeps the chosen day visible. */}
             {!days.some(d => d.id === day) && <option>{day}</option>}
             {days.map(d => <option key={d.id} value={d.id}>{d.label}</option>)}
           </select>
         </label>
-        <label>{t("Od", "From")}<input type="time" required value={start} onChange={e => setStart(e.target.value)} /></label>
-        <label>{t("Do", "To")}<input type="time" required value={end} onChange={e => setEnd(e.target.value)} /></label>
-        <button className="outline" disabled={disabled}>{t("Zaplanuj aktualizację", "Schedule upgrade")}</button>
+        <label>{t("common.from")}<input type="time" required value={start} onChange={e => setStart(e.target.value)} /></label>
+        <label>{t("common.to")}<input type="time" required value={end} onChange={e => setEnd(e.target.value)} /></label>
+        <button className="outline" disabled={disabled}>{t("rollouts.scheduleUpgrade")}</button>
       </div>
-      {start && end && <p>{t("Termin:", "Scheduled for:")} <strong>{range(period)}</strong> ({Intl.DateTimeFormat().resolvedOptions().timeZone})</p>}
+      {start && end && <p>{t("rollouts.scheduledFor")} <strong>{range(period)}</strong> ({Intl.DateTimeFormat().resolvedOptions().timeZone})</p>}
     </form>
   );
 }
 
 export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
-  const title = t("Pełna aktualizacja systemu", "Full system upgrade");
+  const title = t("rollouts.fullSystemUpgrade");
   const [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -87,19 +87,19 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
     try {
       const plan = rolloutPlan(fleet, selected, clock(), period);
       const order = selected.map((name, i) =>
-        `${i + 1}. ${name} · ${upgradeLabel(fleet.devices.find(d => d.name === name)?.platform)} · ${t("fala", "wave")} ${wave(i)}`);
+        `${i + 1}. ${name} · ${upgradeLabel(fleet.devices.find(d => d.name === name)?.platform)} · ${t("rollouts.wave")} ${wave(i)}`);
       if (!await ask([
         title, range(plan), ...order,
-        t("Instalator sprawdzi uprawnienia i termin. Potwierdzasz zlecenie?", "The installer will check permissions and timing. Confirm this rollout?"),
-      ].join("\n"), t("Zaplanuj", "Schedule"))) return;
+        t("rollouts.theInstallerWillCheckPermissions"),
+      ].join("\n"), t("rollouts.schedule"))) return;
       if (clock() >= plan.ends || (period && clock() > plan.starts))
-        throw Error(t("Termin minął. Wybierz nowe okno.", "The scheduled time has passed. Choose a new window."));
+        throw Error(t("rollouts.theScheduledTimeHasPassed"));
       setBusy(true);
       const { id } = await client.schedule(plan);
       setCreated(id);
       setSelected([]);
     } catch (e) {
-      setError(e instanceof Conflict ? t("Inna aktualizacja jest w toku lub zaplanowana.", "Another upgrade is in progress or scheduled.") : String(e));
+      setError(e instanceof Conflict ? t("rollouts.anotherUpgradeIsInProgress") : String(e));
     } finally {
       setBusy(false);
     }
@@ -127,15 +127,15 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
             setError("");
             setSelected(e.target.checked ? [...selected, d.name] : selected.filter(n => n !== d.name));
           }} />
-        <span><strong>{d.name}</strong> · {upgradeLabel(d.platform)} · {mode ? modeLabels[mode] : t("Brak trybu", "No mode set")}
-          {index >= 0 && <b className="mint"> · #{index + 1} · {t("fala", "wave")} {wave(index)}</b>}
+        <span><strong>{d.name}</strong> · {upgradeLabel(d.platform)} · {mode ? modeLabels[mode] : t("rollouts.noModeSet")}
+          {index >= 0 && <b className="mint"> · #{index + 1} · {t("rollouts.wave")} {wave(index)}</b>}
         </span>
         <span>
           {!!d.system?.pending_updates && <a href={`#device/${encodeURIComponent(d.name)}/updates`}>
-            {t("Do aktualizacji:", "To update:")} {d.system.pending_updates}</a>}
+            {t("rollouts.toUpdate")} {d.system.pending_updates}</a>}
           {block && <small className="amber">{block}</small>}
-          {w && ("public_key" in w ? <small>{t("Termin z panelu", "Scheduled from the dashboard")}</small> : <small>{w.ends <= now ? t("Minione", "Past") : w.starts > now ? t("Przyszłe", "Upcoming") : t("Aktywne", "Active")} · {range(w)}</small>)}
-          {d.next_window && <small>{t("Okno grup", "Group window")}: {range({ starts: d.next_window[0], ends: d.next_window[1] })}</small>}
+          {w && ("public_key" in w ? <small>{t("rollouts.scheduledFromTheDashboard")}</small> : <small>{w.ends <= now ? t("rollouts.past") : w.starts > now ? t("rollouts.upcoming") : t("rollouts.active")} · {range(w)}</small>)}
+          {d.next_window && <small>{t("rollouts.groupWindow")}: {range({ starts: d.next_window[0], ends: d.next_window[1] })}</small>}
         </span>
       </label>
     );
@@ -145,72 +145,51 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
     <div className="rollout-page">
       {fleet.admin && <section className="box">
         <h2>{title}</h2>
-        <p>{t(
-          "Wybierz urządzenia w kolejności aktualizacji. Najpierw ruszy jedno, potem trzy, następnie pozostałe. Błąd zatrzyma kolejne uruchomienia.",
-          "Select devices in upgrade order. The first device upgrades alone, followed by the next three, then the rest. A failure stops further upgrades from starting.",
-        )}</p>
-        <p>{t(
-          "W trybie centralnym termin ustalasz tutaj. Urządzenia z lokalnym oknem można aktualizować tylko w jego granicach.",
-          "With central management, you set the schedule here. Devices with a local maintenance window can only be upgraded within that window.",
-        )}</p>
-        {fleet.devices.some(d => d.platform === "windows") && <p>{t(
-          "Windows: aktualizowane są wszystkie pakiety WinGet i Chocolatey zainstalowane dla całego komputera, bez Windows Update. Instalator może zamknąć działający program.",
-          "Windows: all WinGet and Chocolatey packages installed for the whole computer are upgraded, without Windows Update. An installer may close a running program.",
-        )}</p>}
+        <p>{t("rollouts.selectDevicesInUpgradeOrder")}</p>
+        <p>{t("rollouts.withCentralManagementYouSet")}</p>
+        {fleet.devices.some(d => d.platform === "windows") && <p>{t("rollouts.windowsAllWingetAndChocolatey")}</p>}
         <details>
-          <summary>{t("Jak włączyć zarządzanie centralne?", "How do I enable central management?")}</summary>
+          <summary>{t("rollouts.howDoIEnableCentral")}</summary>
           {fleet.rollout_key ? <>
-            <p>{t(
-              "Podczas parowania agent pobierze klucz publiczny. Porównaj go z poniższym i potwierdź zgodę na pełne aktualizacje systemu przez administratorów serwera.",
-              "During pairing, the agent downloads the public key. Compare it with the key below and confirm that server administrators may perform full system upgrades.",
-            )}</p>
-            <CopyCommand command={fleet.rollout_key} label={t("Kopiuj klucz", "Copy key")} />
-            <p>{t(
-              "Na już sparowanym urządzeniu uruchom poniższe polecenie jako zwykły użytkownik. Agent 0.8.0 lub nowszy poprosi o sudo. Nie zastąpi istniejącego klucza ani lokalnego okna.",
-              "On a paired device, run the command below as a regular user. Agent 0.8.0 or later will prompt for sudo. It will not replace an existing key or local maintenance window.",
-            )}</p>
+            <p>{t("rollouts.duringPairingTheAgentDownloads")}</p>
+            <CopyCommand command={fleet.rollout_key} label={t("rollouts.copyKey")} />
+            <p>{t("rollouts.onAPairedDeviceRun")}</p>
             {fleet.devices.filter(d => d.paired && d.platform !== "windows").map(d => (
               <CopyCommand key={d.name} command={`packmesh-agent trust-rollouts ${window.location.origin} ${d.name}`}
-                label={t(`Kopiuj dla ${d.name}`, `Copy for ${d.name}`)} />
+                label={t("rollouts.copyFor", { name: d.name })} />
             ))}
-            <p>{t("Po zatwierdzeniu włącz tryb Auto i poczekaj na kolejny raport agenta.", "After confirming, enable Auto mode and wait for the next agent report.")}</p>
-          </> : <p>{t("Administrator musi skonfigurować na serwerze PACKMESH_ROLLOUT_SIGNING_KEY.", "An administrator must configure PACKMESH_ROLLOUT_SIGNING_KEY on the server.")}</p>}
+            <p>{t("rollouts.afterConfirmingEnableAutoMode")}</p>
+          </> : <p>{t("rollouts.anAdministratorMustConfigurePackmesh")}</p>}
         </details>
         <fieldset disabled={busy}>
-          <legend>{t("Urządzenia i sposób planowania", "Devices and scheduling")}</legend>
-          {!fleet.devices.length && <p>{t("Brak urządzeń.", "No devices.")}</p>}
+          <legend>{t("rollouts.devicesAndScheduling")}</legend>
+          {!fleet.devices.length && <p>{t("common.noDevices")}</p>}
           {ready.map(target)}
           {!!blocked.length && <details open={!ready.length}>
-            <summary>{t("Niedostępne teraz", "Unavailable now")} ({blocked.length})
+            <summary>{t("rollouts.unavailableNow")} ({blocked.length})
               <small> · {[...reasons].map(([reason, count]) => reasons.size > 1 ? `${reason} (${count})` : reason).join(" · ")}</small>
             </summary>
             {blocked.map(target)}
           </details>}
           {!!selected.length && <div className="row">
-            <strong>{t("Kolejność:", "Order:")} {selected.join(" → ")}</strong>
+            <strong>{t("rollouts.order")} {selected.join(" → ")}</strong>
             <button type="button" className="outline" onClick={() => { setSelected([]); setError(""); }}>
-              {t("Wyczyść wybór", "Clear selection")}
+              {t("common.clearSelection")}
             </button>
           </div>}
-          <p>{t(
-            "„Teraz” oznacza start przy najbliższym odpytaniu przez agenta, jeśli pozwala na to konfiguracja urządzenia. Zlecenie wygaśnie przy pierwszym zamknięciu okna lub po 24 godzinach.",
-            "“Now” means the upgrade starts the next time the agent polls, if the device configuration allows it. The rollout expires when the first window closes or after 24 hours, whichever comes first.",
-          )}</p>
+          <p>{t("rollouts.nowMeansTheUpgradeStarts")}</p>
           <button type="button" className="primary" disabled={!selected.length} onClick={() => void submit()}>
-            {t("Aktualizuj teraz", "Upgrade now")}
+            {t("rollouts.upgradeNow")}
           </button>
-          <h3>{t("Zaplanuj centralnie", "Schedule centrally")}</h3>
-          <p>{t(
-            "To jednorazowe zlecenie na wybrany dzień. Okno grupy powtarza się co tydzień, ale tylko ogranicza terminy i niczego nie uruchamia.",
-            "This is a one-time job for the chosen day. A group window repeats weekly, but it only limits when upgrades may run and starts nothing.",
-          )}</p>
+          <h3>{t("rollouts.scheduleCentrally")}</h3>
+          <p>{t("rollouts.thisIsAOneTime")}</p>
           {next && next.starts > now && <button type="button" className="outline" onClick={() => void submit(next)}>
-            {t("Zaplanuj w najbliższym oknie grup:", "Schedule in the next group window:")} {range(next)}
+            {t("rollouts.scheduleInTheNextGroup")} {range(next)}
           </button>}
           <ScheduleForm disabled={!selected.length} submit={period => void submit(period)} />
         </fieldset>
         {error && <p role="alert">{error}</p>}
-        {created && <p role="status">{t("Przyjęto zlecenie", "Rollout accepted")} #{created}.</p>}
+        {created && <p role="status">{t("rollouts.rolloutAccepted")} #{created}.</p>}
       </section>}
       <History key={created} client={client} />
     </div>
@@ -219,9 +198,9 @@ export function Rollouts({ client, fleet }: { client: Client; fleet: Fleet }) {
 
 function History({ client }: { client: Client }) {
   const statuses: Record<string, string> = {
-    pending: t("Oczekuje", "Pending"), running: t("W toku", "In progress"),
-    failed: t("Błąd", "Failed"), success: t("Sukces", "Succeeded"),
-    skipped: t("Pominięto", "Skipped"), expired: t("Okno wygasło", "Window expired"),
+    pending: t("rollouts.pending"), running: t("common.inProgress"),
+    failed: t("rollouts.failed"), success: t("rollouts.succeeded"),
+    skipped: t("rollouts.skipped"), expired: t("rollouts.windowExpired"),
   };
   const [history, setHistory] = useState<RolloutSummary[]>();
   const [selected, setSelected] = useState<number>();
@@ -250,22 +229,22 @@ function History({ client }: { client: Client }) {
   return (
     <section className="box">
       <div className="spread">
-        <h2>{t("Ostatnie aktualizacje", "Recent upgrades")}</h2>
-        <button className="outline" onClick={() => setRefresh(n => n + 1)}>{t("Odśwież historię", "Refresh history")}</button>
+        <h2>{t("rollouts.recentUpgrades")}</h2>
+        <button className="outline" onClick={() => setRefresh(n => n + 1)}>{t("rollouts.refreshHistory")}</button>
       </div>
       {error && <p role="alert">{error}</p>}
-      {!history && !error && <p>{t("Wczytywanie…", "Loading…")}</p>}
-      {history?.length === 0 && <p>{t("Brak zleceń.", "No rollouts.")}</p>}
-      {id && <select aria-label={t("Wybierz aktualizację", "Select an upgrade")} value={id} onChange={e => setSelected(Number(e.target.value))}>
+      {!history && !error && <p>{t("common.loading")}</p>}
+      {history?.length === 0 && <p>{t("rollouts.noRollouts")}</p>}
+      {id && <select aria-label={t("rollouts.selectAnUpgrade")} value={id} onChange={e => setSelected(Number(e.target.value))}>
         {history?.map(row => <option key={row.id} value={row.id}>
-          #{row.id} · {date(row.starts)} · {t("urządzeń:", "devices:")} {row.count} · {row.final ? t("Zakończono", "Completed") : t("Zaplanowano / w toku", "Scheduled / in progress")}
+          #{row.id} · {date(row.starts)} · {t("rollouts.devices")} {row.count} · {row.final ? t("common.completed") : t("rollouts.scheduledInProgress")}
         </option>)}
       </select>}
       {report && report.id === id && <>
-        <h3>#{report.id} · {report.final ? t("Raport końcowy", "Final report") : t("Zaplanowano / w toku", "Scheduled / in progress")}</h3>
+        <h3>#{report.id} · {report.final ? t("rollouts.finalReport") : t("rollouts.scheduledInProgress")}</h3>
         <p>{range(report)}</p>
         <ol className="waves">{report.waves.map(w => <li key={w.wave} className={w.final ? "done" : ""}>
-          <strong>{t("Fala", "Wave")} {w.wave} · {w.final ? t("zakończona", "completed") : t("otwarta", "open")}</strong>
+          <strong>{t("rollouts.waveLabel")} {w.wave} · {w.final ? t("rollouts.completed") : t("rollouts.open")}</strong>
           <ul>{w.devices.map(d => <li key={d.device}>
             <span>{d.device}{d.snapshot != null && <small> · Snapper #{d.snapshot}</small>}</span>
             <span className={`pill ${d.status === "success" ? "mint" : d.status === "failed" ? "danger" : d.status === "expired" ? "amber" : "muted"}`}>{statuses[d.status] ?? d.status}</span>

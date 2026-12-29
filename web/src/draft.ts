@@ -49,13 +49,13 @@ export function draftChanges(before: Profiles, after: Profiles, reports: Device[
     const notes: string[] = [];
     if (old && next) {
       const modes = [old, next].map(d => modeLabels[d.mode ?? "read_only"]);
-      if (modes[0] !== modes[1]) notes.push(`${t("tryb", "mode")}: ${modes[0]} → ${modes[1]}`);
+      if (modes[0] !== modes[1]) notes.push(`${t("draft.mode")}: ${modes[0]} → ${modes[1]}`);
       if (checks(before, old) !== checks(after, next))
-        notes.push(checks(after, next) ? t("kontrola bezpieczeństwa: włączona", "security checks: on") : t("kontrola bezpieczeństwa: wyłączona", "security checks: off"));
+        notes.push(checks(after, next) ? t("draft.securityChecksOn") : t("draft.securityChecksOff"));
       const files = [...new Set([...Object.keys(old.files ?? {}), ...Object.keys(next.files ?? {})])]
         .filter(id => old.files?.[id] !== next.files?.[id]);
-      if (files.length) notes.push(`${t("pliki", "files")}: ${files.join(", ")}`);
-      if (!same(old.local_files, next.local_files)) notes.push(t("lista plików lokalnych", "local file list"));
+      if (files.length) notes.push(`${t("draft.files")}: ${files.join(", ")}`);
+      if (!same(old.local_files, next.local_files)) notes.push(t("draft.localFileList"));
     }
     const missing = new Set((report?.missing ?? []).map(packageKey));
     const waiting = without(will, added).filter(pkg =>
@@ -72,11 +72,11 @@ export function draftChanges(before: Profiles, after: Profiles, reports: Device[
   const groups = [...new Set([...Object.keys(before.groups), ...Object.keys(after.groups)])].sort().flatMap(name => {
     const old = before.groups[name], next = after.groups[name];
     const notes = [];
-    if (!old) notes.push(t("nowa", "new"));
-    else if (!next) notes.push(t("usunięta", "deleted"));
-    else if (!same([...old].sort(), [...next].sort())) notes.push(t("zmieniona lista pakietów", "changed package list"));
-    if (!same(before.maintenance?.[name], after.maintenance?.[name])) notes.push(t("okno serwisowe", "maintenance window"));
-    if (!!before.security_checks?.includes(name) !== !!after.security_checks?.includes(name)) notes.push(t("kontrola bezpieczeństwa", "security checks"));
+    if (!old) notes.push(t("draft.new"));
+    else if (!next) notes.push(t("draft.deleted"));
+    else if (!same([...old].sort(), [...next].sort())) notes.push(t("draft.changedPackageList"));
+    if (!same(before.maintenance?.[name], after.maintenance?.[name])) notes.push(t("draft.maintenanceWindow"));
+    if (!!before.security_checks?.includes(name) !== !!after.security_checks?.includes(name)) notes.push(t("draft.securityChecks"));
     return notes.length ? [{ name, notes }] : [];
   });
   return { devices, groups, mappings: !same(before.mappings, after.mappings) };

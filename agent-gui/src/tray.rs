@@ -65,19 +65,11 @@ impl View {
 /// Menu entries shared by both platforms; `None` is a separator.
 pub fn menu(view: &View) -> [Option<(&'static str, bool, Event)>; 5] {
     [
-        Some((t("Otwórz PackMesh", "Open PackMesh"), true, Event::Open)),
-        Some((
-            t("Synchronizuj teraz", "Sync now"),
-            view.linked,
-            Event::Sync,
-        )),
-        Some((
-            t("Otwórz panel WWW", "Open dashboard"),
-            view.linked,
-            Event::Dashboard,
-        )),
+        Some((t("openPackmesh"), true, Event::Open)),
+        Some((t("syncNow"), view.linked, Event::Sync)),
+        Some((t("openDashboard"), view.linked, Event::Dashboard)),
         None,
-        Some((t("Zakończ", "Quit"), true, Event::Quit)),
+        Some((t("quit"), true, Event::Quit)),
     ]
 }
 
@@ -99,7 +91,7 @@ fn worker(exe: PathBuf, events: Receiver<Event>, show: impl Fn(View)) {
                 if let Ok(s) = &status {
                     show(View {
                         tone: Tone::Unknown,
-                        text: t("Synchronizuję…", "Syncing…").into(),
+                        text: t("syncing").into(),
                         linked: false,
                     });
                     let result = agent::sync(s);
@@ -108,7 +100,7 @@ fn worker(exe: PathBuf, events: Receiver<Event>, show: impl Fn(View)) {
                     show(match result {
                         Ok(()) => View::new(&status),
                         Err(e) => View {
-                            text: format!("{}: {e}", t("Błąd synchronizacji", "Sync failed")),
+                            text: format!("{}: {e}", t("syncFailed")),
                             tone: Tone::Error,
                             ..View::new(&status)
                         },

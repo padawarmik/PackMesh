@@ -10,37 +10,28 @@ export function Notifications({ enabled, client }: { enabled?: boolean; client: 
     setResult(undefined);
     try {
       await client.testNotification();
-      setResult({ ok: true, text: t("Wysłano. Sprawdź telefon.", "Sent. Check your phone.") });
+      setResult({ ok: true, text: t("notifications.sentCheckYourPhone") });
     } catch {
-      setResult({ ok: false, text: t(
-        "Serwer nie mógł wysłać wiadomości. Sprawdź adres, token i uprawnienia do tematu. Szczegóły są w logu serwera.",
-        "The server could not send the message. Check the address, token and topic permissions. The server log has details.",
-      ) });
+      setResult({ ok: false, text: t("notifications.theServerCouldNotSend") });
     } finally {
       setBusy(false);
     }
   }
   return (
     <>
-      <h2 id="title">{t("Powiadomienia (ntfy)", "Notifications (ntfy)")}</h2>
+      <h2 id="title">{t("common.notificationsNtfy")}</h2>
       {enabled
-        ? <p>{t("Włączone. Serwer sprawdza stan co minutę i wysyła wiadomość, gdy coś się zmieni.", "On. The server checks every minute and sends a message when something changes.")}</p>
-        : <p className="amber">{t(
-          "Wyłączone. Ustaw na serwerze PACKMESH_NTFY_URL, a dla chronionego tematu także PACKMESH_NTFY_TOKEN.",
-          "Off. Set PACKMESH_NTFY_URL on the server, and PACKMESH_NTFY_TOKEN for a protected topic.",
-        )}</p>}
+        ? <p>{t("notifications.onTheServerChecksEvery")}</p>
+        : <p className="amber">{t("notifications.offSetPackmeshNtfyUrl")}</p>}
       <ul>
-        <li>{t("Urządzenie z grupy server milczy od godziny. Inne mogą być wyłączone.", "A device in the server group is silent for an hour. Others may be off.")}</li>
-        <li>{t("Ten sam problem agenta wystąpił co najmniej dwa razy.", "The same agent problem occurred at least twice.")}</li>
-        <li>{t("Pojawiła się krytyczna luka (Arch, Windows, a na Ubuntu gdy jest poprawka).", "There is a new critical vulnerability (Arch, Windows, and Ubuntu once it has a fix).")}</li>
-        <li>{t("Aktualizacja agentów stanęła na pierwszym urządzeniu.", "Agent updates stopped at the first device.")}</li>
-        <li>{t("Zlecona aktualizacja systemu się nie udała.", "A scheduled system upgrade failed.")}</li>
+        <li>{t("notifications.aDeviceInTheServer")}</li>
+        <li>{t("notifications.theSameAgentProblemOccurred")}</li>
+        <li>{t("notifications.thereIsANewCritical")}</li>
+        <li>{t("notifications.agentUpdatesStoppedAtThe")}</li>
+        <li>{t("notifications.aScheduledSystemUpgradeFailed")}</li>
       </ul>
-      <p>{t(
-        "Wiadomości są po angielsku. Zawierają nazwę urządzenia i krótki opis, bez wyniku instalatora.",
-        "Messages contain the device name and a short description, without installer output.",
-      )}</p>
-      {enabled && <button className="primary" disabled={busy} onClick={() => void test()}>{t("Wyślij test", "Send a test")}</button>}
+      <p>{t("notifications.messagesContainTheDeviceName")}</p>
+      {enabled && <button className="primary" disabled={busy} onClick={() => void test()}>{t("notifications.sendATest")}</button>}
       {result && <p role={result.ok ? "status" : "alert"}>{result.text}</p>}
     </>
   );

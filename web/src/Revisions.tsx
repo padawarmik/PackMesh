@@ -17,26 +17,25 @@ export function Revisions({ revision, history, busy, open }: {
 }) {
   return (
     <section className="box">
-      <div className="boxhead"><h2>{t("Rewizje profili", "Profile revisions")}</h2></div>
-      {revision === 0 && <p className="empty">{t("Brak opublikowanych rewizji.", "No published revisions.")}</p>}
+      <div className="boxhead"><h2>{t("revisions.profileRevisions")}</h2></div>
+      {revision === 0 && <p className="empty">{t("revisions.noPublishedRevisions")}</p>}
       {revision > 0 && revisionRows([revision, ...history]).map(({ id, skipped }) => (
         <Fragment key={id}>
           <div className="row group">
-            <strong className="grow">{t("Rewizja #", "Revision #")}{id}</strong>
-            {id === revision && <span className="pill mint">{t("Aktualna", "Current")}</span>}
-            <button disabled={busy} onClick={() => open(id)}>{t("Zobacz #", "View #")}{id}</button>
+            <strong className="grow">{t("common.revision")}{id}</strong>
+            {id === revision && <span className="pill mint">{t("revisions.current")}</span>}
+            <button disabled={busy} onClick={() => open(id)}>{t("revisions.view")}{id}</button>
           </div>
           {skipped && (
             <p className="group">
               {skipped[0] === skipped[1] ? `#${skipped[0]}` : `#${skipped[0]}–#${skipped[1]}`}:{" "}
-              {t("brak takich rewizji w bazie. Baza może pominąć numery, na przykład po awaryjnym restarcie.",
-                "no such revisions in the database. It can skip numbers, for example after a crash.")}
+              {t("revisions.noSuchRevisionsInThe")}
             </p>
           )}
         </Fragment>
       ))}
       {history.length >= LIMIT && (
-        <p className="group">{t(`Lista pokazuje ${LIMIT} najnowszych rewizji.`, `The list shows the latest ${LIMIT} revisions.`)}</p>
+        <p className="group">{t("revisions.theListShowsTheLatest", { count: LIMIT })}</p>
       )}
     </section>
   );
