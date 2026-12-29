@@ -439,7 +439,7 @@ section > .operation ~ .link { margin: 12px 20px; }
   .operation time { grid-column: 2 / -1; }
   .installed-row { padding-inline: 10px; }
 }
-@media (max-width: 360px) {
+@media (max-width: 480px) {
   .side .brand span { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
