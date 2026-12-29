@@ -62,7 +62,7 @@
   "agentStatus.turnOnSecurityChecksIn": "Activez les contrôles de sécurité dans les paramètres de l’appareil ou de son groupe.",
   "agentStatus.updateCountUnavailableCheckCheckupdates": "Nombre de mises à jour indisponible. Vérifiez checkupdates.",
   "agentStatus.updateIssue": "Problème de mise à jour",
-  "agentStatus.updateTheAgentTo0": "Mettez l’agent à jour vers la version 0.13.1 pour activer les contrôles de sécurité depuis le tableau de bord. Sur l’appareil, utilisez l’option [3] (état des mises à jour) dans packmesh-agent.",
+  "agentStatus.updateTheAgentTo0": "Mettez l’agent à jour vers la version 0.13.1 pour activer les contrôles de sécurité depuis le tableau de bord. Sur l’appareil, utilisez l’option [3] (mises à jour) dans packmesh-agent.",
   "agentStatus.vendorPatchesFromLocalData": "Correctifs de l’éditeur issus des données locales uniquement, pas un audit CVE complet.",
   "agentStatus.withoutADesktopPackmeshAgent": "Sans environnement de bureau : packmesh-agent configure health panel",
   "api.accessDenied": "Accès refusé.",

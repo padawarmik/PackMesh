@@ -3,14 +3,12 @@ use std::{collections::BTreeMap, sync::OnceLock};
 
 type Texts = BTreeMap<String, String>;
 
-/// `pl-fun` is never detected, only chosen with `PACKMESH_LANG`.
-const LOCALES: [(&str, &str); 6] = [
+const LOCALES: [(&str, &str); 5] = [
     ("en", include_str!("../locales/en.json")),
     ("pl", include_str!("../locales/pl.json")),
     ("de", include_str!("../locales/de.json")),
     ("it", include_str!("../locales/it.json")),
     ("fr", include_str!("../locales/fr.json")),
-    ("pl-fun", include_str!("../locales/pl-fun.json")),
 ];
 
 fn system() -> String {
@@ -66,7 +64,6 @@ mod tests {
         for (name, id) in [
             ("de_AT.UTF-8", "de"),
             ("pl", "pl"),
-            ("pl-fun", "pl-fun"),
             ("C.UTF-8", "en"),
             ("es_ES", "en"),
             ("", "en"),

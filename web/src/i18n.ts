@@ -3,7 +3,6 @@ import en from "./locales/en.json" with { type: "json" };
 import de from "./locales/de.json" with { type: "json" };
 import it from "./locales/it.json" with { type: "json" };
 import fr from "./locales/fr.json" with { type: "json" };
-import plFun from "./locales/pl-fun.json" with { type: "json" };
 
 export type Key = keyof typeof pl;
 type Entry = { name: string; locale: string; texts: Record<Key, string> };
@@ -14,7 +13,6 @@ export const languages = {
   de: { name: "Deutsch", locale: "de-DE", texts: de },
   it: { name: "Italiano", locale: "it-IT", texts: it },
   fr: { name: "Français", locale: "fr-FR", texts: fr },
-  "pl-fun": { name: "Polski (na luzie)", locale: "pl-PL", texts: plFun },
 } satisfies Record<string, Entry>;
 export type Language = keyof typeof languages;
 

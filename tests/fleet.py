@@ -459,7 +459,7 @@ print('enabled' if sys.argv[2] == 'is-enabled' else 'active')
 ''')
         ctl.chmod(0o700)
         master, slave = pty.openpty()
-        with subprocess.Popen([agent], env=env, stdin=slave, stdout=slave, stderr=slave) as ui:
+        with subprocess.Popen([agent], env={**env, 'PACKMESH_LANG': 'pl'}, stdin=slave, stdout=slave, stderr=slave) as ui:
             os.close(slave)
             def screen():
                 output = b''

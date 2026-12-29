@@ -62,7 +62,7 @@
   "agentStatus.turnOnSecurityChecksIn": "Attiva i controlli di sicurezza nelle impostazioni del dispositivo o del suo gruppo.",
   "agentStatus.updateCountUnavailableCheckCheckupdates": "Numero di aggiornamenti non disponibile. Controlla checkupdates.",
   "agentStatus.updateIssue": "Problema di aggiornamento",
-  "agentStatus.updateTheAgentTo0": "Aggiorna l’agente alla versione 0.13.1 per attivare i controlli di sicurezza dalla dashboard. Sul dispositivo, usa packmesh-agent: [3] Stato degli aggiornamenti.",
+  "agentStatus.updateTheAgentTo0": "Aggiorna l’agente alla versione 0.13.1 per attivare i controlli di sicurezza dalla dashboard. Sul dispositivo, usa packmesh-agent: [3] Stato aggiornamenti.",
   "agentStatus.vendorPatchesFromLocalData": "Solo patch del fornitore ricavate dai dati locali, non un audit CVE completo.",
   "agentStatus.withoutADesktopPackmeshAgent": "Senza desktop: packmesh-agent configure health panel",
   "api.accessDenied": "Accesso negato.",

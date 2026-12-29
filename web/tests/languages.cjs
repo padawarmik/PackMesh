@@ -42,7 +42,7 @@ const path = require("node:path");
 
     const picker = page.locator("select.language");
     const options = await picker.locator("option").evaluateAll(list => list.map(o => o.value));
-    assert.deepEqual(options, ["pl", "en", "de", "it", "fr", "pl-fun"]);
+    assert.deepEqual(options, ["pl", "en", "de", "it", "fr"]);
     const menus = new Set();
     for (const id of options) {
       await picker.selectOption(id);
