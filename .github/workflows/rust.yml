@@ -47,6 +47,13 @@ jobs:
             test -s /app/web/index.html
             command -v packmesh-server
           '
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.77.0
+      - name: Scan dependencies with Trivy
+        run: trivy fs --scanners vuln --include-dev-deps --no-progress --exit-code 0 .
+      - name: Scan the server image with Trivy
+        run: trivy image --image-src docker --scanners vuln --no-progress --exit-code 0 packmesh:ci
   dashboard:
     runs-on: ubuntu-latest
     timeout-minutes: 10
