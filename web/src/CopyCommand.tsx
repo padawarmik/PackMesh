@@ -15,14 +15,11 @@ export function CopyCommand({ command, label }: { command: string; label: string
     <>
       <code className="apply-command">{command}</code>
       <button className="outline" onClick={copy}>
-        {copied ? t("Skopiowano", "Copied") : label}
+        {copied ? t("copyCommand.copied") : label}
       </button>
       {copied === false && (
         <p role="status">
-          {t(
-            "Zaznacz i skopiuj polecenie ręcznie.",
-            "Select and copy the command manually.",
-          )}
+          {t("copyCommand.selectAndCopyTheCommand")}
         </p>
       )}
     </>

@@ -6,6 +6,8 @@ mod files;
 mod flatpak;
 #[path = "agent/health.rs"]
 mod health;
+#[path = "agent/i18n.rs"]
+mod i18n;
 #[path = "agent/installer.rs"]
 mod installer;
 #[path = "agent/inventory.rs"]

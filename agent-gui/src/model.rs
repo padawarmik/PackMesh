@@ -62,59 +62,24 @@ pub fn issues(s: &Status) -> Vec<Issue> {
         let pair = s.configurable.then_some(Fix::Pair);
         let (title, detail, fix) = match problem {
             "unconfigured" | "unpaired" => (
-                t("Sparuj urządzenie", "Pair this device"),
+                t("pairThisDevice"),
                 if windows {
-                    t(
-                        "Wygeneruj kod w panelu i uruchom install.ps1 w zwykłym terminalu.",
-                        "Generate a code in the dashboard and run install.ps1 in a regular terminal.",
-                    )
+                    t("generateACodeInThe")
                 } else {
-                    t(
-                        "Wygeneruj kod w panelu, na stronie urządzenia, i wpisz go poniżej.",
-                        "Generate a code on the device page in the dashboard and enter it below.",
-                    )
+                    t("generateACodeOnThe")
                 },
                 pair,
             ),
             "denied" => (
-                t(
-                    "Serwer odrzucił urządzenie",
-                    "The server rejected this device",
-                ),
-                t(
-                    "Parowanie wygasło lub zostało cofnięte. Potrzebny jest nowy kod.",
-                    "Pairing expired or was revoked. A new code is needed.",
-                ),
+                t("theServerRejectedThisDevice"),
+                t("pairingExpiredOrWasRevoked"),
                 pair,
             ),
-            "not_found" => (
-                t(
-                    "Nie ma tego urządzenia w panelu",
-                    "Device not found in the dashboard",
-                ),
-                t(
-                    "Dodaj je w panelu albo sprawdź identyfikator.",
-                    "Add it in the dashboard or check its ID.",
-                ),
-                None,
-            ),
-            "timeout" | "network" => (
-                t("Brak połączenia z serwerem", "Cannot reach the server"),
-                t(
-                    "Sprawdź sieć, VPN i adres serwera.",
-                    "Check the network, VPN and server address.",
-                ),
-                None,
-            ),
+            "not_found" => (t("deviceNotFoundInThe"), t("addItInTheDashboard"), None),
+            "timeout" | "network" => (t("cannotReachTheServer"), t("checkTheNetworkVpnAnd"), None),
             _ => (
-                t(
-                    "Serwer odpowiada nieprawidłowo",
-                    "Unexpected server response",
-                ),
-                t(
-                    "Sprawdź stan serwera PackMesh.",
-                    "Check the PackMesh server.",
-                ),
+                t("unexpectedServerResponse"),
+                t("checkThePackmeshServer"),
                 None,
             ),
         };
@@ -126,20 +91,11 @@ pub fn issues(s: &Status) -> Vec<Issue> {
     if !s.polling {
         add(
             Tone::Error,
-            t(
-                "Automatyczna synchronizacja jest wyłączona",
-                "Background sync is off",
-            ),
+            t("backgroundSyncIsOff"),
             if windows {
-                t(
-                    "Włącz zadanie PackMeshPoll w Harmonogramie zadań.",
-                    "Enable the PackMeshPoll task in Task Scheduler.",
-                )
+                t("enableThePackmeshpollTaskIn")
             } else {
-                t(
-                    "Urządzenie nie wysyła raportów ani nie odbiera zmian.",
-                    "The device sends no reports and receives no changes.",
-                )
+                t("theDeviceSendsNoReports")
             },
             None,
             s.configurable.then_some(Fix::Set("timer")),
@@ -149,17 +105,11 @@ pub fn issues(s: &Status) -> Vec<Issue> {
     if s.last_run_ok == Some(false) && s.problem.is_none() {
         add(
             Tone::Warning,
-            t(
-                "Ostatnia synchronizacja nie powiodła się",
-                "The last sync failed",
-            ),
+            t("theLastSyncFailed"),
             if windows {
-                t(
-                    "Sprawdź historię zadania PackMeshPoll i historię w panelu.",
-                    "Check the PackMeshPoll task history and the dashboard history.",
-                )
+                t("checkThePackmeshpollTaskHistory")
             } else {
-                t("Sprawdź dziennik usługi:", "Check the service log:")
+                t("checkTheServiceLog")
             },
             (!windows).then(|| "journalctl --user -u packmesh-agent.service -n 30".into()),
             None,
@@ -168,25 +118,16 @@ pub fn issues(s: &Status) -> Vec<Issue> {
     if !s.report_system {
         add(
             Tone::Warning,
-            t("Raport systemu jest wyłączony", "System report is off"),
-            t(
-                "Panel nie widzi systemu, kernela ani stanu bezpieczeństwa.",
-                "The dashboard cannot see the OS, kernel or security state.",
-            ),
+            t("systemReportIsOff"),
+            t("theDashboardCannotSeeThe"),
             None,
             s.configurable.then_some(Fix::Set("system")),
         );
     } else if !s.report_health {
         add(
             Tone::Warning,
-            t(
-                "Kontrola bezpieczeństwa jest wyłączona",
-                "Security checks are off",
-            ),
-            t(
-                "Włącz ją, aby panel pokazywał aktualizacje i podatności. Na Arch korzysta z sieci.",
-                "Turn them on to see updates and vulnerabilities in the dashboard. Uses the network on Arch.",
-            ),
+            t("securityChecksAreOff"),
+            t("turnThemOnToSee"),
             None,
             s.configurable.then_some(Fix::Set("health")),
         );
@@ -200,11 +141,8 @@ pub fn issues(s: &Status) -> Vec<Issue> {
         };
         add(
             Tone::Warning,
-            t(
-                "Brakuje narzędzi do kontroli",
-                "Security check tools are missing",
-            ),
-            t("Zainstaluj je w terminalu:", "Install them in a terminal:"),
+            t("securityCheckToolsAreMissing"),
+            t("installThemInATerminal"),
             Some(format!("{install} {}", s.missing_tools.join(" "))),
             None,
         );
@@ -220,10 +158,10 @@ pub fn tone(status: Option<&Status>) -> Tone {
 
 pub fn summary(tone: Tone) -> &'static str {
     match tone {
-        Tone::Ok => t("Wszystko działa", "Everything works"),
-        Tone::Unknown => t("Sprawdzam…", "Checking…"),
-        Tone::Warning => t("Wymaga konfiguracji", "Needs configuration"),
-        Tone::Error => t("Wymaga uwagi", "Needs attention"),
+        Tone::Ok => t("everythingWorks"),
+        Tone::Unknown => t("checking"),
+        Tone::Warning => t("needsConfiguration"),
+        Tone::Error => t("needsAttention"),
     }
 }
 
@@ -236,10 +174,10 @@ pub fn dashboard(s: &Status) -> Option<String> {
 pub fn ago(now: u64, then: u64) -> String {
     let secs = now.saturating_sub(then);
     match secs {
-        0..60 => t("przed chwilą", "just now").into(),
-        60..3600 => format!("{} min {}", secs / 60, t("temu", "ago")),
-        3600..86400 => format!("{} {}", secs / 3600, t("godz. temu", "h ago")),
-        _ => format!("{} {}", secs / 86400, t("dni temu", "days ago")),
+        0..60 => t("justNow").into(),
+        60..3600 => t("minutesAgo").replace("{n}", &(secs / 60).to_string()),
+        3600..86400 => t("hoursAgo").replace("{n}", &(secs / 3600).to_string()),
+        _ => t("daysAgo").replace("{n}", &(secs / 86400).to_string()),
     }
 }
 

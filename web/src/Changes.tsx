@@ -27,18 +27,15 @@ export function Changes({ name, seen, load }: Props) {
   }, [name, seen, load, cursor]);
   return (
     <section>
-      <p>{t(
-        "Różnice między kolejnymi raportami, także po zmianach wykonanych poza PackMesh. Data to czas raportu, nie samej instalacji.",
-        "Differences between consecutive reports, including changes made outside PackMesh. Dates show when a change was reported, not when it was made.",
-      )}</p>
+      <p>{t("changes.differencesBetweenConsecutiveReportsIncluding")}</p>
       {error && <p role="alert">{error}</p>}
-      {!rows && !error && <p role="status">{t("Wczytywanie…", "Loading…")}</p>}
-      {rows?.length === 0 && <p>{t("Brak zarejestrowanych zmian.", "No changes recorded.")}</p>}
+      {!rows && !error && <p role="status">{t("common.loading")}</p>}
+      {rows?.length === 0 && <p>{t("changes.noChangesRecorded")}</p>}
       {rows?.map(row => (
         <div className="group change" key={row.id}>
           <strong>
-            {row.old === null ? t("Zainstalowano", "Installed")
-              : row.new === null ? t("Usunięto", "Removed") : t("Zmieniono wersję", "Version changed")}
+            {row.old === null ? t("changes.installed")
+              : row.new === null ? t("changes.removed") : t("changes.versionChanged")}
           </strong>{" "}
           <code>{row.name}</code>
           <div>{[row.old, row.new].filter(v => v !== null).map(v => v || "—").join(" → ")}</div>
@@ -46,7 +43,7 @@ export function Changes({ name, seen, load }: Props) {
         </div>
       ))}
       {more && rows && (
-        <button className="link" onClick={() => setCursor({ before: rows.at(-1)!.id })}>{t("Pokaż starsze", "Show older")}</button>
+        <button className="link" onClick={() => setCursor({ before: rows.at(-1)!.id })}>{t("common.showOlder")}</button>
       )}
     </section>
   );

@@ -42,27 +42,27 @@ function fresh(d: Device, revision: number) {
   return current(d, revision) && d.connection !== "offline";
 }
 export function status(d: Device, rev: number) {
-  if (!d.paired) return t("Niesparowane", "Unpaired");
-  if (d.revision === null) return t("Brak raportu", "No report");
-  if (d.connection === "offline") return t("Brak aktualnych danych", "No current data");
-  if (!current(d, rev)) return t("Nieaktualny raport", "Outdated report");
-  return d.missing.length ? t("Braki", "Missing packages") : t("Bez braków", "No missing packages");
+  if (!d.paired) return t("devices.unpaired");
+  if (d.revision === null) return t("devices.noReport");
+  if (d.connection === "offline") return t("devices.noCurrentData");
+  if (!current(d, rev)) return t("devices.outdatedReport");
+  return d.missing.length ? t("devices.missingPackages") : t("devices.noMissingPackages");
 }
 const short = (seconds: number) =>
   new Date(seconds * 1000).toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" });
 export function seen(d: Device) {
-  return d.last_seen === null ? t("Nigdy", "Never") : short(d.last_seen);
+  return d.last_seen === null ? t("devices.never") : short(d.last_seen);
 }
 function relative(d: Device) {
-  return d.last_seen === null ? t("Brak kontaktu", "No contact") : ago(d.last_seen);
+  return d.last_seen === null ? t("common.noContact") : ago(d.last_seen);
 }
 export function ago(seconds: number) {
   const minutes = Math.floor((Date.now() / 1000 - seconds) / 60);
   if (minutes < 0 || minutes >= 1440) return short(seconds);
-  if (!minutes) return t("Przed chwilą", "Just now");
+  if (!minutes) return t("devices.justNow");
   return minutes < 60
-    ? t(`${minutes} min temu`, `${minutes} min ago`)
-    : t(`${Math.floor(minutes / 60)} godz. temu`, `${Math.floor(minutes / 60)} hr ago`);
+    ? t("devices.minAgo", { count: minutes })
+    : t("devices.hrAgo", { count: Math.floor(minutes / 60) });
 }
 export function DeviceIcon({ device }: { device: Device }) {
   const Icon =
@@ -77,15 +77,15 @@ export function tone(d: Device, revision: number) {
   return !fresh(d, revision) ? "muted" : d.missing.length ? "amber" : "mint";
 }
 function source(d: Device) {
-  return d.projected ? t("Według ostatniego spisu", "Based on the last inventory") : t("Raport", "Report");
+  return d.projected ? t("devices.basedOnTheLastInventory") : t("devices.report");
 }
 function Groups({ groups }: { groups: string[] }) {
   return (
-    <span className="tags" aria-label={t("Przypisane grupy", "Assigned groups")}>
+    <span className="tags" aria-label={t("common.assignedGroups")}>
       {groups.length ? (
         groups.map((g) => <span key={g}>{g}</span>)
       ) : (
-        <small>{t("Bez grup", "No groups")}</small>
+        <small>{t("devices.noGroups")}</small>
       )}
     </span>
   );
@@ -101,22 +101,21 @@ function ToolCheck({ device, mode, load, settings }: {
     load(device.name).then(data => { if (active) setReport(data); }, () => { if (active) setReport(null); });
     return () => { active = false; };
   }, [device.name, load]);
-  if (report === undefined) return <div>{t("Sprawdzam spis…", "Checking inventory…")}</div>;
+  if (report === undefined) return <div>{t("devices.checkingInventory")}</div>;
   const missing = report && missingTools(device, report);
-  if (!missing) return <div>{t("Nie udało się potwierdzić pakietów w spisie.", "Could not verify packages in inventory.")}</div>;
+  if (!missing) return <div>{t("devices.couldNotVerifyPackagesIn")}</div>;
   if (!missing.length) return null;
   const names = missing.join(" ");
   return (
     <div>
-      {t("W spisie brakuje pakietów do kontroli", "Check packages missing from inventory")}: <code>{missing.join(", ")}</code>.{" "}
+      {t("devices.checkPackagesMissingFromInventory")}: <code>{missing.join(", ")}</code>.{" "}
       {mode === "auto"
-        ? t("Dodaj je do profilu w ustawieniach, a agent je zainstaluje.", "Add them to the profile in the settings and the agent will install them.")
+        ? t("devices.addThemToTheProfile")
         : <>
-          {t(`Tryb „${modeLabels[mode]}” nie pozwala panelowi ich zainstalować. Uruchom na urządzeniu:`,
-            `The dashboard cannot install them in “${modeLabels[mode]}” mode. Run on the device:`)}
+          {t("devices.theDashboardCannotInstallThem", { mode: modeLabels[mode] })}
           <code className="apply-command">{isApt(device.platform) ? `sudo apt install ${names}` : `sudo pacman -S --needed ${names}`}</code>
         </>}
-      {settings && <button className="link" onClick={settings}>{t("Otwórz ustawienia", "Open settings")}</button>}
+      {settings && <button className="link" onClick={settings}>{t("devices.openSettings")}</button>}
     </div>
   );
 }
@@ -145,61 +144,58 @@ export function DeviceSummary({
   return (
     <div className="device-summary">
       <section className="box pad agent-status">
-        <h2>{t("Stan agenta", "Agent status")} <span className={`pill ${agent.tone}`}>{agent.label}</span></h2>
+        <h2>{t("common.agentStatus")} <span className={`pill ${agent.tone}`}>{agent.label}</span></h2>
         {agent.notes.map(note => <p key={note}>{note}</p>)}
         {agent.checkTools && <ToolCheck key={`${d.name}:${d.last_seen}`} device={d} mode={profile.mode ?? "read_only"} load={load} settings={settings} />}
         {awaitingMode
-          ? <p>{t("Agent potwierdzi tryb w następnym raporcie, zwykle w ciągu 15 minut. Pierwszy raport po instalacji go nie zawiera.",
-            "The agent confirms the mode in its next report, usually within 15 minutes. The first report after installation does not include it.")}</p>
+          ? <p>{t("devices.theAgentConfirmsTheMode")}</p>
           : d.paired && !d.reported_mode && d.last_seen !== null && !d.agent_version && <p className="amber">{legacyWarning()}</p>}
         <p className={d.update_status === "blocked" || d.update_status === "failed" ? "amber" : ""}>{agentReport(d)}</p>
         {!!d.problems && fleet.admin && (
           <p className="amber">
-            {t(`Problemy przy ostatniej synchronizacji: ${d.problems}.`, `Problems during the last sync: ${d.problems}.`)}{" "}
-            <a href={`#device/${encodeURIComponent(d.name)}/problems`}>{t("Zobacz szczegóły", "View details")}</a>
+            {t("devices.problemsDuringTheLastSync", { count: d.problems })}{" "}
+            <a href={`#device/${encodeURIComponent(d.name)}/problems`}>{t("devices.viewDetails")}</a>
           </p>
         )}
         {outdated && <p className="amber">{outdated}</p>}
         <dl>
-          <div><dt>{t("Ostatni raport", "Last report")}</dt><dd>{d.revision === null ? t("Brak raportu", "No report") : t(`Rewizja #${d.revision}`, `Revision #${d.revision}`)}</dd></div>
-          <div><dt>{t("Tryb w profilu", "Profile mode")}</dt><dd>{modeLabels[profile.mode ?? "read_only"]}</dd></div>
-          <div><dt>{t("Tryb zgłoszony", "Reported mode")}</dt><dd>{d.reported_mode ? modeLabels[d.reported_mode] : awaitingMode ? t("Oczekuje na raport", "Awaiting report") : t("Brak potwierdzenia", "Not confirmed")}</dd></div>
+          <div><dt>{t("devices.lastReport")}</dt><dd>{d.revision === null ? t("devices.noReport") : t("devices.revision", { revision: d.revision })}</dd></div>
+          <div><dt>{t("devices.profileMode")}</dt><dd>{modeLabels[profile.mode ?? "read_only"]}</dd></div>
+          <div><dt>{t("devices.reportedMode")}</dt><dd>{d.reported_mode ? modeLabels[d.reported_mode] : awaitingMode ? t("devices.awaitingReport") : t("devices.notConfirmed")}</dd></div>
         </dl>
-        {d.paired && <a href="#security">{t("Zobacz raporty bezpieczeństwa", "View security reports")} <ArrowRight /></a>}
+        {d.paired && <a href="#security">{t("devices.viewSecurityReports")} <ArrowRight /></a>}
       </section>
       <section className="box pad">
-        <h2>{t("Pakiety", "Packages")} {empty && fresh(d, fleet.revision)
-          ? <span className="pill muted">{t("Pusty profil", "Empty profile")}</span>
+        <h2>{t("common.packages")} {empty && fresh(d, fleet.revision)
+          ? <span className="pill muted">{t("devices.emptyProfile")}</span>
           : <span className={`pill ${tone(d, fleet.revision)}`}>{status(d, fleet.revision)}</span>}</h2>
         {(isApt(d.platform) || d.platform === "windows") && <p>{upgradeLabel(d.platform)}</p>}
         {empty && (
           <p>
-            {t("Profil nie zawiera pakietów dla tego systemu. Przypisz grupę lub dodaj pakiety.",
-              "The profile has no packages for this system. Assign a group or add packages.")}{" "}
-            {settings && <button className="link" onClick={settings}>{t("Uzupełnij profil", "Set up the profile")}</button>}
+            {t("devices.theProfileHasNoPackages")}{" "}
+            {settings && <button className="link" onClick={settings}>{t("devices.setUpTheProfile")}</button>}
           </p>
         )}
         {d.projected && (
           <p>
-            {t(`Według ostatniego spisu · profil #${fleet.revision} bez potwierdzenia agenta`,
-              `Based on the last inventory · profile #${fleet.revision} not confirmed by the agent`)}
+            {t("devices.basedOnTheLastInventoryUnconfirmed", { revision: fleet.revision })}
           </p>
         )}
         {!!d.missing.length && (
           <>
             <p>{!fresh(d, fleet.revision)
-              ? t("Braki w starym raporcie", "Missing in the previous report")
-              : t("Brakujące", "Missing")}:</p>
+              ? t("devices.missingInThePreviousReport")
+              : t("devices.missing")}:</p>
             <div className="chips">{d.missing.map(pkg => <code key={pkg} className="amber">{pkg}</code>)}</div>
           </>
         )}
         {!!d.unmanaged && (
-          <p>{t("Zainstalowane jawnie poza profilem", "Explicitly installed outside the profile")}: {d.unmanaged}</p>
+          <p>{t("devices.explicitlyInstalledOutsideTheProfile")}: {d.unmanaged}</p>
         )}
         {!!blocked.length && (
           <p className="amber">
-            {t("Komputer nie zainstaluje:", "This computer will not install:")} <code>{blocked.join(", ")}</code>.{" "}
-            {t("Od wersji 0.17.0 agent nie wymaga osobnej zgody na komputerze.", "From version 0.17.0 the agent needs no separate permission on the computer.")}
+            {t("devices.thisComputerWillNotInstall")} <code>{blocked.join(", ")}</code>.{" "}
+            {t("devices.fromVersion0170")}
           </p>
         )}
         {d.flatpak_status && <p className="amber">{flatpakStatus[d.flatpak_status]}</p>}
@@ -207,20 +203,20 @@ export function DeviceSummary({
       </section>
       {system && (
         <section className="box pad">
-          <h2>{t("System i pakiety", "System and packages")} {reboot && <span className="pill amber">{t("Wymagany restart", "Restart required")}</span>}</h2>
+          <h2>{t("devices.systemAndPackages")} {reboot && <span className="pill amber">{t("devices.restartRequired")}</span>}</h2>
           <dl>
             <div><dt>System</dt><dd>{system.os}</dd></div>
             <div><dt>Kernel</dt><dd>{system.kernel}</dd></div>
-            {reboot && <div><dt>{t("Zainstalowany kernel", "Installed kernel")}</dt><dd>{system.installed_kernel}</dd></div>}
-            <div><dt>{t("Zainstalowane", "Installed")}</dt><dd>{system.packages ?? "—"}</dd></div>
-            <div><dt>{t("Aktualizacje", "Updates")}{isApt(d.platform) && " APT"}</dt><dd>{system.pending_updates
+            {reboot && <div><dt>{t("devices.installedKernel")}</dt><dd>{system.installed_kernel}</dd></div>}
+            <div><dt>{t("devices.installed")}</dt><dd>{system.packages ?? "—"}</dd></div>
+            <div><dt>{t("common.updates")}{isApt(d.platform) && " APT"}</dt><dd>{system.pending_updates
               ? <a href={`#device/${encodeURIComponent(d.name)}/updates`}>{system.pending_updates}</a>
               : system.pending_updates ?? "—"}</dd></div>
             {vendorPatches(d) && (
-              <div><dt>{t("Poprawki bezpieczeństwa", "Security patches")}</dt><dd>{system.security?.status === "partial" ? system.security.patches.length : "—"}</dd></div>
+              <div><dt>{t("devices.securityPatches")}</dt><dd>{system.security?.status === "partial" ? system.security.patches.length : "—"}</dd></div>
             )}
             {d.platform !== "windows" && (
-              <div><dt>{t("Pakiety z podatnościami", "Vulnerable packages")}</dt><dd>{system.vulnerable_packages ?? "—"}</dd></div>
+              <div><dt>{t("devices.vulnerablePackages")}</dt><dd>{system.vulnerable_packages ?? "—"}</dd></div>
             )}
           </dl>
         </section>
@@ -238,8 +234,8 @@ function risks(d: Device) {
 /** Vendors report patches, Arch reports packages. Neither is a number of CVEs. */
 function riskLabel(d: Device, count: number) {
   return vendorPatches(d)
-    ? t(`Poprawki bezpieczeństwa: ${count}`, `Security patches: ${count}`)
-    : t(`Podatne pakiety: ${count}`, `Vulnerable packages: ${count}`);
+    ? t("devices.securityPatchesCount", { count })
+    : t("devices.vulnerablePackagesCount", { count });
 }
 /** What needs action on a device, most serious first, with a link to where it is handled. */
 export function issues(d: Device, revision: number) {
@@ -255,9 +251,9 @@ export function issues(d: Device, revision: number) {
       href: !offline && d.system?.security?.status === "disabled" ? `${href}/settings` : href });
   }
   if (d.problems)
-    found.push({ text: t(`Problemy agenta: ${d.problems}`, `Agent problems: ${d.problems}`), tone: "amber", href: `${href}/problems` });
+    found.push({ text: t("devices.agentProblems", { count: d.problems }), tone: "amber", href: `${href}/problems` });
   if (fresh(d, revision) && d.missing.length)
-    found.push({ text: t(`Brakujące pakiety: ${d.missing.length}`, `Missing packages: ${d.missing.length}`), tone: "amber", href });
+    found.push({ text: t("devices.missingPackagesCount", { count: d.missing.length }), tone: "amber", href });
   else if (agent.tone === "mint" && tone(d, revision) !== "mint")
     found.push({ text: status(d, revision), tone: "muted", href });
   return found;
@@ -276,9 +272,9 @@ export function Attention({ fleet, showAll }: { fleet: Fleet; showAll: () => voi
   return (
     <section className="box attention">
       <div className="boxhead">
-        <h2>{t("Do zrobienia", "Needs action")}</h2>
+        <h2>{t("devices.needsAction")}</h2>
         {list.length > limit && (
-          <button className="link" onClick={showAll}>{t("Pokaż wszystkie", "Show all")} ({list.length})</button>
+          <button className="link" onClick={showAll}>{t("devices.showAll")} ({list.length})</button>
         )}
       </div>
       <ul>
@@ -336,7 +332,7 @@ export function Card({
             {d.system?.os || (vendorPatches(d) ? upgradeLabel(d.platform) : "—")}
             {d.agent_version && ` · v${d.agent_version.replace(/^v/, "")}`}
             {outdatedAgent(d.agent_version, fleet.server_version) && (
-              <span className="amber"> · {t("stary agent", "outdated agent")}</span>
+              <span className="amber"> · {t("devices.outdatedAgent")}</span>
             )}
           </small>
         </span>
@@ -354,13 +350,13 @@ export function Card({
           <Badge />
           {known
             ? missing
-              ? t(`Brakujące: ${missing} z ${wanted.size}`, `Missing: ${missing} of ${wanted.size}`)
+              ? t("devices.missingOf", { count: missing, total: wanted.size })
               : wanted.size
-                ? t(`Bez braków · ${wanted.size}/${wanted.size}`, `No missing packages · ${wanted.size}/${wanted.size}`)
-                : t("Pusty profil", "Empty profile")
+                ? t("devices.noMissingPackagesCount", { total: wanted.size })
+                : t("devices.emptyProfile")
             : status(d, revision)}
         </span>
-        {!wanted.size && <small>{t("Przypisz grupę lub pakiety", "Assign a group or packages")}</small>}
+        {!wanted.size && <small>{t("devices.assignAGroupOrPackages")}</small>}
         {known && !!wanted.size && (
           <progress className={tone(d, revision)} aria-hidden="true" max={wanted.size} value={wanted.size - missing} />
         )}
@@ -369,11 +365,11 @@ export function Card({
             {source(d)} #{d.revision}
           </small>
         )}
-        {!!d.unmanaged && <small>{t("Poza profilem", "Outside profile")}: {d.unmanaged}</small>}
+        {!!d.unmanaged && <small>{t("devices.outsideProfile")}: {d.unmanaged}</small>}
       </span>
       <span className="upkeep">
-        {d.system?.pending_updates == null && risk === null && <small>{t("Brak danych", "No data")}</small>}
-        {d.system?.pending_updates != null && <span>{t("Dostępne", "Available")}: {d.system.pending_updates}</span>}
+        {d.system?.pending_updates == null && risk === null && <small>{t("common.noData")}</small>}
+        {d.system?.pending_updates != null && <span>{t("devices.available")}: {d.system.pending_updates}</span>}
         {risk !== null && (
           <small className={risk ? "danger" : ""}>
             {riskLabel(d, risk)}
@@ -391,7 +387,7 @@ export function Reports({ fleet }: { fleet: Fleet }) {
   return (
     <section className="box">
       <div className="boxhead">
-        <h2>{t("Ostatnie raporty", "Recent reports")}</h2>
+        <h2>{t("devices.recentReports")}</h2>
       </div>
       <div className="events">
         {reports.map((d) => {
@@ -408,11 +404,11 @@ export function Reports({ fleet }: { fleet: Fleet }) {
               </span>
               <div>
                 <strong>{d.name}</strong> ·{" "}
-                {d.projected && t("Według ostatniego spisu · ", "Based on the last inventory · ")}
+                {d.projected && t("devices.basedOnTheLastInventoryPrefix")}
                 {known && d.missing.length
-                  ? t(`brakuje: ${d.missing.join(", ")}`, `missing: ${d.missing.join(", ")}`)
+                  ? t("devices.missingList", { packages: d.missing.join(", ") })
                   : status(d, fleet.revision)}
-                {d.revision !== null && t(` · Raport #${d.revision}`, ` · Report #${d.revision}`)}
+                {d.revision !== null && t("devices.reportRevision", { revision: d.revision })}
                 <br />
                 {agentReport(d)}
               </div>
@@ -420,17 +416,17 @@ export function Reports({ fleet }: { fleet: Fleet }) {
             </div>
           );
         })}
-        {!reports.length && <p>{t("Brak raportów.", "No reports.")}</p>}
+        {!reports.length && <p>{t("devices.noReports")}</p>}
       </div>
     </section>
   );
 }
 function Cell({ state }: { state: PackageState }) {
   const states = {
-    present: [t("Jest", "Present"), "mint", Check],
-    missing: [t("Brak", "Missing"), "amber", CircleAlert],
-    outside: [t("Poza profilem", "Outside profile"), "muted", Minus],
-    unknown: [t("Nieznany", "Unknown"), "muted", CircleHelp],
+    present: [t("devices.present"), "mint", Check],
+    missing: [t("common.missing"), "amber", CircleAlert],
+    outside: [t("devices.outsideProfile"), "muted", Minus],
+    unknown: [t("common.unknown"), "muted", CircleHelp],
   } as const;
   const [label, color, Icon] = states[state];
   return (
@@ -449,7 +445,7 @@ export function Comparison({
   fleet: Fleet;
   edit: (d: Device) => void;
 }) {
-  const filters = [t("Różnice", "Differences"), t("Braki", "Missing packages"), t("Wszystkie", "All")];
+  const filters = [t("devices.differences"), t("devices.missingPackages"), t("common.all")];
   const { devices, revision, profiles } = fleet;
   const [peer, setPeer] = useState("");
   const [query, setQuery] = useState("");
@@ -484,8 +480,8 @@ export function Comparison({
           <Search />
           <input
             type="search"
-            aria-label={t("Szukaj pakietu", "Search packages")}
-            placeholder={t("Szukaj pakietu", "Search packages")}
+            aria-label={t("common.searchPackages")}
+            placeholder={t("common.searchPackages")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -495,12 +491,12 @@ export function Comparison({
         <div className="boxhead">
           {second ? (
             <label className="flex">
-              <h2>{t("Porównaj z", "Compare with")}</h2>
+              <h2>{t("common.compareWith")}</h2>
               <select value={second.name} onChange={(e) => setPeer(e.target.value)}>
                 {others.map((d) => <option key={d.name}>{d.name}</option>)}
               </select>
             </label>
-          ) : <h2>{t("Pakiety w profilu", "Profile packages")}</h2>}
+          ) : <h2>{t("common.profilePackages")}</h2>}
           <div className="tabs">
             {filters.map((label, i) => (
               <button
@@ -526,17 +522,17 @@ export function Comparison({
         <div
           className={"table" + (!second ? " single" : "")}
           role="table"
-          aria-label={t("Stan pakietów", "Package status")}
+          aria-label={t("devices.packageStatus")}
         >
           <div role="row" className="tr thead">
-            <span role="columnheader">{t("Pakiet", "Package")}</span>
+            <span role="columnheader">{t("common.package")}</span>
             {selected.map((d) => (
               <span role="columnheader" key={d.name}>
                 <DeviceIcon device={d} />
                 {d.name}
               </span>
             ))}
-            <span role="columnheader">{t("Grupa", "Group")}</span>
+            <span role="columnheader">{t("common.group")}</span>
           </div>
           {data.map((row) => (
             <div role="row" className="tr" key={row.name}>
@@ -548,7 +544,7 @@ export function Comparison({
                 <Cell key={i} state={state} />
               ))}
               <span role="cell" className="muted">
-                {row.groups.join(", ") || t("Indywidualnie", "Individual")}
+                {row.groups.join(", ") || t("devices.individual")}
               </span>
             </div>
           ))}
@@ -556,20 +552,20 @@ export function Comparison({
         {!data.length && (
           <div className="empty">
             {query
-              ? t("Nie znaleziono pakietów", "No packages found")
+              ? t("devices.noPackagesFound")
               : !rows.length
-                ? t("Brak pakietów w profilach", "No packages in profiles")
+                ? t("devices.noPackagesInProfiles")
                 : filter === 1
-                  ? t("Nie wykryto braków", "No missing packages detected")
-                  : t("Brak różnic", "No differences")}
+                  ? t("devices.noMissingPackagesDetected")
+                  : t("devices.noDifferences")}
           </div>
         )}
         <div className="under spread">
           <span className="muted">
-            {t(`Wyniki: ${data.length} z ${subsets[filter].length}`, `Results: ${data.length} of ${subsets[filter].length}`)}
+            {t("devices.resultsOf", { count: data.length, total: subsets[filter].length })}
           </span>
           <button className="link" onClick={() => edit(second ?? first)}>
-            {t("Profil", "Profile")} {(second ?? first).name}
+            {t("devices.profile")} {(second ?? first).name}
             <ArrowRight />
           </button>
         </div>

@@ -6,18 +6,18 @@ import { results, type Operation } from "./profiles";
 function action(raw: string) {
   const [verb, id] = raw.split(" #");
   const names: Record<string, string> = {
-    sync: t("Synchronizacja na żądanie", "Requested sync"),
-    scheduled: t("Synchronizacja z harmonogramu", "Scheduled sync"),
-    cli: t("Synchronizacja z terminala", "Terminal sync"),
-    remove: t("Odinstalowanie pakietu", "Package uninstall"),
-    publish: t("Publikacja profili", "Profiles published"),
-    rollout: t("Aktualizacja systemu", "System upgrade"),
-    pair: t("Parowanie", "Pairing"),
-    revoke: t("Cofnięcie dostępu", "Access revoked"),
-    "issue code": t("Kod parowania", "Pairing code"),
-    "issue token": t("Token agenta AI", "AI agent token"),
-    "revoke token": t("Unieważnienie tokenu agenta AI", "AI agent token revoked"),
-    "agent canary": t("Próbna aktualizacja agenta", "Agent canary update"),
+    sync: t("operations.requestedSync"),
+    scheduled: t("operations.scheduledSync"),
+    cli: t("operations.terminalSync"),
+    remove: t("operations.packageUninstall"),
+    publish: t("operations.profilesPublished"),
+    rollout: t("operations.systemUpgrade"),
+    pair: t("operations.pairing"),
+    revoke: t("operations.accessRevoked"),
+    "issue code": t("operations.pairingCode"),
+    "issue token": t("operations.aiAgentToken"),
+    "revoke token": t("operations.aiAgentTokenRevoked"),
+    "agent canary": t("operations.agentCanaryUpdate"),
   };
   return `${names[verb] ?? verb}${id ? ` #${id}` : ""}`;
 }
@@ -47,12 +47,12 @@ export function OperationList({ operations, actor = id => id }: {
         <span className={`dot ${color}`} />
         <div>
           <strong>{action(op.action)}{op.canary_version && ` ${op.canary_version}`}</strong>
-          <small>{op.device ?? t("Flota", "Fleet")} · {actor(op.actor)} · #{op.id}</small>
+          <small>{op.device ?? t("operations.fleet")} · {actor(op.actor)} · #{op.id}</small>
         </div>
         <span className={`pill ${color}`}>{results[op.result] ?? op.result}</span>
         <time title={[
-          op.started_at && `Start: ${time(op.started_at)}`,
-          op.finished_at && `${t("Koniec", "End")}: ${time(op.finished_at)}`,
+          op.started_at && t("operations.startedAt", { time: time(op.started_at) }),
+          op.finished_at && `${t("operations.end")}: ${time(op.finished_at)}`,
         ].filter(Boolean).join(" · ")}>{time(op.requested_at)}</time>
       </div>
     );
@@ -106,39 +106,39 @@ export function Operations({ load, devices, changed, actor }: {
   }
   const select = (label: string, key: "device" | "kind" | "status", options: [string, string][]) => (
     <select aria-label={label} value={filter[key] ?? ""} onChange={e => change({ [key]: e.target.value })}>
-      <option value="">{label}: {t("wszystkie", "all")}</option>
+      <option value="">{label}: {t("operations.all")}</option>
       {options.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
     </select>
   );
   return (
     <section className="box">
-      <div className="boxhead"><h2>{t("Operacje", "Operations")}</h2></div>
+      <div className="boxhead"><h2>{t("operations.operations")}</h2></div>
       <div className="row operation-filters">
-        {select(t("Urządzenie", "Device"), "device", devices.map(name => [name, name]))}
-        {select(t("Rodzaj", "Type"), "kind", [
-          ["sync", t("Synchronizacje", "Syncs")],
-          ["profiles", t("Publikacje profili", "Profile publications")],
-          ["rollouts", t("Aktualizacje systemu", "System upgrades")],
-          ["packages", t("Odinstalowania", "Uninstalls")],
-          ["agent", t("Próby aktualizacji agenta", "Agent canaries")],
-          ["access", t("Parowanie i dostęp", "Pairing and access")],
+        {select(t("common.device"), "device", devices.map(name => [name, name]))}
+        {select(t("operations.type"), "kind", [
+          ["sync", t("operations.syncs")],
+          ["profiles", t("operations.profilePublications")],
+          ["rollouts", t("operations.systemUpgrades")],
+          ["packages", t("operations.uninstalls")],
+          ["agent", t("operations.agentCanaries")],
+          ["access", t("operations.pairingAndAccess")],
         ])}
-        {select(t("Wynik", "Result"), "status", [
-          ["failed", t("Nieudane", "Failed")],
-          ["active", t("W toku", "In progress")],
-          ["ok", t("Udane", "Succeeded")],
+        {select(t("operations.result"), "status", [
+          ["failed", t("operations.failed")],
+          ["active", t("common.inProgress")],
+          ["ok", t("operations.succeeded")],
         ])}
         <label className="flex">
           <input type="checkbox" checked={!!filter.routine} onChange={e => change({ routine: e.target.checked })} />
-          {t("Pokaż udane synchronizacje z harmonogramu", "Show successful scheduled syncs")}
+          {t("operations.showSuccessfulScheduledSyncs")}
         </label>
       </div>
       {error && <p role="alert">{error}</p>}
-      {!list && !error && <p role="status">{t("Wczytywanie…", "Loading…")}</p>}
-      {list?.rows.length === 0 && <p className="empty">{t("Brak operacji.", "No operations.")}</p>}
+      {!list && !error && <p role="status">{t("common.loading")}</p>}
+      {list?.rows.length === 0 && <p className="empty">{t("operations.noOperations")}</p>}
       {list && <OperationList operations={list.rows} actor={actor} />}
       {list?.more && (
-        <button className="link" disabled={loading} onClick={() => void older(list.rows.at(-1)!.id)}>{t("Pokaż starsze", "Show older")}</button>
+        <button className="link" disabled={loading} onClick={() => void older(list.rows.at(-1)!.id)}>{t("common.showOlder")}</button>
       )}
     </section>
   );

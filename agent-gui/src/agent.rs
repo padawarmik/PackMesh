@@ -35,13 +35,7 @@ pub fn command(program: PathBuf) -> Command {
 }
 
 fn run(args: &[&str], envs: &[(&str, &str)], input: Option<&str>) -> Result<Vec<u8>> {
-    let missing = |_| {
-        t(
-            "Nie można uruchomić packmesh-agent.",
-            "Cannot run packmesh-agent.",
-        )
-        .to_owned()
-    };
+    let missing = |_| t("cannotRunPackmeshAgent").to_owned();
     let mut child = command(program())
         .args(args)
         .envs(envs.iter().copied())
@@ -74,13 +68,7 @@ fn run(args: &[&str], envs: &[(&str, &str)], input: Option<&str>) -> Result<Vec<
 
 pub fn status() -> Result<Status> {
     let out = run(&["status"], &[], None)?;
-    serde_json::from_slice(&out).map_err(|_| {
-        t(
-            "Zainstalowany agent jest za stary. Zaktualizuj pakiet.",
-            "The installed agent is too old. Upgrade the package.",
-        )
-        .into()
-    })
+    serde_json::from_slice(&out).map_err(|_| t("theInstalledAgentIsToo").into())
 }
 
 /// `value` is `on`, `off` or, for health checks, `panel`.
@@ -106,11 +94,7 @@ pub fn pair(server: &str, device: &str, code: &str) -> Result<()> {
         .map(drop)
         .map_err(|e| {
             if e.contains("401") {
-                t(
-                    "kod jest nieprawidłowy lub wygasł. Wygeneruj nowy w panelu.",
-                    "the code is invalid or expired. Generate a new one in the dashboard.",
-                )
-                .into()
+                t("theCodeIsInvalidOr").into()
             } else {
                 e
             }

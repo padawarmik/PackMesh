@@ -142,11 +142,8 @@ impl App {
     fn set(&mut self, ctx: &egui::Context, key: &'static str, value: &'static str) {
         self.act(
             ctx,
-            t("Zapisuję…", "Saving…"),
-            t(
-                "Zapisano. Panel zobaczy zmianę po następnym raporcie.",
-                "Saved. The dashboard updates after the next report.",
-            ),
+            t("saving"),
+            t("savedTheDashboardUpdatesAfter"),
             move || agent::set(key, value),
         );
     }
@@ -165,10 +162,7 @@ impl App {
                             self.pairing = Pairing::default();
                             (Tone::Ok, done.into())
                         }
-                        Err(e) => (
-                            Tone::Error,
-                            format!("{}: {e}", t("Nie udało się", "Failed")),
-                        ),
+                        Err(e) => (Tone::Error, format!("{}: {e}", t("failed"))),
                     });
                     // A check started before the change would show the old state.
                     self.refreshing = false;
@@ -209,13 +203,13 @@ impl App {
             ui.label(RichText::new(issue.detail).color(MUTED));
             if let Some(command) = &issue.command {
                 ui.label(RichText::new(command).monospace());
-                if ui.button(t("Kopiuj polecenie", "Copy command")).clicked() {
+                if ui.button(t("copyCommand")).clicked() {
                     ui.ctx().copy_text(command.clone());
                 }
             }
             match issue.fix {
                 Some(Fix::Set(key)) => {
-                    let button = egui::Button::new(t("Włącz", "Turn on")).fill(WINE);
+                    let button = egui::Button::new(t("turnOn")).fill(WINE);
                     if ui.add_enabled(self.busy.is_none(), button).clicked() {
                         self.set(ui.ctx(), key, "on");
                     }
@@ -237,18 +231,13 @@ impl App {
         let fixed = !status.device.is_empty();
         for (label, value, hint, secret) in [
             (
-                t("Adres serwera", "Server address"),
+                t("serverAddress"),
                 &mut form.server,
                 "https://packmesh.example.org",
                 false,
             ),
-            (
-                t("Identyfikator urządzenia", "Device ID"),
-                &mut form.device,
-                "laptop",
-                false,
-            ),
-            (t("Kod parowania", "Pairing code"), &mut form.code, "", true),
+            (t("deviceId"), &mut form.device, "laptop", false),
+            (t("pairingCode"), &mut form.code, "", true),
         ] {
             let label = ui.label(label);
             ui.add_enabled(
@@ -261,17 +250,14 @@ impl App {
             .labelled_by(label.id);
         }
         ui.label(
-            RichText::new(t(
-                "Agent będzie wysyłać listę pakietów. W trybie automatycznym może je też instalować.",
-                "The agent will report installed packages. In automatic mode it can also install them.",
-            ))
-            .color(MUTED)
-            .size(12.0),
+            RichText::new(t("theAgentWillReportInstalled"))
+                .color(MUTED)
+                .size(12.0),
         );
         let ready = [&form.server, &form.device, &form.code]
             .iter()
             .all(|v| !v.trim().is_empty());
-        let button = egui::Button::new(t("Sparuj", "Pair")).fill(WINE);
+        let button = egui::Button::new(t("pair")).fill(WINE);
         if ui
             .add_enabled(ready && self.busy.is_none(), button)
             .clicked()
@@ -281,11 +267,8 @@ impl App {
             let code = std::mem::take(&mut form.code);
             self.act(
                 ui.ctx(),
-                t(
-                    "Paruję i wysyłam pierwszy raport…",
-                    "Pairing and sending the first report…",
-                ),
-                t("Urządzenie sparowane.", "Device paired."),
+                t("pairingAndSendingTheFirst"),
+                t("devicePaired"),
                 move || agent::pair(&server, &device, code.trim()),
             );
         }
@@ -293,27 +276,14 @@ impl App {
 
     fn settings(&mut self, ui: &mut egui::Ui, s: &Status) {
         card(ui, |ui| {
-            ui.label(RichText::new(t("Ustawienia", "Settings")).strong());
+            ui.label(RichText::new(t("settings")).strong());
             if s.configurable && !s.device.is_empty() {
                 for (key, label, value, enabled) in [
-                    (
-                        "timer",
-                        t("Automatyczna synchronizacja", "Background sync"),
-                        s.polling,
-                        true,
-                    ),
-                    (
-                        "system",
-                        t("Raport systemu", "System report"),
-                        s.report_system,
-                        true,
-                    ),
+                    ("timer", t("backgroundSync"), s.polling, true),
+                    ("system", t("systemReport"), s.report_system, true),
                     (
                         "health",
-                        t(
-                            "Kontrola aktualizacji i podatności",
-                            "Update and vulnerability checks",
-                        ),
+                        t("updateAndVulnerabilityChecks"),
                         s.report_health,
                         s.report_system,
                     ),
@@ -330,18 +300,12 @@ impl App {
                 if s.report_system {
                     if s.health_local.is_none() {
                         ui.label(
-                            RichText::new(t(
-                                "O kontroli decyduje panel. Zmiana tutaj ma pierwszeństwo.",
-                                "The dashboard controls these checks. A change here takes precedence.",
-                            ))
-                            .color(MUTED)
-                            .size(12.0),
+                            RichText::new(t("theDashboardControlsTheseChecks"))
+                                .color(MUTED)
+                                .size(12.0),
                         );
                     } else {
-                        let button = egui::Button::new(t(
-                            "Kontrola według ustawień panelu",
-                            "Use the dashboard setting for checks",
-                        ));
+                        let button = egui::Button::new(t("useTheDashboardSettingFor"));
                         if ui.add_enabled(self.busy.is_none(), button).clicked() {
                             self.set(ui.ctx(), "health", "panel");
                         }
@@ -349,7 +313,7 @@ impl App {
                 }
             }
             let mut on = self.autostart;
-            let label = t("Ikona w zasobniku po zalogowaniu", "Tray icon at sign-in");
+            let label = t("trayIconAtSignIn");
             if ui.checkbox(&mut on, label).changed() {
                 let result = autostart::set(on);
                 self.autostart = autostart::enabled();
@@ -358,14 +322,7 @@ impl App {
                         start_tray();
                         None
                     }
-                    Ok(()) => Some((
-                        Tone::Ok,
-                        t(
-                            "Ikona nie pojawi się po następnym zalogowaniu.",
-                            "The icon will not appear at the next sign-in.",
-                        )
-                        .into(),
-                    )),
+                    Ok(()) => Some((Tone::Ok, t("theIconWillNotAppear").into())),
                     Err(e) => Some((Tone::Error, e.to_string())),
                 };
             }
@@ -376,29 +333,26 @@ impl App {
         let url = model::dashboard(s);
         let idle = self.busy.is_none();
         ui.horizontal_wrapped(|ui| {
-            let sync = egui::Button::new(t("Synchronizuj teraz", "Sync now"));
+            let sync = egui::Button::new(t("syncNow"));
             if ui
                 .add_enabled(idle && url.is_some() && s.problem.is_none(), sync)
-                .on_hover_text(t(
-                    "Wysyła raport. Nie instaluje ani nie usuwa pakietów.",
-                    "Sends a report. Installs and removes nothing.",
-                ))
+                .on_hover_text(t("sendsAReportInstallsAnd"))
                 .clicked()
             {
                 let status = s.clone();
                 self.act(
                     ui.ctx(),
-                    t("Wysyłam raport…", "Sending the report…"),
-                    t("Raport wysłany.", "Report sent."),
+                    t("sendingTheReport"),
+                    t("reportSent"),
                     move || agent::sync(&status),
                 );
             }
             if let Some(url) = &url
-                && ui.button(t("Panel WWW", "Dashboard")).clicked()
+                && ui.button(t("dashboard")).clicked()
             {
                 open_url(url);
             }
-            let refresh = egui::Button::new(t("Odśwież", "Refresh"));
+            let refresh = egui::Button::new(t("refresh"));
             if ui.add_enabled(idle && !self.refreshing, refresh).clicked() {
                 self.refresh(ui.ctx());
             }
@@ -408,11 +362,7 @@ impl App {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs());
-            line += &format!(
-                " · {} {}",
-                t("ostatnie sprawdzenie:", "last check:"),
-                model::ago(now, at)
-            );
+            line += &format!(" · {} {}", t("lastCheck"), model::ago(now, at));
         }
         ui.label(RichText::new(line).color(MUTED).size(12.0));
     }
@@ -449,7 +399,7 @@ impl eframe::App for App {
                     if let Some(error) = &error {
                         card(ui, |ui| {
                             ui.label(RichText::new(error).color(color(Tone::Error)));
-                            if ui.button(t("Spróbuj ponownie", "Try again")).clicked() {
+                            if ui.button(t("tryAgain")).clicked() {
                                 self.refresh(ui.ctx());
                             }
                         });
@@ -505,7 +455,7 @@ fn show_error(text: &str) {
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
         let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-        let title = wide(t("PackMesh – błąd", "PackMesh error"));
+        let title = wide(t("packmeshError"));
         // SAFETY: both strings are NUL-terminated and outlive the call.
         unsafe {
             MessageBoxW(

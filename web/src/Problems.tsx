@@ -20,27 +20,24 @@ export function Problems({ name, changed, load }: {
   }, [name, changed, load]);
   return (
     <section>
-      <p>{t(
-        "Nieudane instalacje i inne błędy agenta z końcówką wyniku instalatora. Wymaga agenta 0.18.0 lub nowszego. Agent, który nie może połączyć się z serwerem, nic tu nie wyśle.",
-        "Failed installs and other agent errors, with the end of the installer output. Requires agent 0.18.0 or later. An agent that cannot reach the server cannot send anything here.",
-      )}</p>
+      <p>{t("problems.failedInstallsAndOtherAgent")}</p>
       {error && <p role="alert">{error}</p>}
-      {!rows && !error && <p role="status">{t("Wczytywanie…", "Loading…")}</p>}
-      {rows?.length === 0 && <p>{t("Agent nie zgłosił problemów.", "The agent has not reported any problems.")}</p>}
+      {!rows && !error && <p role="status">{t("common.loading")}</p>}
+      {rows?.length === 0 && <p>{t("problems.theAgentHasNotReported")}</p>}
       {rows?.map(row => (
         <div className="group change problem" key={row.summary}>
           <strong>{row.summary}</strong>{" "}
           <span className={`pill ${row.current ? "amber" : "muted"}`}>
-            {row.current ? t("Aktualny", "Current") : t("Nie powtórzył się w ostatnim raporcie", "Not in the latest report")}
+            {row.current ? t("problems.current") : t("problems.notInTheLatestReport")}
           </span>
           <br />
           <small className="muted">
-            {t("Ostatnio", "Last")}: {ago(row.last_at)}
-            {row.count > 1 && ` · ${t("Wystąpienia", "Occurrences")}: ${row.count} · ${t("Pierwszy raz", "First")}: ${ago(row.first_at)}`}
+            {t("problems.last")}: {ago(row.last_at)}
+            {row.count > 1 && ` · ${t("problems.occurrences")}: ${row.count} · ${t("problems.first")}: ${ago(row.first_at)}`}
           </small>
           {row.details && (
             <details>
-              <summary>{t("Szczegóły", "Details")}</summary>
+              <summary>{t("problems.details")}</summary>
               <pre tabIndex={0}>{row.details}</pre>
             </details>
           )}

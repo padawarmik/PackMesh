@@ -29,7 +29,8 @@ OpenGL (Direct3D 12 on Windows, also without a GPU); servers need no extra packa
 ## Interactive terminal (0.9.0+)
 
 Run `packmesh-agent` without arguments as the regular user. Enter a menu number
-and press Enter. Use `r` to refresh and `q` to quit. The connection check reads
+and press Enter. Use `r` to refresh and `q` to quit. From 0.21.2 the menu follows
+the system language (Polish, German, Italian, French, otherwise English). The connection check reads
 only the device package endpoint, not the plan or work queue. Timer status is
 separate. No package changes or reports are triggered by opening the menu.
 
@@ -39,7 +40,8 @@ separate. No package changes or reports are triggered by opening the menu.
   the new settings at its next invocation.
 - **2–3** control system metadata and optional network health checks. The full
   package inventory is always reported. Health checks need the system report.
-  For **3**, `t` turns checks on, `n` off, and `p` follows the dashboard.
+  For **3**, `y` turns checks on, `n` off, and `p` follows the dashboard. The
+  menu shows the key for yes in other languages, for example `t` in Polish.
 - **4–5** enable/start or disable/stop the systemd user timer. Enabling it
   allows scheduled actions under the published profile. Stopping the timer does
   not interrupt work already in progress.

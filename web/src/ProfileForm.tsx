@@ -33,15 +33,15 @@ type Props = {
   busy?: boolean;
 };
 const modeHints = {
-  get read_only() { return t("Tylko raporty", "Reports only"); },
-  get manual() { return t("Zmiany z terminala", "Changes from the terminal"); },
-  get auto() { return t("Zmiany bez pytania", "Unattended changes"); },
+  get read_only() { return t("profileForm.reportsOnly"); },
+  get manual() { return t("profileForm.changesFromTheTerminal"); },
+  get auto() { return t("profileForm.unattendedChanges"); },
 };
 function PackageHint() {
   return (
     <p>
-      {t("Oddziel spacją lub nowym wierszem:", "Separate with spaces or newlines:")} <code>git</code>, <code>aur:nazwa</code>{" "}
-      <code>flatpak:org.app.Example</code>, <code>winget:Vendor.App</code> {t("lub", "or")} <code>choco:id</code>.
+      {t("profileForm.separateWithSpacesOrNewlines")} <code>git</code>, <code>{t("profileForm.aurExample")}</code>{" "}
+      <code>flatpak:org.app.Example</code>, <code>winget:Vendor.App</code> {t("profileForm.or")} <code>choco:id</code>.
     </p>
   );
 }
@@ -54,42 +54,39 @@ function DeviceChecks({ device, profiles, name, report, mode, plan, changed }: {
   const saved = device?.security_checks;
   return (
     <>
-      <h3>{t("Kontrola bezpieczeństwa", "Security checks")}</h3>
+      <h3>{t("profileForm.securityChecks")}</h3>
       <label>
-        {t("Sprawdzanie aktualizacji i podatności", "Update and vulnerability checks")}
+        {t("profileForm.updateAndVulnerabilityChecks")}
         <select name="security_checks" defaultValue={saved === undefined ? "" : saved ? "on" : "off"}>
-          <option value="">{t("Według grup", "Follow groups")}</option>
-          <option value="on">{t("Włączone", "On")}</option>
-          <option value="off">{t("Wyłączone", "Off")}</option>
+          <option value="">{t("profileForm.followGroups")}</option>
+          <option value="on">{t("profileForm.on")}</option>
+          <option value="off">{t("profileForm.off")}</option>
         </select>
       </label>
       <p>
-        {device && <><strong>{on ? t("Po publikacji: włączone.", "After publishing: on.") : t("Po publikacji: wyłączone.", "After publishing: off.")}</strong>{" "}</>}
-        {t(
-          "Agent tylko odczytuje dane i niczego nie instaluje w ramach kontroli. Na Arch łączy się przy każdej synchronizacji z repozytoriami i Arch Security Tracker. Wybór zapisany na urządzeniu ma pierwszeństwo.",
-          "Checks only read data and install nothing. On Arch they contact the repositories and the Arch Security Tracker on every sync. A choice saved on the device takes precedence.",
-        )}
+        {device && <><strong>{on ? t("profileForm.afterPublishingOn") : t("profileForm.afterPublishingOff")}</strong>{" "}</>}
+        {t("profileForm.checksOnlyReadDataAnd")}
       </p>
       {on && report?.system?.security?.status === "disabled_locally" && (
-        <p className="amber">{t("Na tym urządzeniu kontrolę wyłączono lokalnie. Szczegóły są w zakładce Stan.", "Checks are turned off locally on this device. See the Status tab.")}</p>
+        <p className="amber">{t("profileForm.checksAreTurnedOffLocally")}</p>
       )}
       {on && report?.agent_version && !followsChecks(report.agent_version) && (
-        <p className="amber">{t("To ustawienie zadziała po aktualizacji agenta do wersji 0.13.1 lub nowszej.", "This setting takes effect once the agent is updated to 0.13.1 or later.")}</p>
+        <p className="amber">{t("profileForm.thisSettingTakesEffectOnce")}</p>
       )}
       {!!tools.length && (
         <div>
           <p>
-            {t("Kontrola wymaga pakietów:", "The checks need these packages:")} <code>{tools.join(", ")}</code>.{" "}
+            {t("profileForm.theChecksNeedThesePackages")} <code>{tools.join(", ")}</code>.{" "}
             {mode === "auto"
-              ? t("Po dodaniu do profilu agent doinstaluje brakujące.", "Once they are in the profile, the agent installs the missing ones.")
-              : t("W tym trybie brakujące zainstaluj na urządzeniu.", "In this mode, install the missing ones on the device.")}
+              ? t("profileForm.onceTheyAreInThe")
+              : t("profileForm.inThisModeInstallThe")}
           </p>
           <button type="button" className="outline" onClick={(e) => {
             const form = e.currentTarget.form!;
             const area = form.elements.namedItem("include") as HTMLTextAreaElement;
             area.value = [...new Set([...formPackages(new FormData(form), "include"), ...tools])].join("\n");
             changed();
-          }}>{t("Dodaj do profilu", "Add to profile")}</button>
+          }}>{t("profileForm.addToProfile")}</button>
         </div>
       )}
     </>
@@ -99,11 +96,8 @@ function GroupMaintenance({ window }: { window?: GroupWindow }) {
   const zone = window?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   return (
     <fieldset>
-      <strong>{t("Okno pełnych aktualizacji systemu", "Full system upgrade window")}</strong>
-      <p>{t(
-        "Bez wybranych dni grupa nie ogranicza terminów. Koniec wcześniejszy niż początek oznacza następny dzień. Urządzenie w kilku grupach z oknami aktualizuje się tylko w ich wspólnym czasie. Okno niczego nie uruchamia samo: aktualizację zlecasz w zakładce Aktualizacje.",
-        "With no days selected, the group does not restrict upgrades. An end before the start falls on the next day. A device in several groups with windows upgrades only when all of them are open. A window does not start anything by itself: schedule upgrades under Updates.",
-      )}</p>
+      <strong>{t("profileForm.fullSystemUpgradeWindow")}</strong>
+      <p>{t("profileForm.withNoDaysSelectedThe")}</p>
       <div className="row choices">
         {Object.entries(dayLabels).map(([day, label]) => (
           <label key={day}>
@@ -113,10 +107,10 @@ function GroupMaintenance({ window }: { window?: GroupWindow }) {
         ))}
       </div>
       <div className="row">
-        <label>{t("Od", "From")}<input type="time" name="start" required defaultValue={window?.start ?? "02:00"} /></label>
-        <label>{t("Do", "To")}<input type="time" name="end" required defaultValue={window?.end ?? "04:00"} /></label>
+        <label>{t("common.from")}<input type="time" name="start" required defaultValue={window?.start ?? "02:00"} /></label>
+        <label>{t("common.to")}<input type="time" name="end" required defaultValue={window?.end ?? "04:00"} /></label>
         <label className="grow">
-          {t("Strefa czasowa", "Time zone")}
+          {t("profileForm.timeZone")}
           <select name="timezone" defaultValue={zone}>
             {[...new Set([zone, "UTC", ...Intl.supportedValuesOf("timeZone")])].map(id => <option key={id}>{id}</option>)}
           </select>
@@ -160,13 +154,13 @@ export function ProfileForm({ panel, profiles, report,
       try {
         return JSON.parse(text("json"));
       } catch {
-        throw Error(t("Nieprawidłowa składnia JSON.", "Invalid JSON syntax."));
+        throw Error(t("profileForm.invalidJsonSyntax"));
       }
     }
     const id = name ?? text("id").trim();
     const field = panel.kind === "device" ? "devices" : "groups";
     if (!name && Object.hasOwn(profiles[field], id))
-      throw Error(t(`„${id}” już istnieje.`, `“${id}” already exists.`));
+      throw Error(t("profileForm.alreadyExists", { id }));
     if (panel.kind === "group") return setGroup(profiles, id, data);
     const updated = deviceFromForm(data, device);
     return { ...profiles, devices: { ...profiles.devices, [id]: updated } };
@@ -176,8 +170,8 @@ export function ProfileForm({ panel, profiles, report,
     if (panel.kind === "device") {
       if (
         !await ask(
-          t(`Usunąć ${name} wraz z plikami profilu? Urządzenie straci dostęp.`, `Delete ${name} and its profile files? The device will lose access.`),
-          t("Usuń", "Delete"),
+          t("profileForm.deleteAndItsProfileFiles", { name }),
+          t("profileForm.delete"),
         )
       )
         return;
@@ -186,7 +180,7 @@ export function ProfileForm({ panel, profiles, report,
       publish(() => next);
     } else {
       if (
-        !await ask(t(`Odłączyć grupę ${name} od wszystkich urządzeń i ją usunąć?`, `Remove the group ${name} from all devices and delete it?`), t("Usuń", "Delete"))
+        !await ask(t("profileForm.removeTheGroupFromAll", { name }), t("profileForm.delete"))
       )
         return;
       publish(() => removeGroup(profiles, name));
@@ -204,11 +198,8 @@ export function ProfileForm({ panel, profiles, report,
         if (
           panel.kind !== "json" ||
           await ask(
-            t(
-              "Opublikować profile i zastąpić wszystkie grupy, urządzenia oraz pliki? Pominięte urządzenia stracą dostęp.",
-              "Publish profiles and replace all groups, devices and files? Omitted devices will lose access.",
-            ),
-            t("Zastąp i opublikuj", "Replace and publish"),
+            t("profileForm.publishProfilesAndReplaceAll"),
+            t("profileForm.replaceAndPublish"),
           )
         )
           publish(() => save(data));
@@ -216,33 +207,27 @@ export function ProfileForm({ panel, profiles, report,
     >
       {panel.kind === "json" ? (
         <>
-          <h2 id="title">{t("Edytor JSON", "JSON editor")}</h2>
+          <h2 id="title">{t("common.jsonEditor")}</h2>
           <p>
-            {t("Edytujesz wszystkie profile. Pole", "You are editing all profiles. The device’s")} <code>files</code>{" "}
-            {t("urządzenia przypisuje identyfikatorom tekst, np.", "field maps IDs to text, for example")}{" "}
+            {t("profileForm.youAreEditingAllProfiles")} <code>files</code>{" "}
+            {t("profileForm.fieldMapsIdsToText")}{" "}
             <code>{'{"files":{"shell":"alias ll=ls"}}'}</code>.{" "}
-            {t("Nie wpisuj poufnych danych. W", "Do not enter sensitive data. In")} <code>local_files</code>{" "}
-            {t("podaj tylko listę identyfikatorów, np.", "provide only a list of IDs, for example")} <code>{'["prefs"]'}</code>.{" "}
-            {t("Treść pozostaje na urządzeniu.", "The contents stay on the device.")}
+            {t("profileForm.doNotEnterSensitiveData")} <code>local_files</code>{" "}
+            {t("profileForm.provideOnlyAListOf")} <code>{'["prefs"]'}</code>.{" "}
+            {t("profileForm.theContentsStayOnThe")}
           </p>
           <details>
-            <summary>{t("Mapowanie nazw pakietów · Arch, Debian, Ubuntu i Windows", "Package name mappings · Arch, Debian, Ubuntu and Windows")}</summary>
-            <p>{t("Obok", "Alongside")} <code>groups</code> {t("i", "and")} <code>devices</code> {t("dodaj np.:", "add, for example:")}</p>
+            <summary>{t("profileForm.packageNameMappingsArchDebian")}</summary>
+            <p>{t("profileForm.alongside")} <code>groups</code> {t("profileForm.and")} <code>devices</code> {t("profileForm.addForExample")}</p>
             <pre>{'"mappings": {\n  "firefox": { "debian": "firefox-esr", "ubuntu": "firefox", "windows": "winget:Mozilla.Firefox" }\n}'}</pre>
-            <p>{t(
-              "Klucz to nazwa bez prefiksu. Podaj co najmniej jedną platformę. Dla",
-              "Use a name without a prefix as the key. Specify at least one platform. For",
-            )}{" "}
-              <code>arch</code> {t("możesz użyć też", "you can also use")} <code>aur:nazwa</code>.
-              {t("Dla APT wpisz nazwę małymi literami, np.", "For APT, enter a lowercase name, for example")} <code>libc6:i386</code>, {t("bez", "without")} <code>apt:</code>.</p>
-            <p>{t(
-              "Mapowanie działa raz dla grup i pakietów dodatkowych. Windows uwzględnia po mapowaniu tylko winget:Vendor.App lub choco:id. Linux pomija te pakiety. Wykluczenia dotyczą obu nazw. APT pomija AUR i nieprawidłowe nazwy, Arch pomija nazwy z architekturą. Flatpak nie podlega mapowaniu. Dostępność w APT nie jest sprawdzana.",
-              "Mappings apply once to groups and additional packages. After mapping, Windows accepts only winget:Vendor.App or choco:id. Linux skips these packages. Exclusions apply to both names. APT skips AUR packages and invalid names. Arch skips names with architecture suffixes. Flatpak packages are not mapped. APT availability is not checked.",
-            )}</p>
+            <p>{t("profileForm.useANameWithoutA")}{" "}
+              <code>arch</code> {t("profileForm.youCanAlsoUse")} <code>{t("profileForm.aurExample")}</code>.
+              {t("profileForm.forAptEnterALowercase")} <code>libc6:i386</code>, {t("profileForm.without")} <code>apt:</code>.</p>
+            <p>{t("profileForm.mappingsApplyOnceToGroups")}</p>
           </details>
           <textarea
             name="json"
-            aria-label={t("Profile JSON", "Profiles in JSON")}
+            aria-label={t("profileForm.profilesInJson")}
             className="json"
             spellCheck={false}
             defaultValue={JSON.stringify(profiles, null, 2)}
@@ -254,11 +239,11 @@ export function ProfileForm({ panel, profiles, report,
           {!name && (
             <>
               <h2 id="title">
-                {panel.kind === "device" ? t("Dodaj urządzenie", "Add device") : t("Dodaj grupę", "Add group")}
+                {panel.kind === "device" ? t("common.addDevice") : t("common.addGroup")}
               </h2>
               {panel.kind === "group" && Object.keys(templates).length > 0 && (
                 <label>
-                  {t("Szablon grupy", "Group template")}
+                  {t("profileForm.groupTemplate")}
                   <select
                     name="template"
                     defaultValue=""
@@ -271,7 +256,7 @@ export function ProfileForm({ panel, profiles, report,
                       ) as HTMLInputElement;
                       if (
                         (id.value || packages.length) &&
-                        !await ask(t("Zastąpić wpisaną nazwę i pakiety?", "Replace the name and packages you entered?"), t("Zastąp", "Replace"))
+                        !await ask(t("profileForm.replaceTheNameAndPackages"), t("profileForm.replace"))
                       ) {
                         select.value = "";
                         return;
@@ -280,7 +265,7 @@ export function ProfileForm({ panel, profiles, report,
                       setPackages(templates[value] ?? []);
                     }}
                   >
-                    <option value="">{t("Pusta grupa", "Empty group")}</option>
+                    <option value="">{t("profileForm.emptyGroup")}</option>
                     {Object.keys(templates).map((id) => (
                       <option key={id}>{id}</option>
                     ))}
@@ -289,8 +274,8 @@ export function ProfileForm({ panel, profiles, report,
               )}
               <label>
                 {panel.kind === "device"
-                  ? t("Identyfikator urządzenia", "Device ID")
-                  : t("Nazwa grupy", "Group name")}
+                  ? t("profileForm.deviceId")
+                  : t("common.groupName")}
                 <input
                   name="id"
                   onChange={(e) => setId(e.target.value)}
@@ -300,7 +285,7 @@ export function ProfileForm({ panel, profiles, report,
                   }
                   title={
                     panel.kind === "device"
-                      ? t("Litery łacińskie, cyfry, myślniki i podkreślenia", "Latin letters, digits, hyphens and underscores")
+                      ? t("profileForm.latinLettersDigitsHyphensAnd")
                       : undefined
                   }
                 />
@@ -310,22 +295,19 @@ export function ProfileForm({ panel, profiles, report,
 
           {panel.kind === "group" ? (
             <>
-              {name && <h2 id="title">{t("Edytuj:", "Edit:")} {name}</h2>}
+              {name && <h2 id="title">{t("profileForm.edit")} {name}</h2>}
               <PackageTable group={name} profiles={profiles} packages={packages} setPackages={setPackages} search={search} changed={updateLater} />
               <label>
                 <input type="checkbox" name="security_checks" defaultChecked={!!name && !!profiles.security_checks?.includes(name)} />
-                {t("Kontrola bezpieczeństwa na urządzeniach tej grupy", "Security checks on devices in this group")}
+                {t("profileForm.securityChecksOnDevicesIn")}
               </label>
-              <p>{t(
-                "Sprawdza aktualizacje i podatności na Linuksie, niczego nie instalując. Na Arch korzysta z sieci. Ustawienie urządzenia ma pierwszeństwo. Windows sprawdza poprawki zawsze.",
-                "Checks Linux devices for updates and vulnerabilities without installing anything. Uses the network on Arch. A device setting takes precedence. Windows always checks for patches.",
-              )}</p>
+              <p>{t("profileForm.checksLinuxDevicesForUpdates")}</p>
               <GroupMaintenance window={name ? profiles.maintenance?.[name] : undefined} />
             </>
           ) : (
             <>
-              <h3>{t("Tryb pracy", "Operating mode")}</h3>
-              <div className="modes" role="radiogroup" aria-label={t("Tryb pracy", "Operating mode")}>
+              <h3>{t("profileForm.operatingMode")}</h3>
+              <div className="modes" role="radiogroup" aria-label={t("profileForm.operatingMode")}>
                 {Object.entries(modeLabels).map(([id, label]) => (
                   <label key={id}>
                     <input
@@ -343,49 +325,37 @@ export function ProfileForm({ panel, profiles, report,
                 ))}
               </div>
               {mode === "read_only" && (
-                <p>{t("Agent tylko raportuje stan pakietów i plików.", "The agent only reports package and file status.")}</p>
+                <p>{t("profileForm.theAgentOnlyReportsPackage")}</p>
               )}
               {mode === "auto" && <p>{windows ? windowsScope() : apt ? aptScope() : autoScope()}</p>}
               {mode === "manual" &&
                 (command ? (
                   <>
                     <p>
-                      {t("Po opublikowaniu profilu uruchom na urządzeniu", "After publishing the profile, run this command on")}{" "}
-                      <strong>{id.trim()}</strong> {windows ? t("jako użytkownik, który sparował agenta:", "as the user who paired the agent:") : <>{t(
-                        "jako użytkownik, który sparował agenta, bez",
-                        "as the user who paired the agent, without",
-                      )} <code>sudo</code>:</>}
+                      {t("profileForm.afterPublishingTheProfileRun")}{" "}
+                      <strong>{id.trim()}</strong> {windows ? t("profileForm.asTheUserWhoPaired") : <>{t("profileForm.asTheUserWhoPairedWithout")} <code>sudo</code>:</>}
                     </p>
                     <code className="apply-command">{command}</code>
                     <p>
-                      {t("Wpisz", "Type")} <code>{windows ? "y" : "yes"}</code>{t(", aby zatwierdzić pojedynczą zmianę. Enter ją pominie.", " to approve one change. Press Enter to skip it.")}
+                      {t("profileForm.type")} <code>{windows ? "y" : "yes"}</code>{t("profileForm.toApproveOneChangePress")}
                     </p>
                   </>
                 ) : (
-                  <p>{t("Wpisz identyfikator urządzenia, aby zobaczyć polecenie.", "Enter a device ID to see the command.")}</p>
+                  <p>{t("profileForm.enterADeviceIdTo")}</p>
                 ))}
-              <h3>{t("Aktualizacje agenta", "Agent updates")}</h3>
+              <h3>{t("profileForm.agentUpdates")}</h3>
               <p>
-                {t(
-                  "Agent PackMesh zawsze aktualizuje się sam, także w trybie „Tylko odczyt”. Nie zmienia to uprawnień do instalacji pakietów.",
-                  "The PackMesh agent always updates itself, also in read-only mode. This does not change package installation permissions.",
-                )}
+                {t("profileForm.thePackmeshAgentAlwaysUpdates")}
               </p>
-              {windows && <p>{t(
-                "Wymaga agenta 0.13.1 lub nowszego. Aktualizacja zamyka okno i ikonę PackMesh. Od wersji 0.17.0 ikona wraca sama po synchronizacji.",
-                "Requires agent 0.13.1 or later. An update closes the PackMesh window and tray icon. From version 0.17.0, the icon returns after the next sync.",
-              )}</p>}
-              {apt && !updatesItself(report?.platform, report?.agent_version) && <p className="amber">{t(
-                "Wymaga agenta 0.16.0 lub nowszego. Tę wersję zainstaluj raz ręcznie: uruchom ponownie polecenie instalacji.",
-                "Requires agent 0.16.0 or later. Install that version manually once: run the install command again.",
-              )}</p>}
+              {windows && <p>{t("profileForm.requiresAgent0131")}</p>}
+              {apt && !updatesItself(report?.platform, report?.agent_version) && <p className="amber">{t("profileForm.requiresAgent0160")}</p>}
               <details>
-                <summary>{t("Jak przebiega aktualizacja agenta?", "How do agent updates work?")}</summary>
+                <summary>{t("profileForm.howDoAgentUpdatesWork")}</summary>
                 <p>{updateGuide()}</p>
               </details>
-              <h3>{t("Przypisane grupy", "Assigned groups")}</h3>
+              <h3>{t("common.assignedGroups")}</h3>
               {device && !device.groups.length && groups.length > 0 && (
-                <p>{t("Dopasowano z raportu:", "Matched from the report:")} {groups.join(", ")}. {t("Sprawdź wybór przed publikacją.", "Check the selection before publishing.")}</p>
+                <p>{t("profileForm.matchedFromTheReport")} {groups.join(", ")}. {t("profileForm.checkTheSelectionBeforePublishing")}</p>
               )}
               <div className="row choices">
                 {Object.keys(profiles.groups).map((g) => (
@@ -399,21 +369,15 @@ export function ProfileForm({ panel, profiles, report,
                     {g}
                   </label>
                 ))}
-                {Object.keys(profiles.groups).length === 0 && t("Brak grup", "No groups")}
+                {Object.keys(profiles.groups).length === 0 && t("profileForm.noGroups")}
               </div>
               {!windows && <DeviceChecks device={device} profiles={draft} name={name} report={report} mode={mode} plan={plan}
                 changed={updateLater} />}
-              <h3>{t("Pakiety tego urządzenia", "Packages for this device")}</h3>
-              {apt && <p>{t("Wpisz nazwy APT bez prefiksu, np.", "Enter APT names without a prefix, for example")} <code>libc6:i386</code>.
-                {t(
-                  " Nazwy dla innych systemów ustawisz w tabeli grupy.",
-                  " Set names for other systems in the group table.",
-                )}</p>}
+              <h3>{t("profileForm.packagesForThisDevice")}</h3>
+              {apt && <p>{t("profileForm.enterAptNamesWithoutA")} <code>libc6:i386</code>.
+                {t("profileForm.setNamesForOtherSystems")}</p>}
               {windows ? <p>
-                {t("Wpisz", "Enter")} <code>winget:Vendor.App</code> {t("lub", "or")} <code>choco:id</code>. {t(
-                  "Windows pomija pakiety linuksowe bez odpowiednika. Odpowiedniki ustawisz w tabeli grupy.",
-                  "Windows skips Linux packages without an equivalent. Set equivalents in the group table.",
-                )}
+                {t("profileForm.enter")} <code>winget:Vendor.App</code> {t("profileForm.or")} <code>choco:id</code>. {t("profileForm.windowsSkipsLinuxPackagesWithout")}
               </p> : <PackageHint />}
               <PackageSearch key={report?.platform} platform={report?.platform} search={search} add={(id, form) => {
                 const area = form.elements.namedItem("include") as HTMLTextAreaElement;
@@ -421,14 +385,14 @@ export function ProfileForm({ panel, profiles, report,
               }} />
               <div className="extra-packages">
                 <label>
-                  {t("Dodatkowe pakiety", "Additional packages")}
+                  {t("profileForm.additionalPackages")}
                   <textarea
                     name="include"
                     defaultValue={device?.include?.join("\n")}
                   />
                 </label>
                 <label>
-                  {t("Wykluczenia (mają pierwszeństwo)", "Exclusions (take precedence)")}
+                  {t("profileForm.exclusionsTakePrecedence")}
                   <textarea
                     name="exclude"
                     defaultValue={device?.exclude?.join("\n")}
@@ -436,27 +400,27 @@ export function ProfileForm({ panel, profiles, report,
                 </label>
               </div>
               {device && <div className="plan">
-                <p>{t("Plan pakietów", "Package plan")} ({plan.length})</p>
-                <div className="chips">{plan.length ? plan.map(pkg => <code key={pkg}>{pkg}</code>) : <small>{t("brak", "none")}</small>}</div>
+                <p>{t("profileForm.packagePlan")} ({plan.length})</p>
+                <div className="chips">{plan.length ? plan.map(pkg => <code key={pkg}>{pkg}</code>) : <small>{t("profileForm.none")}</small>}</div>
               </div>}
-              {device?.local_files?.length ? <p>{t("Lokalne pliki:", "Local files:")} {device.local_files.join(", ")}</p> : null}
+              {device?.local_files?.length ? <p>{t("profileForm.localFiles")} {device.local_files.join(", ")}</p> : null}
               {device?.files && Object.keys(device.files).length > 0 && (
                 <p>
-                  {t("Pliki:", "Files:")} {Object.keys(device.files).join(", ") || t("brak", "none")}. {t("Pliki zmienisz w edytorze JSON.", "Edit files in the JSON editor.")}
+                  {t("profileForm.files")} {Object.keys(device.files).join(", ") || t("profileForm.none")}. {t("profileForm.editFilesInTheJson")}
                 </p>
               )}
             </>
           )}
         </>
       )}
-      <ChangeSummary title={t("Po publikacji", "After publishing")} before={profiles} after={preview} reports={reports} />
+      <ChangeSummary title={t("profileForm.afterPublishing")} before={profiles} after={preview} reports={reports} />
       <div className="row actions">
         {name && (
           <button type="button" className="danger" onClick={remove}>
-            {panel.kind === "device" ? t("Usuń urządzenie", "Delete device") : t("Usuń grupę", "Delete group")}
+            {panel.kind === "device" ? t("profileForm.deleteDevice") : t("profileForm.deleteGroup")}
           </button>
         )}
-        <button className="primary">{t("Opublikuj", "Publish")}</button>
+        <button className="primary">{t("common.publish")}</button>
       </div>
     </form>
   );
@@ -493,7 +457,7 @@ export function BulkForm({
         publish(() => edit(form));
       }}
     >
-      <h2 id="title">{t("Zmień wiele urządzeń", "Edit multiple devices")}</h2>
+      <h2 id="title">{t("profileForm.editMultipleDevices")}</h2>
       <div className="row choices">
         {Object.keys(profiles.devices).map((id) => (
           <label key={id}>
@@ -502,9 +466,9 @@ export function BulkForm({
         ))}
       </div>
       <label>
-        {t("Tryb pracy", "Operating mode")}
+        {t("profileForm.operatingMode")}
         <select name="mode">
-          <option value="">{t("Bez zmian", "No change")}</option>
+          <option value="">{t("profileForm.noChange")}</option>
           {Object.entries(modeLabels).map(([id, label]) => (
             <option key={id} value={id}>
               {label}
@@ -512,11 +476,11 @@ export function BulkForm({
           ))}
         </select>
       </label>
-      <p>{t("Tryb automatyczny instaluje brakujące pakiety bez pytania.", "Automatic mode installs missing packages without asking.")}</p>
+      <p>{t("profileForm.automaticModeInstallsMissingPackages")}</p>
       <label>
-        {t("Grupa do dodania lub odłączenia", "Group to add or remove")}
+        {t("profileForm.groupToAddOrRemove")}
         <select name="group">
-          <option value="">{t("Bez zmian", "No change")}</option>
+          <option value="">{t("profileForm.noChange")}</option>
           {Object.keys(profiles.groups).map((id) => (
             <option key={id} value={id}>
               {id}
@@ -525,10 +489,10 @@ export function BulkForm({
         </select>
       </label>
       <label>
-        <input type="checkbox" name="remove" /> {t("Odłącz zamiast dodawać", "Remove instead of adding")}
+        <input type="checkbox" name="remove" /> {t("profileForm.removeInsteadOfAdding")}
       </label>
-      <ChangeSummary title={t("Po publikacji", "After publishing")} before={profiles} after={preview} reports={reports} />
-      <button className="primary">{t("Opublikuj", "Publish")}</button>
+      <ChangeSummary title={t("profileForm.afterPublishing")} before={profiles} after={preview} reports={reports} />
+      <button className="primary">{t("common.publish")}</button>
     </form>
   );
 }

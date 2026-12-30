@@ -32,7 +32,7 @@ export function ConfirmHost() {
       onCancel={e => { e.preventDefault(); answer(false); }}>
       <p id="confirm-text">{question.text}</p>
       <div className="row">
-        <button type="button" className="outline" onClick={() => answer(false)}>{t("Anuluj", "Cancel")}</button>
+        <button type="button" className="outline" onClick={() => answer(false)}>{t("common.cancel")}</button>
         <button type="button" className="primary" onClick={() => answer(true)}>{question.action}</button>
       </div>
     </dialog>

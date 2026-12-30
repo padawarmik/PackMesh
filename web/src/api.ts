@@ -36,19 +36,19 @@ export function api(onUnauthorized?: () => void) {
       signal: AbortSignal.timeout(20000),
     });
     if (response.status === 409)
-      throw new Conflict(t("Konflikt rewizji. Odśwież widok.", "Revision conflict. Refresh the page."));
+      throw new Conflict(t("api.revisionConflictRefreshThePage"));
     if (response.status === 401) {
       onUnauthorized?.();
-      throw Error(t("Sesja wygasła.", "Session expired."));
+      throw Error(t("api.sessionExpired"));
     }
     if (response.status === 412)
-      throw Error(t("Termin nie obejmuje okna serwisowego grup każdego z wybranych urządzeń.", "The schedule does not overlap the group maintenance window of every selected device."));
-    if (response.status === 403) throw Error(t("Brak uprawnień.", "Access denied."));
+      throw Error(t("api.theScheduleDoesNotOverlap"));
+    if (response.status === 403) throw Error(t("api.accessDenied"));
     if (!response.ok) {
       const hint = response.status === 400 || response.status === 422
-        ? t("Sprawdź nazwy, składnię pakietów i identyfikatory plików.", "Check names, package syntax and file IDs.")
-        : t("Odśwież i spróbuj ponownie.", "Refresh the page and try again.");
-      throw Error(`${t("Błąd żądania", "Request failed")} (${response.status}). ${hint}`);
+        ? t("api.checkNamesPackageSyntaxAnd")
+        : t("api.refreshThePageAndTry");
+      throw Error(`${t("api.requestFailed")} (${response.status}). ${hint}`);
     }
     return response.status === 204 ? (undefined as T) : response.json();
   }
@@ -108,49 +108,49 @@ export type Catalog = Record<CatalogSource, CatalogItem[] | null>;
 type Period = { starts: number; ends: number };
 
 export function rolloutBlock(d: Device, profiles: Profiles, now: number, key?: string | null) {
-  if (!d.paired) return t("Urządzenie niesparowane", "Device not paired");
-  if (profiles.devices[d.name]?.mode !== "auto") return t("Wymagany tryb Auto", "Auto mode required");
-  if (d.next_window === null) return t("Okna grup nie mają wspólnego terminu", "Group windows have no time in common");
+  if (!d.paired) return t("api.deviceNotPaired");
+  if (profiles.devices[d.name]?.mode !== "auto") return t("api.autoModeRequired");
+  if (d.next_window === null) return t("api.groupWindowsHaveNoTime");
   // Any program of the paired Windows account may install packages, so there is no separate approval.
   if (d.platform === "windows")
-    return upgradesWindows(d.agent_version) ? undefined : t("Wymagany agent 0.20.0 lub nowszy", "Requires agent 0.20.0 or later");
+    return upgradesWindows(d.agent_version) ? undefined : t("api.requiresAgent0200");
   const w = d.maintenance;
-  if (w === undefined) return t("Nieznane okno — sprawdź wersję i raport agenta", "Unknown maintenance window — check the agent version and report");
-  if (!w) return t("Na urządzeniu włącz zarządzanie centralne lub zatwierdź termin na pełną aktualizację systemu", "On the device, enable central management or approve a maintenance window for a full system upgrade");
+  if (w === undefined) return t("api.unknownMaintenanceWindowCheckThe");
+  if (!w) return t("api.onTheDeviceEnableCentral");
   if ("public_key" in w) {
     if (!key || key.toLowerCase() !== w.public_key.toLowerCase() || w.device !== d.name)
-      return t("Sprawdź klucz serwera i identyfikator urządzenia", "Check the server key and device ID");
+      return t("api.checkTheServerKeyAnd");
     return;
   }
   if (!Number.isSafeInteger(w.starts) || !Number.isSafeInteger(w.ends) ||
       w.starts < 0 || w.ends <= w.starts || w.ends > 8640000000000)
-    return t("Nieprawidłowe okno", "Invalid maintenance window");
-  if (w.ends <= now) return t("Okno wygasło", "Maintenance window expired");
+    return t("api.invalidMaintenanceWindow");
+  if (w.ends <= now) return t("api.maintenanceWindowExpired");
 }
 
 // Reported windows are a preflight check only. The installer enforces local policy.
 export function rolloutPlan(fleet: Fleet, devices: string[], now: number, period?: Period) {
   if (!devices.length || devices.length > 256 || new Set(devices).size !== devices.length)
-    throw Error(t("Wybierz od 1 do 256 różnych urządzeń.", "Select 1 to 256 distinct devices."));
+    throw Error(t("api.select1To256Distinct"));
   const starts = period ? period.starts : now;
   let ends = period ? period.ends : now + 86400;
   if (!Number.isSafeInteger(starts) || !Number.isSafeInteger(ends) || starts < now ||
       ends <= starts || ends - starts > 86400)
-    throw Error(t("Wybierz przyszłe okno o długości do 24 godzin.", "Choose a future maintenance window of up to 24 hours."));
+    throw Error(t("api.chooseAFutureMaintenanceWindow"));
   for (const name of devices) {
     const d = fleet.devices.find((item) => item.name === name);
-    if (!d) throw Error(`${t("Nie znaleziono urządzenia", "Device not found")}: ${name}`);
+    if (!d) throw Error(`${t("common.deviceNotFound")}: ${name}`);
     const reason = rolloutBlock(d, fleet.profiles, now, fleet.rollout_key);
     const w = d.maintenance;
     if (reason) throw Error(`${name}: ${reason}`);
     if (!w || "public_key" in w) continue;
     if (starts < w.starts || (period && ends > w.ends))
-      throw Error(`${name}: ${t("termin poza lokalnym oknem serwisowym.", "outside the local maintenance window.")}`);
+      throw Error(`${name}: ${t("api.outsideTheLocalMaintenanceWindow")}`);
     ends = Math.min(ends, w.ends);
   }
   // Check the next occurrence only. The server knows later ones and has the final say.
   for (const { name, next_window: next } of fleet.devices)
     if (next && devices.includes(name) && ends <= next[0])
-      throw Error(`${name}: ${t("termin kończy się przed najbliższym oknem grup", "the schedule ends before the next group window")} (${new Date(next[0] * 1000).toLocaleString(locale())}).`);
+      throw Error(`${name}: ${t("api.theScheduleEndsBeforeThe")} (${new Date(next[0] * 1000).toLocaleString(locale())}).`);
   return { devices, starts, ends };
 }

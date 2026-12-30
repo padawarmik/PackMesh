@@ -26,7 +26,7 @@ function Target({ pkg, platform, mappings, others, save, close, search }: {
   return (
     <div className="package-target">
       <label>
-        {t(`Nazwa pakietu ${pkg} na ${platforms[platform]}`, `Name of ${pkg} on ${platforms[platform]}`)}
+        {t("packageTable.nameOfOn", { name: pkg, platform: platforms[platform] })}
         <input
           value={value}
           autoFocus
@@ -35,17 +35,17 @@ function Target({ pkg, platform, mappings, others, save, close, search }: {
           onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); apply(value.trim()); } }}
         />
       </label>
-      {error && <p role="alert">{t("Nieprawidłowa nazwa dla tego systemu.", "Invalid name for this system.")}</p>}
+      {error && <p role="alert">{t("packageTable.invalidNameForThisSystem")}</p>}
       <p>
         {platform === "windows"
-          ? t("Puste pole: Windows pominie ten pakiet.", "Leave empty to skip this package on Windows.")
-          : t(`Puste pole: ta sama nazwa, ${pkg}.`, `Leave empty to use the same name, ${pkg}.`)}
-        {!!others.length && <> {t("Zmiana obejmie też grupy:", "This also affects the groups:")} {others.join(", ")}.</>}
+          ? t("packageTable.leaveEmptyToSkipThis")
+          : t("packageTable.leaveEmptyToUseThe", { name: pkg })}
+        {!!others.length && <> {t("packageTable.thisAlsoAffectsTheGroups")} {others.join(", ")}.</>}
       </p>
       <PackageSearch search={search} platform={platform} initial={pkg} native add={apply} />
       <div className="row">
-        <button type="button" onClick={close}>{t("Anuluj", "Cancel")}</button>
-        <button type="button" className="outline" onClick={() => apply(value.trim())}>{t("Zastosuj", "Apply")}</button>
+        <button type="button" onClick={close}>{t("common.cancel")}</button>
+        <button type="button" className="outline" onClick={() => apply(value.trim())}>{t("packageTable.apply")}</button>
       </div>
     </div>
   );
@@ -76,7 +76,7 @@ export function PackageTable({ group, profiles, packages, setPackages, search, c
         <table>
           <thead>
             <tr>
-              <th>{t("Pakiet", "Package")}</th>
+              <th>{t("common.package")}</th>
               {Object.values(platforms).map(label => <th key={label}>{label}</th>)}
               <th />
             </tr>
@@ -96,10 +96,10 @@ export function PackageTable({ group, profiles, packages, setPackages, search, c
                             type="button"
                             className={name ? "link" : "link amber"}
                             aria-expanded={active}
-                            aria-label={`${pkg}, ${platforms[platform]}: ${name ?? t("pominięty", "skipped")}`}
+                            aria-label={`${pkg}, ${platforms[platform]}: ${name ?? t("packageTable.skipped")}`}
                             onClick={() => setEditing(active ? undefined : { pkg, platform })}
                           >
-                            {name ?? t("pominięty", "skipped")}
+                            {name ?? t("packageTable.skipped")}
                           </button>
                         ) : name ? <span>{name}</span> : <span className="muted">—</span>}
                       </td>
@@ -109,7 +109,7 @@ export function PackageTable({ group, profiles, packages, setPackages, search, c
                     <button
                       type="button"
                       className="package-remove"
-                      aria-label={t(`Usuń ${pkg} z grupy`, `Remove ${pkg} from the group`)}
+                      aria-label={t("packageTable.removeFromTheGroup", { name: pkg })}
                       onClick={() => {
                         setPackages(packages.filter(other => other !== pkg));
                         if (editing?.pkg === pkg) setEditing(undefined);
@@ -137,12 +137,9 @@ export function PackageTable({ group, profiles, packages, setPackages, search, c
           </tbody>
         </table>
       )}
-      <p>{t(
-        "Kliknij nazwę w kolumnie systemu, aby ją zmienić lub wyszukać. Windows wymaga dokładnego ID z WinGet lub Chocolatey.",
-        "Click a name in a system column to change it or search for it. Windows needs an exact WinGet or Chocolatey ID.",
-      )}</p>
+      <p>{t("packageTable.clickANameInA")}</p>
       <label>
-        {t("Dodaj pakiety", "Add packages")}
+        {t("packageTable.addPackages")}
         <textarea
           name="new_packages"
           rows={2}
@@ -152,7 +149,7 @@ export function PackageTable({ group, profiles, packages, setPackages, search, c
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); addTyped(); } }}
         />
       </label>
-      <button type="button" className="outline" disabled={!text.trim()} onClick={addTyped}>{t("Dodaj do tabeli", "Add to table")}</button>
+      <button type="button" className="outline" disabled={!text.trim()} onClick={addTyped}>{t("packageTable.addToTable")}</button>
       <PackageSearch search={search} add={add} />
     </div>
   );

@@ -45,8 +45,8 @@ export function PackageSearch({ search, add, platform, initial = "", native = fa
     }
   }
   return <details open={native}>
-    <summary>{choice ? t(`Szukaj w ${labels[choice]}`, `Search ${labels[choice]}`) : t("Szukaj w Arch Linux i Flathub", "Search Arch Linux and Flathub")}</summary>
-    <label>{t("Źródło pakietów", "Package source")}
+    <summary>{choice ? t("catalog.searchIn", { source: labels[choice] }) : t("catalog.searchArchLinuxAndFlathub")}</summary>
+    <label>{t("catalog.packageSource")}
       <select value={choice} disabled={pending} onChange={(e) => {
         setChoice(e.target.value as Choice);
         setResults(undefined);
@@ -55,24 +55,24 @@ export function PackageSearch({ search, add, platform, initial = "", native = fa
         {options.map(key => <option key={key} value={key}>{labels[key]}</option>)}
       </select>
     </label>
-    <p>{choice ? t("Zapytanie trafi tylko do wybranego katalogu.", "Only the selected catalog will receive your query.") : t("Zapytanie trafi do obu katalogów.", "Both catalogs will receive your query.")} {native ? t("Kliknij wynik, aby go użyć.", "Click a result to use it.") : t("Kliknij wynik, aby dodać pakiet do formularza.", "Click a result to add the package to the form.")}</p>
+    <p>{choice ? t("catalog.onlyTheSelectedCatalogWill") : t("catalog.bothCatalogsWillReceiveYour")} {native ? t("catalog.clickAResultToUse") : t("catalog.clickAResultToAdd")}</p>
     <div className="row">
-      <input type="search" aria-label={t("Nazwa pakietu", "Package name")} value={query} disabled={pending} maxLength={100}
+      <input type="search" aria-label={t("common.packageName")} value={query} disabled={pending} maxLength={100}
         onChange={(e) => { setQuery(e.target.value); setResults(undefined); setError(false); }}
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void run(); } }} />
-      <button type="button" disabled={pending || query.trim().length < 2} onClick={run}>{pending ? t("Szukam…", "Searching…") : t("Szukaj", "Search")}</button>
+      <button type="button" disabled={pending || query.trim().length < 2} onClick={run}>{pending ? t("common.searching") : t("catalog.search")}</button>
     </div>
-    {error && <p role="alert">{t("Wyszukiwanie nie powiodło się.", "Search failed.")}</p>}
+    {error && <p role="alert">{t("common.searchFailed")}</p>}
     {results && sources.map((source) => {
       const rows = results[source];
       return <div key={source}>
         <strong>{labels[source]}</strong>
-        {!rows ? <p>{t("Katalog niedostępny.", "Catalog unavailable.")}</p> : !rows.length ? <p>{t("Brak wyników.", "No results.")}</p> : rows.map((pkg) => (
+        {!rows ? <p>{t("catalog.catalogUnavailable")}</p> : !rows.length ? <p>{t("common.noResults")}</p> : rows.map((pkg) => (
           <div key={`${pkg.source}:${pkg.id}`}>
             <button type="button" className="link" onClick={(e) => {
               add(pkg.id, e.currentTarget.form!);
-            }}>+ {pkg.id}</button> {pkg.source} · {pkg.version || t("brak wersji", "no version")}
-            {source === "flathub" && (pkg.verified === true ? " · Verified" : pkg.verified === false ? t(" · Bez weryfikacji", " · Unverified") : t(" · Weryfikacja nieznana", " · Verification unknown"))}
+            }}>+ {pkg.id}</button> {pkg.source} · {pkg.version || t("catalog.noVersion")}
+            {source === "flathub" && (pkg.verified === true ? " · Verified" : pkg.verified === false ? t("catalog.unverified") : t("catalog.verificationUnknown"))}
           </div>
         ))}
       </div>;

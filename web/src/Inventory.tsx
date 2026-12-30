@@ -27,11 +27,11 @@ type Props = {
 export const sources = () => ({
   winget: "WinGet",
   choco: "Chocolatey",
-  registry: t("Rejestr Windows · tylko odczyt", "Windows registry · read only"),
+  registry: t("inventory.windowsRegistryReadOnly"),
   apt: "APT · Debian / Ubuntu",
   pacman: "Pacman",
-  foreign: t("Obce (AUR lub lokalne)", "Foreign (AUR or local)"),
-  flatpak: t("Flatpak użytkownika", "User Flatpak"),
+  foreign: t("inventory.foreignAurOrLocal"),
+  flatpak: t("inventory.userFlatpak"),
 });
 
 function useReport(name: string, load: Props["load"], revision: number, seen?: number | null) {
@@ -58,19 +58,16 @@ function Summary({ name, report }: { name: string; report: Report }) {
     <p>
       <strong>{name}</strong> ·{" "}
       {report.inventory === null
-        ? t("Brak danych", "No data")
-        : t(`Pakiety: ${report.inventory.length}`, `Packages: ${report.inventory.length}`)}{" "}
-      · {t("Ostatni kontakt:", "Last seen:")}{" "}
+        ? t("common.noData")
+        : t("inventory.packages", { count: report.inventory.length })}{" "}
+      · {t("inventory.lastSeen")}{" "}
       {report.last_seen === null
-        ? t("nigdy", "never")
+        ? t("inventory.never")
         : new Date(report.last_seen * 1000).toLocaleString(locale())}
       {report.inventory === null && (
         <>
           <br />
-          {t(
-            "Sprawdź, czy agent ma wersję 0.2.0 lub nowszą i czy ostatnia synchronizacja się powiodła.",
-            "Check that the agent is version 0.2.0 or later and that the last sync succeeded.",
-          )}
+          {t("inventory.checkThatTheAgentIs")}
         </>
       )}
     </p>
@@ -80,14 +77,14 @@ function Version({ item, report }: { item?: Installed; report: Report }) {
   return item ? (
     <span>
       <code>{item.version || "—"}</code>
-      {item.update && <small>{t("Aktualizacja:", "Update:")} {item.update}</small>}
-      {item.vulnerable && <small className="amber">{t("Znana podatność", "Known vulnerability")}</small>}
-      <small>{sources()[item.source]} · {item.dependency ? t("Zależność", "Dependency") : t("Jawnie", "Explicit")}</small>
+      {item.update && <small>{t("inventory.update")} {item.update}</small>}
+      {item.vulnerable && <small className="amber">{t("inventory.knownVulnerability")}</small>}
+      <small>{sources()[item.source]} · {item.dependency ? t("inventory.dependency") : t("inventory.explicit")}</small>
     </span>
   ) : report.inventory === null ? (
-    <span className="muted">{t("Brak danych", "No data")}</span>
+    <span className="muted">{t("common.noData")}</span>
   ) : (
-    <span className="amber">{t("Brak", "Missing")}</span>
+    <span className="amber">{t("common.missing")}</span>
   );
 }
 export function Inventory(props: Props) {
@@ -101,13 +98,13 @@ export function Inventory(props: Props) {
     <section className="inventory">
       {!!others.length && (
         <label className="row">
-          {t("Porównaj z", "Compare with")}{" "}
+          {t("common.compareWith")}{" "}
           <select
-            aria-label={t("Porównaj z", "Compare with")}
+            aria-label={t("common.compareWith")}
             value={peer}
             onChange={(e) => setPeer(e.target.value)}
           >
-            <option value="">{t("Bez porównania", "No comparison")}</option>
+            <option value="">{t("inventory.noComparison")}</option>
             {others.map((d) => (
               <option key={d.name}>{d.name}</option>
             ))}
@@ -116,16 +113,16 @@ export function Inventory(props: Props) {
       )}
       {peer &&
         (!second ? (
-          <p role="status">{t("Pobieranie porównania…", "Loading comparison…")}</p>
+          <p role="status">{t("inventory.loadingComparison")}</p>
         ) : (
           !second.report && (
-            <p role="alert">{t("Nie udało się pobrać raportu dla", "Could not load the report for")} {peer}.</p>
+            <p role="alert">{t("inventory.couldNotLoadTheReport")} {peer}.</p>
           )
         ))}
       {!first ? (
-        <p role="status">{t("Pobieranie raportu…", "Loading report…")}</p>
+        <p role="status">{t("inventory.loadingReport")}</p>
       ) : !first.report ? (
-        <p role="alert">{t("Nie udało się pobrać raportu. Otwórz kartę ponownie.", "Could not load the report. Reopen the tab.")}</p>
+        <p role="alert">{t("inventory.couldNotLoadTheReportReopen")}</p>
       ) : (
         <Packages
           {...props}
@@ -151,6 +148,7 @@ function Packages({
   const [source, setSource] = useState("");
   const [reason, setReason] = useState("");
   const [diff, setDiff] = useState(false);
+  const [ignoreVersions, setIgnoreVersions] = useState(false);
   const [outside, setOutside] = useState(false);
   const [pending, setPending] = useState(updates);
   const updatable = useMemo(() => first.inventory?.filter(item => item.update).length ?? 0, [first]);
@@ -161,8 +159,8 @@ function Packages({
   const common = useMemo(() => first.inventory && second?.inventory
     ? explicitSelection(first.inventory, second.inventory) : null, [first, second]);
   const rows = useMemo(
-    () => compareInstalled(first.inventory, second?.inventory ?? null),
-    [first, second],
+    () => compareInstalled(first.inventory, second?.inventory ?? null, diff && ignoreVersions),
+    [first, second, diff, ignoreVersions],
   );
   const block = removalBlock(fleet, name, first.last_seen);
   const needle = query.trim().toLowerCase();
@@ -184,16 +182,16 @@ function Packages({
           <button onClick={() => {
             setPreset(`device:${name}`);
             setSelection(explicitSelection(first.inventory!));
-          }}>{t("Importuj wszystkie jawne do profilu", "Import all explicitly installed packages into the profile")}</button>
+          }}>{t("inventory.importAllExplicitlyInstalledPackages")}</button>
         )}
         {!!common?.size && (
           <button onClick={() => { setPreset("new"); setSelection(common); }}>
-            {t("Zaproponuj grupę ze wspólnych jawnych", "Suggest a group of shared explicitly installed packages")} ({common.size})
+            {t("inventory.suggestAGroupOfShared")} ({common.size})
           </button>
         )}
       </div>
       {!rows.length ? (
-        first.inventory?.length === 0 && <p>{t("Lista pakietów jest pusta.", "The package list is empty.")}</p>
+        first.inventory?.length === 0 && <p>{t("inventory.thePackageListIsEmpty")}</p>
       ) : (
         <>
           <div className="row" onChange={() => setLimit(100)}>
@@ -201,18 +199,18 @@ function Packages({
               <Search />
               <input
                 type="search"
-                aria-label={t("Szukaj w raporcie", "Search report")}
-                placeholder={t("Szukaj pakietu", "Search packages")}
+                aria-label={t("inventory.searchReport")}
+                placeholder={t("common.searchPackages")}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
             </div>
             <select
-              aria-label={t("Źródło", "Source")}
+              aria-label={t("inventory.source")}
               value={source}
               onChange={(e) => setSource(e.target.value)}
             >
-              <option value="">{t("Wszystkie źródła", "All sources")}</option>
+              <option value="">{t("inventory.allSources")}</option>
               {Object.entries(sources()).map(([id, label]) => (
                 <option key={id} value={id}>
                   {label}
@@ -220,13 +218,13 @@ function Packages({
               ))}
             </select>
             <select
-              aria-label={t("Rodzaj instalacji", "Installation type")}
+              aria-label={t("inventory.installationType")}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
             >
-              <option value="">{t("Wszystkie rodzaje", "All types")}</option>
-              <option value="direct">{t("Instalowane jawnie", "Explicitly installed")}</option>
-              <option value="dependency">{t("Zależności", "Dependencies")}</option>
+              <option value="">{t("inventory.allTypes")}</option>
+              <option value="direct">{t("inventory.explicitlyInstalled")}</option>
+              <option value="dependency">{t("inventory.dependencies")}</option>
             </select>
             {(pending || !!updatable) && (
               <label>
@@ -235,7 +233,7 @@ function Packages({
                   checked={pending}
                   onChange={(e) => setPending(e.target.checked)}
                 />{" "}
-                {t("Tylko do aktualizacji", "Updates only")} ({updatable})
+                {t("common.updatesOnly")} ({updatable})
               </label>
             )}
             {(outside || !!unmanaged.size) && (
@@ -245,7 +243,7 @@ function Packages({
                   checked={outside}
                   onChange={(e) => setOutside(e.target.checked)}
                 />{" "}
-                {t("Tylko poza profilem", "Outside the profile only")} ({unmanaged.size})
+                {t("inventory.outsideTheProfileOnly")} ({unmanaged.size})
               </label>
             )}
             {comparable && (
@@ -255,24 +253,31 @@ function Packages({
                   checked={diff}
                   onChange={(e) => setDiff(e.target.checked)}
                 />{" "}
-                {t("Tylko różnice", "Differences only")}
+                {t("inventory.differencesOnly")}
+              </label>
+            )}
+            {comparable && diff && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={ignoreVersions}
+                  onChange={(e) => setIgnoreVersions(e.target.checked)}
+                />{" "}
+                {t("inventory.ignoreVersionDifferences")}
               </label>
             )}
           </div>
           <p>
-            {t(
-              `Wyniki: ${hits.length} z ${rows.length} · Wybierasz pakiety z urządzenia ${name}.`,
-              `Results: ${hits.length} of ${rows.length} · Selecting packages from ${name}.`,
-            )}
+            {t("inventory.resultsOfSelectingPackagesFrom", { count: hits.length, total: rows.length, device: name })}
           </p>
-          {fleet.admin && block.all && <p>{t("Odinstalowanie niedostępne:", "Uninstalling unavailable:")} {block.all}</p>}
+          {fleet.admin && block.all && <p>{t("inventory.uninstallingUnavailable")} {block.all}</p>}
           <div
             className="installed-list"
-            key={JSON.stringify([source, reason, query, diff, outside, pending])}
+            key={JSON.stringify([source, reason, query, diff, ignoreVersions, outside, pending])}
           >
             <div className="installed-row muted">
-              <span>{t("Pakiet i źródło", "Package and source")}</span>
-              <span>{second ? name : t("Wersja", "Version")}</span>
+              <span>{t("inventory.packageAndSource")}</span>
+              <span>{second ? name : t("inventory.version")}</span>
               {second && <span>{peer}</span>}
             </div>
             {hits
@@ -284,7 +289,7 @@ function Packages({
                       type="checkbox"
                       disabled={!left || left.source === "registry" || !fleet.admin}
                       checked={selection.has(key)}
-                      aria-label={t(`Wybierz ${item.name}`, `Select ${item.name}`)}
+                      aria-label={t("inventory.select", { name: item.name })}
                       onChange={(e) => {
                         const next = new Map(selection);
                         if (e.target.checked && left) next.set(key, left);
@@ -294,11 +299,11 @@ function Packages({
                     />
                     <span>
                       <code>{item.name}</code>
-                      {comparable && !left && <small>{t("Brakujący na", "Missing on")} {name}</small>}
-                      {comparable && !right && <small>{t("Dodatkowy na", "Extra on")} {name}</small>}
-                      {difference === "source" && <small>{t("Różne źródła", "Different sources")}</small>}
+                      {comparable && !left && <small>{t("inventory.missingOn")} {name}</small>}
+                      {comparable && !right && <small>{t("inventory.extraOn")} {name}</small>}
+                      {difference === "source" && <small>{t("inventory.differentSources")}</small>}
                       {difference === "version" && (
-                        <small className="amber">{t("Różne wersje", "Different versions")}</small>
+                        <small className="amber">{t("inventory.differentVersions")}</small>
                       )}
                     </span>
                   </label>
@@ -308,15 +313,12 @@ function Packages({
                       <button
                         type="button"
                         className="danger"
-                        aria-label={t(`Odinstaluj ${left.name}`, `Uninstall ${left.name}`)}
-                        title={block.item(left) ?? (remove ? t(`Odinstaluj ${left.name} z ${name}`, `Uninstall ${left.name} from ${name}`)
-                          : t("Poczekaj na koniec operacji lub odświeżenie danych.", "Wait until the operation ends or the data is refreshed."))}
+                        aria-label={t("inventory.uninstallPackage", { name: left.name })}
+                        title={block.item(left) ?? (remove ? t("inventory.uninstallFrom", { name: left.name, device: name })
+                          : t("inventory.waitUntilTheOperationEnds"))}
                         disabled={!remove || !!block.item(left)}
                         onClick={async () => {
-                          if (!left.dependency || await ask(t(
-                            `${left.name} zainstalowano automatycznie, razem z innym pakietem. Odinstalować? Jeśli inny pakiet go wymaga, system odmówi.`,
-                            `${left.name} was installed automatically with another package. Uninstall it? The system refuses if another package needs it.`,
-                          ), t("Odinstaluj", "Uninstall"))) remove?.(left);
+                          if (!left.dependency || await ask(t("inventory.wasInstalledAutomaticallyWithAnother", { name: left.name }), t("inventory.uninstall"))) remove?.(left);
                         }}
                       >
                         <X size={16} aria-hidden="true" />
@@ -326,10 +328,10 @@ function Packages({
                   {second && <Version item={right} report={second} />}
                 </div>
               ))}
-            {!hits.length && <p>{t("Brak wyników.", "No results.")}</p>}
+            {!hits.length && <p>{t("common.noResults")}</p>}
             {hits.length > limit && (
               <button className="link" onClick={() => setLimit(limit + 100)}>
-                {t("Pokaż więcej", "Show more")}
+                {t("inventory.showMore")}
               </button>
             )}
           </div>
@@ -377,68 +379,65 @@ function Destination({
   const changes = review?.changes ?? [];
   function preview() {
     try {
-      if (!target) throw Error(t("Wybierz cel.", "Select a destination."));
+      if (!target) throw Error(t("inventory.selectADestination"));
       const result = stage(profiles, destination, items, allowAur, fleet.devices);
       validate(result.draft);
       setReview(result);
       setError("");
     } catch (e) {
       setError(
-        e instanceof Error ? e.message : t("Nie udało się przygotować zmian.", "Could not prepare changes."),
+        e instanceof Error ? e.message : t("inventory.couldNotPrepareChanges"),
       );
     }
   }
   return (
     <div className="destination">
       <div className="row">
-        <strong className="grow">{t("Wybrano:", "Selected:")} {items.length}</strong>
+        <strong className="grow">{t("inventory.selected")} {items.length}</strong>
         <button className="link" onClick={clear}>
-          {t("Wyczyść wybór", "Clear selection")}
+          {t("common.clearSelection")}
         </button>
       </div>
       {review ? (
         <>
           <strong>
             {destination.kind === "device"
-              ? t("Dodatkowe pakiety urządzenia", "Additional device packages")
+              ? t("inventory.additionalDevicePackages")
               : destination.kind === "new"
-                ? t("Nowa grupa", "New group")
-                : t("Grupa", "Group")}
+                ? t("inventory.newGroup")
+                : t("common.group")}
             : {destination.name}
           </strong>
           <p>
-            {t("Do dodania:", "To add:")} {review.added.length} · {t("Rewizja bazowa", "Base revision")} #{fleet.revision}
+            {t("inventory.toAdd")} {review.added.length} · {t("inventory.baseRevision")} #{fleet.revision}
           </p>
           <pre>{review.added.join("\n")}</pre>
           <p>
-            {t("Urządzenia:", "Devices:")}{" "}
+            {t("inventory.devices")}{" "}
             {review.affected.join(", ") ||
-              t("brak — przypisz grupę w profilu urządzenia", "none — assign the group in a device profile")}
+              t("inventory.noneAssignTheGroupIn")}
             .
           </p>
           {!!changes.length && <details open>
-            <summary>{t("Mapowania i pominięcia według platformy", "Mappings and skipped packages by platform")}</summary>
+            <summary>{t("inventory.mappingsAndSkippedPackagesBy")}</summary>
             <pre>{changes.join("\n")}</pre>
           </details>}
           {!!review.exceptions.length && (
             <p className="amber">
-              {t("Wykluczenia zachowują pierwszeństwo:", "Exclusions still take precedence:")}{" "}
+              {t("inventory.exclusionsStillTakePrecedence")}{" "}
               {review.exceptions.join(", ")}
             </p>
           )}
           <p>
-            {t(
-              "Po publikacji agent zastosuje tryb urządzenia. Tryb automatyczny może instalować aplikacje z Flathub Verified dla użytkownika. Wersje nie są przypinane.",
-              "After publication, the agent follows the device mode. Automatic mode can install verified Flathub apps for the user. Versions are not pinned.",
-            )}
+            {t("inventory.afterPublicationTheAgentFollows")}
           </p>
           <div className="row">
-            <button onClick={() => setReview(undefined)}>{t("Wróć", "Back")}</button>
+            <button onClick={() => setReview(undefined)}>{t("inventory.back")}</button>
             <button
               className="primary"
               onClick={() => publish(() => review.draft)}
             >
-              {t("Opublikuj", "Publish")}
+              {t("common.publish")}
             </button>
           </div>
         </>
@@ -446,20 +445,20 @@ function Destination({
         <>
           <div className="row" onChange={() => setError("")}>
             <select
-              aria-label={t("Dodaj do", "Add to")}
+              aria-label={t("inventory.addTo")}
               value={target}
               onChange={(e) => setTarget(e.target.value)}
             >
-              <option value="">{t("Dodaj do…", "Add to…")}</option>
-              <option value="new">{t("Nowa grupa", "New group")}</option>
-              <optgroup label={t("Grupy", "Groups")}>
+              <option value="">{t("inventory.addToPlaceholder")}</option>
+              <option value="new">{t("inventory.newGroup")}</option>
+              <optgroup label={t("common.groups")}>
                 {Object.keys(profiles.groups).map((id) => (
                   <option key={id} value={`group:${id}`}>
                     {id}
                   </option>
                 ))}
               </optgroup>
-              <optgroup label={t("Urządzenia · dodatkowe pakiety", "Devices · additional packages")}>
+              <optgroup label={t("inventory.devicesAdditionalPackages")}>
                 {Object.keys(profiles.devices)
                   .filter((id) => id !== name || initialTarget === `device:${name}`)
                   .map((id) => (
@@ -471,30 +470,27 @@ function Destination({
             </select>
             {target === "new" && (
               <input
-                aria-label={t("Nazwa grupy", "Group name")}
-                placeholder={t("Nazwa grupy", "Group name")}
+                aria-label={t("common.groupName")}
+                placeholder={t("common.groupName")}
                 value={group}
                 onChange={(e) => setGroup(e.target.value)}
               />
             )}
             {!!foreign.length && (
               <label className="amber">
-                {t(
-                  "Pakiety obce mogą pochodzić z AUR lub być lokalne. Nie sprawdzono ich dostępności w AUR:",
-                  "Foreign packages may be from the AUR or installed locally. Their availability in the AUR has not been checked:",
-                )}{" "}
+                {t("inventory.foreignPackagesMayBeFrom")}{" "}
                 {foreign.map((item) => item.name).join(", ")}.<br />
                 <input
                   type="checkbox"
-                  aria-label={t("Użyj prefiksu aur:", "Use the aur: prefix")}
+                  aria-label={t("inventory.useTheAurPrefix")}
                   checked={allowAur}
                   onChange={(e) => setAllowAur(e.target.checked)}
                 />{" "}
-                {t("Użyj prefiksu", "Use the prefix")} <code>aur:</code> {t("dla tych pakietów", "for these packages")}
+                {t("inventory.useThePrefix")} <code>aur:</code> {t("inventory.forThesePackages")}
               </label>
             )}
             <button className="primary" onClick={preview}>
-              {t("Sprawdź zmiany", "Review changes")}
+              {t("inventory.reviewChanges")}
             </button>
           </div>
           {error && <p role="alert">{error}</p>}

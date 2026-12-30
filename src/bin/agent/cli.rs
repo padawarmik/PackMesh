@@ -1,4 +1,6 @@
-use super::{Client, Result, StatusCode, files::Dir, origin, remote, token_name, valid_device};
+use super::{
+    Client, Result, StatusCode, files::Dir, i18n::t, origin, remote, token_name, valid_device,
+};
 use std::{
     collections::BTreeMap,
     io::{self, IsTerminal, Write},
@@ -29,14 +31,14 @@ enum Problem {
 impl Problem {
     fn label(self) -> &'static str {
         match self {
-            Self::Unconfigured => "Brak konfiguracji",
-            Self::Unpaired => "Brak bezpiecznego pliku parowania",
-            Self::Denied => "Odmowa dostępu · sprawdź parowanie",
-            Self::NotFound => "Nie znaleziono urządzenia",
-            Self::Server => "Nieprawidłowa odpowiedź serwera",
-            Self::Timeout => "Przekroczono czas połączenia",
-            Self::Network => "Błąd połączenia · sprawdź sieć i TLS",
-            Self::System => "Nieznany system",
+            Self::Unconfigured => t("problemUnconfigured"),
+            Self::Unpaired => t("problemUnpaired"),
+            Self::Denied => t("problemDenied"),
+            Self::NotFound => t("problemNotFound"),
+            Self::Server => t("problemServer"),
+            Self::Timeout => t("problemTimeout"),
+            Self::Network => t("problemNetwork"),
+            Self::System => t("problemSystem"),
         }
     }
 }
@@ -60,7 +62,7 @@ impl Settings {
         };
         let Some(text) = text else { return Ok(cfg) };
         let mut values = BTreeMap::new();
-        let invalid = "Nieobsługiwany format agent.env. Sprawdź plik ręcznie.";
+        let invalid = t("unsupportedSettings");
         for line in text.lines() {
             let line_trimmed = line.trim();
             if !line_trimmed.is_empty() && !line_trimmed.starts_with(['#', ';']) {
@@ -163,7 +165,7 @@ impl Settings {
 
     async fn status(&self, client: &Client, dir: &Dir) -> (&'static str, bool, bool) {
         match self.check(client, dir).await {
-            Ok(panel) => ("Połączono · dostęp potwierdzony", true, panel),
+            Ok(panel) => (t("valueConnected"), true, panel),
             Err(problem) => (problem.label(), false, false),
         }
     }
@@ -174,12 +176,13 @@ fn ask(prompt: &str) -> Result<String> {
     io::stdout().flush()?;
     let mut line = String::new();
     if io::stdin().read_line(&mut line)? == 0 {
-        return Err("Koniec sesji".into());
+        return Err(t("sessionEnded").into());
     }
     Ok(line.trim().to_owned())
 }
 fn confirm(prompt: &str) -> Result<bool> {
-    Ok(ask(&format!("{prompt} [t/N]"))?.eq_ignore_ascii_case("t"))
+    let yes = t("yesKey");
+    Ok(ask(&format!("{prompt} [{yes}/N]"))?.eq_ignore_ascii_case(yes))
 }
 pub(super) fn report_options(
     saved: Option<&str>,
@@ -296,12 +299,12 @@ pub(super) fn enable_timer() -> Result<()> {
 fn timer() -> &'static str {
     match systemctl().args(["is-active", TIMER]).output() {
         Ok(out) => match out.stdout.trim_ascii() {
-            b"active" => "aktywny",
-            b"inactive" => "nieaktywny",
-            b"failed" => "błąd",
-            _ => "niedostępny",
+            b"active" => t("valueTimerActive"),
+            b"inactive" => t("valueTimerInactive"),
+            b"failed" => t("valueTimerFailed"),
+            _ => t("valueTimerUnavailable"),
         },
-        Err(_) => "niedostępny",
+        Err(_) => t("valueTimerUnavailable"),
     }
 }
 
@@ -374,63 +377,63 @@ impl Screen<'_> {
         let row = |label: &str, dot, value: &str| (label.to_owned(), dot, value.to_owned());
         let state = |on| Some(if on { GREEN } else { RED });
         let mut rows = vec![
-            row("Połączenie", state(self.connected), self.status),
-            row("Timer", state(self.timer == "aktywny"), self.timer),
+            row(t("labelConnection"), state(self.connected), self.status),
+            row(
+                t("labelTimer"),
+                state(self.timer == t("valueTimerActive")),
+                self.timer,
+            ),
         ];
         if let Some(on) = self.linger {
             rows.push(row(
-                "Po wylogowaniu",
+                t("labelAfterSignOut"),
                 Some(if on { GREEN } else { YELLOW }),
                 if on {
-                    "działa dalej"
+                    t("valueKeepsRunning")
                 } else {
-                    "zatrzymuje się"
+                    t("valueStops")
                 },
             ));
         }
-        rows.push(row("Platforma", None, self.platform));
+        rows.push(row(t("labelPlatform"), None, self.platform));
         if !cfg.device.is_empty() {
-            rows.push(row("Serwer", None, &cfg.base));
-            rows.push(row("Urządzenie", None, &cfg.device));
+            rows.push(row(t("labelServer"), None, &cfg.base));
+            rows.push(row(t("labelDevice"), None, &cfg.device));
         }
         let mut out = format!(
             "\n  {} {}\n\n",
             paint(color, TITLE, "PackMesh Agent"),
             paint(color, DIM, env!("CARGO_PKG_VERSION"))
         );
-        out += &frame(color, "Stan", &rows);
+        out += &frame(color, t("titleStatus"), &rows);
 
         let choice = |on| Some(if on { GREEN } else { DIM });
-        let yes = |on| if on { "tak" } else { "nie" };
-        let mut rows = vec![row("[1] Serwer i parowanie", None, "")];
+        let yes = |on| if on { t("valueYes") } else { t("valueNo") };
+        let mut rows = vec![row(t("labelMenuPair"), None, "")];
         if !cfg.device.is_empty() {
             let checks = cfg.checks(self.panel);
             let source = if cfg.health.is_none() {
-                "ustawienie z panelu"
+                t("valueFromDashboard")
             } else {
-                "ustawienie lokalne"
+                t("valueLocal")
             };
             rows.extend([
-                row("[2] Raport systemu", choice(cfg.system), yes(cfg.system)),
+                row(t("labelMenuSystem"), choice(cfg.system), yes(cfg.system)),
                 row(
-                    "[3] Stan aktualizacji",
+                    t("labelMenuHealth"),
                     choice(checks),
                     &format!("{} · {source}", yes(checks)),
                 ),
-                row("[4] Włącz timer", None, ""),
-                row("[5] Wyłącz timer", None, ""),
-                row(
-                    "[6] Zaufaj serwerowi",
-                    None,
-                    "centralne aktualizacje systemu",
-                ),
+                row(t("labelMenuTimerOn"), None, ""),
+                row(t("labelMenuTimerOff"), None, ""),
+                row(t("labelMenuTrust"), None, t("valueCentralUpgrades")),
             ]);
         }
         if let Some(on) = self.linger {
-            rows.push(row("[7] Po wylogowaniu", choice(on), yes(on)));
+            rows.push(row(t("labelMenuAfterSignOut"), choice(on), yes(on)));
         }
-        out += &frame(color, "Ustawienia", &rows);
-        out += &format!("\n  {}\n\n", paint(color, DIM, "[r] Odśwież   [q] Wyjdź"));
+        out += &frame(color, t("titleSettings"), &rows);
+        out += &format!("\n  {}\n\n", paint(color, DIM, t("menuFooter")));
         match self.notice {
             Ok("") => {}
             Ok(text) => out += &format!("  {}\n\n", paint(color, GREEN, &format!("✓ {text}"))),
@@ -445,12 +448,12 @@ pub async fn session(client: &Client) -> Result<()> {
         return Err(super::USAGE.into());
     }
     if std::fs::metadata("/proc/self")?.uid() == 0 {
-        return Err("Uruchom bez sudo".into());
+        return Err(t("runWithoutSudo").into());
     }
     let dir = Dir::config(true)?;
     let mut saved = dir.settings()?;
     let mut cfg = Settings::parse(saved.as_deref())?;
-    println!("Sprawdzam połączenie z serwerem…");
+    println!("{}", t("checkingConnection"));
     let (mut status, mut connected, mut panel) = cfg.status(client, &dir).await;
     let mut notice = Ok("");
     let color = std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
@@ -467,29 +470,27 @@ pub async fn session(client: &Client) -> Result<()> {
             notice,
         };
         print!("\x1b[2J\x1b[H{}", screen.render(color));
-        let choice = ask("Wybór ›")?;
+        let choice = ask(t("choicePrompt"))?;
         notice = Ok("");
         match choice.as_str() {
             "q" | "Q" => return Ok(()),
             "r" | "R" => {}
             "1" => {
-                let url = ask("Adres HTTPS (Enter anuluje):")?;
+                let url = ask(t("askAddress"))?;
                 if url.is_empty() {
                     continue;
                 }
                 let Ok(base) = origin(&url) else {
-                    notice = Err("Nieprawidłowy adres serwera.");
+                    notice = Err(t("invalidAddress"));
                     continue;
                 };
-                let device = ask("Identyfikator urządzenia:")?;
+                let device = ask(t("askDevice"))?;
                 if !valid_device(&device) {
-                    notice = Err("Nieprawidłowy identyfikator.");
+                    notice = Err(t("invalidDevice"));
                     continue;
                 }
-                println!(
-                    "{base} / {device}\nTimer będzie raportować pełną listę pakietów. Tryb Auto może instalować pakiety."
-                );
-                if !confirm("Użyć tej konfiguracji?")? {
+                println!("{base} / {device}\n{}", t("reportingNotice"));
+                if !confirm(t("confirmSettings"))? {
                     continue;
                 }
                 let candidate = Settings {
@@ -499,7 +500,7 @@ pub async fn session(client: &Client) -> Result<()> {
                 };
                 if let Err(reason) = candidate.check(client, &dir).await {
                     println!("{}", reason.label());
-                    if !confirm("Nie potwierdzono dostępu. Sparować kodem z panelu?")? {
+                    if !confirm(t("confirmPairing"))? {
                         continue;
                     }
                     if remote(
@@ -513,7 +514,7 @@ pub async fn session(client: &Client) -> Result<()> {
                     .await
                     .is_err()
                     {
-                        notice = Err("Parowanie nie powiodło się. Sprawdź adres i kod.");
+                        notice = Err(t("pairingFailed"));
                         continue;
                     }
                 }
@@ -522,53 +523,46 @@ pub async fn session(client: &Client) -> Result<()> {
             }
             _ if cfg.device.is_empty() && choice != "7" => continue,
             "2" => {
-                if !confirm(
-                    "Zmienić raport systemu? Bez niego kontrola aktualizacji nie działa. Lista pakietów jest zawsze wysyłana.",
-                )? {
+                if !confirm(t("confirmSystemReport"))? {
                     continue;
                 }
                 cfg.set_system(!cfg.system);
             }
             "3" => {
                 if !cfg.system {
-                    notice = Err("Najpierw włącz raport systemu.");
+                    notice = Err(t("systemReportFirst"));
                     continue;
                 }
-                println!(
-                    "Po włączeniu agent może wykonywać dodatkowe zapytania sieciowe. Wybór lokalny ma pierwszeństwo przed panelem."
-                );
-                cfg.health =
-                    match ask("[t] włącz  [n] wyłącz  [p] według panelu  (Enter anuluje):")?
-                        .as_str()
-                    {
-                        "t" | "T" => Some(true),
-                        "n" | "N" => Some(false),
-                        "p" | "P" => None,
-                        _ => continue,
-                    };
+                println!("{}", t("checksNotice"));
+                cfg.health = match ask(t("askChecks"))?.to_lowercase().as_str() {
+                    "n" => Some(false),
+                    "p" => None,
+                    key if key == t("yesKey") => Some(true),
+                    _ => continue,
+                };
             }
             "4" | "5" => {
                 let enable = choice == "4";
                 if !confirm(if enable {
-                    "Włączyć automatyczne raportowanie i działania zgodne z profilem?"
+                    t("confirmTimerOn")
                 } else {
-                    "Wyłączyć timer? Trwająca operacja nie zostanie przerwana."
+                    t("confirmTimerOff")
                 })? {
                     continue;
                 }
                 let writer = Dir::config(false)?;
                 writer.lock()?;
                 if writer.settings()? != saved {
-                    return Err("Konfiguracja uległa zmianie. Odśwież panel.".into());
+                    return Err(t("settingsChanged").into());
                 }
                 let ok = systemctl()
                     .args([if enable { "enable" } else { "disable" }, "--now", TIMER])
                     .status()
                     .is_ok_and(|s| s.success());
                 notice = if ok {
-                    Ok("Zmieniono ustawienie timera.")
+                    Ok(t("timerChanged"))
                 } else {
-                    Err("Nie udało się zmienić timera.")
+                    Err(t("timerNotChanged"))
                 };
                 continue;
             }
@@ -584,18 +578,18 @@ pub async fn session(client: &Client) -> Result<()> {
                 .await
                 .is_ok()
                 {
-                    Ok("Potwierdzono klucz serwera.")
+                    Ok(t("keyConfirmed"))
                 } else {
-                    Err("Nie zmieniono zaufania. Sprawdź HTTPS, parowanie i lokalne zasady.")
+                    Err(t("trustNotChanged"))
                 };
                 continue;
             }
             "7" => {
                 let Some(on) = linger() else { continue };
                 if !confirm(if on {
-                    "Zatrzymywać timer po wylogowaniu?"
+                    t("confirmStopAfterSignOut")
                 } else {
-                    "Raportować także po wylogowaniu? Zalecane na serwerach."
+                    t("confirmRunAfterSignOut")
                 })? {
                     continue;
                 }
@@ -609,9 +603,9 @@ pub async fn session(client: &Client) -> Result<()> {
                     .status()
                     .is_ok_and(|s| s.success());
                 notice = if ok {
-                    Ok("Zmieniono działanie po wylogowaniu.")
+                    Ok(t("signOutChanged"))
                 } else {
-                    Err("Nie udało się zmienić działania po wylogowaniu.")
+                    Err(t("signOutNotChanged"))
                 };
                 continue;
             }
@@ -621,10 +615,10 @@ pub async fn session(client: &Client) -> Result<()> {
             let writer = Dir::config(false)?;
             writer.lock()?;
             if writer.settings()? != saved {
-                return Err("Plik zmienił się w trakcie sesji. Uruchom panel ponownie.".into());
+                return Err(t("fileChanged").into());
             }
             writer.replace("agent.env", cfg.render().as_bytes())?;
-            notice = Ok("Zapisano. Zmiany obowiązują od następnego uruchomienia usługi.");
+            notice = Ok(t("saved"));
         }
         saved = dir.settings()?;
         cfg = Settings::parse(saved.as_deref())?;
@@ -769,12 +763,12 @@ mod tests {
         let screen = Screen {
             platform: "ubuntu",
             cfg: &cfg,
-            status: "Połączono · dostęp potwierdzony",
+            status: t("valueConnected"),
             connected: true,
             panel: false,
-            timer: "nieaktywny",
+            timer: t("valueTimerInactive"),
             linger: Some(false),
-            notice: Err("Nie udało się zmienić timera."),
+            notice: Err(t("timerNotChanged")),
         };
         let plain = screen.render(false);
         assert!(!plain.contains('\x1b'));
@@ -784,7 +778,7 @@ mod tests {
             .collect();
         assert_eq!(framed.len(), 6 + 7 + 4);
         assert!(framed.iter().all(|l| l.chars().count() == 72), "{plain}");
-        assert!(plain.contains('…') && plain.contains("zatrzymuje się"));
+        assert!(plain.contains('…') && plain.contains(t("valueStops")));
 
         // Colours must not change the text.
         let mut colored = screen.render(true);
