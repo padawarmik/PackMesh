@@ -583,6 +583,27 @@ pub(super) async fn metrics(State(pool): State<PgPool>) -> Api<impl IntoResponse
             writeln!(text, "packmesh_device_{metric}{{{labels}}} {value}").unwrap();
         }
     }
+    let groups: Vec<(String, String)> = sqlx::query_as(
+        "SELECT name, jsonb_array_elements_text(p.profiles->'devices'->name->'groups') AS member
+        FROM device_access, (SELECT profiles FROM profile_revisions ORDER BY revision DESC LIMIT 1) p
+        WHERE token_hash IS NOT NULL ORDER BY name, member",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| db(e))?;
+    writeln!(text, "# TYPE packmesh_device_group gauge").unwrap();
+    for (device, group) in &groups {
+        // Unlike device names, group names may contain any character.
+        let group = group
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n");
+        writeln!(
+            text,
+            "packmesh_device_group{{device=\"{device}\",group=\"{group}\"}} 1"
+        )
+        .unwrap();
+    }
     Ok((
         [(
             header::CONTENT_TYPE,
