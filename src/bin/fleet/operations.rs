@@ -72,10 +72,66 @@ pub(super) async fn remove(
     Extension(user): Extension<oidc::User>,
     Json(target): Json<packmesh::Removal>,
 ) -> Api<Json<i64>> {
+    queue_removals(&f, &name, &user, &[target]).await
+}
+
+const MAX_REMOVALS: usize = 50;
+
+pub(super) async fn remove_many(
+    State(f): State<Fleet>,
+    Path(name): Path<String>,
+    Extension(user): Extension<oidc::User>,
+    Json(targets): Json<Vec<packmesh::Removal>>,
+) -> Api<Json<i64>> {
+    let distinct: std::collections::BTreeSet<_> =
+        targets.iter().map(|t| (&t.source, &t.name)).collect();
+    if targets.is_empty() || targets.len() > MAX_REMOVALS || distinct.len() != targets.len() {
+        return Err(INVALID);
+    }
+    queue_removals(&f, &name, &user, &targets).await
+}
+
+/// Queue the first package. The others follow one by one in `finish`, because an agent
+/// accepts a single package that matches its latest report.
+async fn queue_removals(
+    f: &Fleet,
+    name: &str,
+    user: &oidc::User,
+    targets: &[packmesh::Removal],
+) -> Api<Json<i64>> {
+    let (first, rest) = targets.split_first().ok_or(INVALID)?;
     let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
     let (revision, data) = current(&mut tx).await?;
     let profiles = Profiles::parse(&data.to_string()).map_err(|e| stored(e))?;
-    if profiles.mode(&name) != Some(Mode::Auto) || target.version.is_empty() {
+    for target in targets {
+        check_removal(&mut tx, &profiles, revision, name, target).await?;
+    }
+    let id = sqlx::query_scalar(
+        "INSERT INTO operations(device,actor,action,result,removal,removal_revision,removal_next)
+         VALUES($1,$2,'remove','queued',$3::jsonb,$4,$5::jsonb) ON CONFLICT DO NOTHING RETURNING id",
+    )
+    .bind(name)
+    .bind(&user.subject)
+    .bind(json!(first).to_string())
+    .bind(revision)
+    .bind((!rest.is_empty()).then(|| json!(rest).to_string()))
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| db(e))?
+    .ok_or(Status::CONFLICT)?;
+    tx.commit().await.map_err(|e| db(e))?;
+    f.changed();
+    Ok(Json(id))
+}
+
+async fn check_removal(
+    conn: &mut PgConnection,
+    profiles: &Profiles,
+    revision: i64,
+    name: &str,
+    target: &packmesh::Removal,
+) -> Api<()> {
+    if profiles.mode(name) != Some(Mode::Auto) || target.version.is_empty() {
         return Err(Status::CONFLICT);
     }
     let (platform, agent, explicit): (String, Option<String>, bool) = sqlx::query_as(
@@ -86,10 +142,10 @@ pub(super) async fn remove(
          AND inventory @> jsonb_build_array($3::jsonb || CASE WHEN platform='windows'
              THEN '{\"removable\":true}'::jsonb ELSE '{}'::jsonb END) FOR UPDATE",
     )
-    .bind(&name)
+    .bind(name)
     .bind(revision)
     .bind(json!(target).to_string())
-    .fetch_optional(&mut *tx)
+    .fetch_optional(conn)
     .await
     .map_err(|e| db(e))?
     .ok_or(Status::CONFLICT)?;
@@ -103,7 +159,7 @@ pub(super) async fn remove(
     }
     let platform = serde_json::from_value(json!(platform)).map_err(|e| stored(e))?;
     let wanted = profiles
-        .desired_for(&name, platform)
+        .desired_for(name, platform)
         .ok_or(Status::CONFLICT)?;
     let allowed = match target.source.as_str() {
         "winget" | "choco" if platform == Platform::Windows => {
@@ -137,21 +193,7 @@ pub(super) async fn remove(
     if !allowed {
         return Err(Status::CONFLICT);
     }
-    let id = sqlx::query_scalar(
-        "INSERT INTO operations(device,actor,action,result,removal,removal_revision)
-         VALUES($1,$2,'remove','queued',$3::jsonb,$4) ON CONFLICT DO NOTHING RETURNING id",
-    )
-    .bind(name)
-    .bind(user.subject)
-    .bind(json!(target).to_string())
-    .bind(revision)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|e| db(e))?
-    .ok_or(Status::CONFLICT)?;
-    tx.commit().await.map_err(|e| db(e))?;
-    f.changed();
-    Ok(Json(id))
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -415,6 +457,18 @@ pub(super) async fn finish(
     .await
     .map_err(|e| db(e))?;
     if changed.rows_affected() == 1 {
+        // One failure does not stop the others. A newer profile does: it may want them.
+        sqlx::query(
+            "INSERT INTO operations(device,actor,action,result,removal,removal_revision,removal_next)
+             SELECT device,actor,action,'queued',removal_next->0,removal_revision,nullif(removal_next - 0,'[]')
+             FROM operations WHERE id=$1 AND removal_next IS NOT NULL
+             AND removal_revision=(SELECT max(revision) FROM profile_revisions)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(id)
+        .execute(conn)
+        .await
+        .map_err(|e| db(e))?;
         return Ok(true);
     }
     sqlx::query(

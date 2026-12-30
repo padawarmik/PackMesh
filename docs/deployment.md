@@ -83,6 +83,8 @@ identity sequence. AI agent access needs migration 0022 and its
 Agent problems (0.18.0) need migration 0023 and SELECT, INSERT, UPDATE and DELETE
 on `agent_problems`. [Notifications](notifications.md) (0.19.0) need migration
 0024 and SELECT, INSERT and DELETE on `notifications`, even when they are off.
+Server 0.22.0 needs migrations 0025 and 0026. They only add columns, so there are no new
+grants and an older server still works with the migrated database.
 
 Upgrade the server before agents. Run migration 0009; if runtime and migration
 roles differ, grant the runtime role SELECT, INSERT and UPDATE on `operations`

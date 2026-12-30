@@ -25,6 +25,7 @@ The server can push messages to a topic of [ntfy](https://ntfy.sh), hosted or yo
 | --- | --- | --- |
 | Stopped reporting | No report for an hour from a device in the `server` group. Other devices may be off | yes |
 | Agent problems | The same problem, such as a failed agent update, occurred at least twice and is still current | yes |
+| Packages still missing | A device in Auto mode reports the same profile package missing for at least a day (0.22.0+). Time without reports does not count on its own. AUR packages are included, because Auto never installs them | no |
 | Critical vulnerabilities | A new critical CVE on Arch, one with a published fix on Ubuntu, or a pending critical patch on Windows. Debian rates almost no vulnerabilities | no |
 | System upgrade failed | A device failed in a scheduled rollout | no |
 

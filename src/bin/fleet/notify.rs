@@ -156,6 +156,12 @@ fn raised(kind: &str, device: &str, items: &[&str]) -> Message {
             3,
             page + "/problems",
         ),
+        "missing" => (
+            format!("{device}: packages still missing"),
+            list(items),
+            3,
+            page,
+        ),
         "critical" => (
             format!("{device}: critical vulnerabilities"),
             list(items),
@@ -225,6 +231,8 @@ fn difference<'a>(
 /// the server has no vulnerability data, for example just after it starts. The source package
 /// names a vulnerability there: the binary package with the details can change.
 /// They have many critical vulnerabilities without a fix, which nobody can act on yet.
+/// A package is missing for a day between two reports, so time spent switched off alone
+/// does not count. Only Auto mode installs packages without anybody at the device.
 async fn active(pool: &PgPool) -> sqlx::Result<BTreeSet<Alert>> {
     let rows: Vec<Alert> = sqlx::query_as(
         "WITH paired AS (SELECT * FROM device_access WHERE token_hash IS NOT NULL),
@@ -235,6 +243,8 @@ async fn active(pool: &PgPool) -> sqlx::Result<BTreeSet<Alert>> {
             WHERE last_seen < now() - interval '1 hour' AND name IN (SELECT name FROM servers)
          UNION SELECT 'problem', p.device, p.summary FROM agent_problems p JOIN paired a ON a.name=p.device
             WHERE p.count > 1 AND (a.last_seen IS NULL OR p.last_at >= a.last_seen)
+         UNION SELECT 'missing', a.name, m.key FROM paired a, jsonb_each_text(a.missing_since) m
+            WHERE a.reported_mode='auto' AND extract(epoch FROM a.last_seen) - m.value::float8 >= 86400
          UNION SELECT 'critical', a.name, concat(v->>'cve', ' (', regexp_replace(regexp_replace(
                 coalesce(item->'origin'->>'name', item->>'name'), '(:|-amd64$).*', ''), '^linux-signed', 'linux'), ')')
             FROM paired a,

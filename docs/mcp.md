@@ -33,6 +33,7 @@ A proxy that asks for its own sign-in must let `/mcp` through.
 | `list_package_changes` | read | Package history of a device |
 | `list_operations` | read | Operation history, with filters |
 | `search_catalog` | read | Search public package catalogs |
+| `list_problems` | write | What the agent of a device could not do, with the end of the installer output (0.22.0+) |
 | `update_profiles` | write | Publish a change to groups, devices or other profile settings |
 | `sync_device` | write | Ask a device to sync now |
 
@@ -42,7 +43,8 @@ revision is rejected, so an agent cannot overwrite a change it has not seen.
 ## Security
 
 - Read access covers the whole fleet, like the viewer role, but the contents of
-  managed files are hidden.
+  managed files are hidden. Agent problems need a write token, because installer
+  output can contain local paths and account names.
 - **Write access can install software.** Devices in Auto mode install added
   packages without asking, and a write token can also change a device's mode.
   Give it only to agents you trust with that.
