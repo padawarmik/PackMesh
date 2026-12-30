@@ -366,6 +366,9 @@ section > .operation ~ .link { margin: 12px 20px; }
 .destination { margin-top: 14px; padding: 16px; border: 1px solid var(--border); border-radius: 11px; background: var(--raised); }
 .destination pre { max-height: 18dvh; }
 .destination input:not([type]) { width: auto; flex: 1; }
+.picks { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 14px; padding: 0; border: 0; }
+.picks legend { margin-bottom: 6px; }
+.group-grid + .inventory { margin-top: 18px; }
 
 /* Sign-in ────────────────────────────────────────────── */
 .login { display: grid; place-items: center; min-height: 100dvh; max-width: none; padding-block: 24px; }

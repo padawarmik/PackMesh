@@ -43,6 +43,7 @@ const BulkForm = lazy(async () => ({ default: (await import("./ProfileForm")).Bu
 const ProfileForm = lazy(async () => ({ default: (await import("./ProfileForm")).ProfileForm }));
 const Security = lazy(async () => ({ default: (await import("./Security")).Security }));
 const Inventory = lazy(async () => ({ default: (await import("./Inventory")).Inventory }));
+const CommonGroup = lazy(async () => ({ default: (await import("./GroupTools")).CommonGroup }));
 const Changes = lazy(async () => ({ default: (await import("./Changes")).Changes }));
 const Problems = lazy(async () => ({ default: (await import("./Problems")).Problems }));
 const Notifications = lazy(async () => ({ default: (await import("./Notifications")).Notifications }));
@@ -768,6 +769,10 @@ function Dashboard({
             {!removal && selected.operation?.action === "remove" && (
               <p role={selected.operation.finished_at && selected.operation.result !== "ok" ? "alert" : "status"}>
                 {t("main.uninstallNumber")}{selected.operation.id} · {results[selected.operation.result]}
+                {selected.operation.removal && <>: {selected.operation.removal.name}</>}
+                {!!selected.operation.removal_next?.length && <><br />
+                  {selected.operation.finished_at ? t("main.uninstallNotStarted") : t("main.uninstallNext")}{" "}
+                  {selected.operation.removal_next.map(item => item.name).join(", ")}</>}
               </p>
             )}
             {(tab === "packages" || tab === "changes" || tab === "problems") && <div className="box pad"><Lazy key={tab}>
@@ -783,13 +788,20 @@ function Dashboard({
                 load={client.inventory}
                 remove={busy || stale || deferred || (removal && !operation?.finished_at)
                   ? undefined
-                  : item => run(async () => {
+                  : items => run(async () => {
                       setRemoval(undefined);
+                      const name = items.map(item => item.name).join(", ");
                       try {
-                        const id = await client.remove(selected.name, item);
-                        setRemoval({ id, pkg: item.name });
+                        if (items.length === 1) {
+                          const id = await client.remove(selected.name, items[0]);
+                          setRemoval({ id, pkg: name });
+                        } else {
+                          // Each package gets its own operation, shown from the live state.
+                          await client.removeMany(selected.name, items);
+                          await refresh();
+                        }
                       } catch {
-                        setError(t("main.failedToQueueUninstallRefresh", { name: item.name }));
+                        setError(t("main.failedToQueueUninstallRefresh", { name }));
                       }
                     })}
                 publish={publish}
@@ -898,6 +910,9 @@ function Dashboard({
         )}
         {page === "groups" && (
           <Groups profiles={profiles} admin={admin} busy={busy} edit={(name) => open({ kind: "group", name })} />
+        )}
+        {page === "groups" && admin && devices.filter(d => d.paired).length > 1 && (
+          <Lazy key="common"><CommonGroup key={revision} fleet={fleet} load={client.inventory} publish={publish} /></Lazy>
         )}
         {page === "packages" && (
           <Lazy key="packages"><Packages find={client.packages} initial={deviceName(hash) ?? ""} devices={devices} /></Lazy>

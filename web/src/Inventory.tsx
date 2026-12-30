@@ -2,6 +2,7 @@ import { t, locale } from "./i18n.ts";
 import { useEffect, useMemo, useState } from "react";
 import { Search, X } from "lucide-react";
 import { ask } from "./Confirm";
+import { GroupSplit, outsideProfile } from "./GroupTools";
 import { validate, type Fleet, type Profiles } from "./profiles";
 import {
   compareInstalled,
@@ -19,7 +20,7 @@ type Props = {
   name: string;
   fleet: Fleet;
   load: (name: string) => Promise<Report>;
-  remove?: (item: Installed) => void;
+  remove?: (items: Installed[]) => void;
   publish: (draft: () => Profiles) => void;
   /** Start with the packages that have an update. */
   updates?: boolean;
@@ -156,6 +157,8 @@ function Packages({
   const [limit, setLimit] = useState(100);
   const [selection, setSelection] = useState(new Map<string, Installed>());
   const [preset, setPreset] = useState("");
+  const [splitting, setSplitting] = useState(false);
+  const sortable = useMemo(() => outsideProfile(first).length, [first]);
   const common = useMemo(() => first.inventory && second?.inventory
     ? explicitSelection(first.inventory, second.inventory) : null, [first, second]);
   const rows = useMemo(
@@ -163,6 +166,7 @@ function Packages({
     [first, second, diff, ignoreVersions],
   );
   const block = removalBlock(fleet, name, first.last_seen);
+  const removable = [...selection.values()].filter(item => !block.item(item));
   const needle = query.trim().toLowerCase();
   const comparable =
     !!second && second.inventory !== null && first.inventory !== null;
@@ -189,7 +193,13 @@ function Packages({
             {t("inventory.suggestAGroupOfShared")} ({common.size})
           </button>
         )}
+        {fleet.admin && !!sortable && (
+          <button aria-expanded={splitting} onClick={() => setSplitting(!splitting)}>
+            {t("groupTools.split", { count: sortable })}
+          </button>
+        )}
       </div>
+      {splitting && !!sortable && <GroupSplit name={name} report={first} fleet={fleet} publish={publish} />}
       {!rows.length ? (
         first.inventory?.length === 0 && <p>{t("inventory.thePackageListIsEmpty")}</p>
       ) : (
@@ -318,7 +328,7 @@ function Packages({
                           : t("inventory.waitUntilTheOperationEnds"))}
                         disabled={!remove || !!block.item(left)}
                         onClick={async () => {
-                          if (!left.dependency || await ask(t("inventory.wasInstalledAutomaticallyWithAnother", { name: left.name }), t("inventory.uninstall"))) remove?.(left);
+                          if (!left.dependency || await ask(t("inventory.wasInstalledAutomaticallyWithAnother", { name: left.name }), t("inventory.uninstall"))) remove?.([left]);
                         }}
                       >
                         <X size={16} aria-hidden="true" />
@@ -335,6 +345,19 @@ function Packages({
               </button>
             )}
           </div>
+          {fleet.admin && removable.length > 1 && (
+            <button type="button" className="danger" disabled={!remove || removable.length > 50}
+              title={removable.length > 50 ? t("inventory.uninstallAtMost50") : undefined}
+              onClick={async () => {
+                const packages = removable.map(item => item.name).join(", ");
+                if (await ask(t("inventory.uninstallSelectedConfirm", { packages, device: name }), t("inventory.uninstall"))) {
+                  remove?.(removable);
+                  setSelection(new Map());
+                }
+              }}>
+              {t("inventory.uninstallSelected", { count: removable.length, total: selection.size })}
+            </button>
+          )}
           {fleet.admin && !!selection.size && (
             <Destination
               initialTarget={preset}

@@ -70,6 +70,9 @@ export type Operation = {
   finished_at: string | null;
   result: keyof typeof results;
   canary_version?: string | null;
+  removal?: { name: string } | null;
+  // Packages to uninstall after this one. Absent before server 0.22.0.
+  removal_next?: { name: string }[] | null;
 };
 export type Device = {
   platform?: Platform | null;
