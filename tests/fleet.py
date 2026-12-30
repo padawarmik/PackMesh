@@ -255,6 +255,8 @@ for metric, value in [("last_report_timestamp_seconds", int(first["last_seen"]))
                       ("apply_failures_total", 1), ("sync_interval_seconds", 900)]:
     assert f'packmesh_device_{metric}{{device="laptop"}} {value}' in lines
 assert f'packmesh_device_info{{device="laptop",mode="unknown",agent_version="{version}"}} 1' in lines
+assert [line for line in lines if line.startswith("packmesh_device_group{")] == [
+    f'packmesh_device_group{{device="laptop",group="{group}"}} 1' for group in ("base", "development")]
 sql("UPDATE device_access SET last_seen=now()-interval '29 minutes'")
 assert laptop_state()["connection"] == "online"
 sql("UPDATE device_access SET last_seen=now()-interval '31 minutes'")
@@ -1163,6 +1165,14 @@ refused = {'source': 'arch_audit', 'status': 'disabled_locally', 'patches': []}
 send(installed('git'), system=summary | {'security': refused})
 assert laptop_state()['system']['security'] == refused
 print('Security checks: group setting, device override, validation and local opt-out passed')
+# Group names are free text, so the metric must escape them.
+policy['groups']['a"b\\c\nd'] = []
+policy['devices']['laptop']['groups'].append('a"b\\c\nd')
+publish_policy()
+assert r'packmesh_device_group{device="laptop",group="a\"b\\c\nd"} 1' in metrics().splitlines()
+policy['devices']['laptop']['groups'].pop()
+del policy['groups']['a"b\\c\nd']
+publish_policy()
 
 
 def hhmm(offset):
