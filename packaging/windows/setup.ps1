@@ -115,7 +115,7 @@ function New-Policy([string]$Sid) {
 }
 
 function Get-Version {
-    $version = 'v0.21.2'
+    $version = 'v0.22.0'
     $version
 }
 
