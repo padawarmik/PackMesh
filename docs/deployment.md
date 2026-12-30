@@ -106,8 +106,8 @@ devices omit the timestamp so they cannot trigger this offline condition:
 time() - packmesh_device_last_report_timestamp_seconds > 2 * packmesh_device_sync_interval_seconds
 ```
 
-`packmesh_device_group` has one series with the value 1 for each group of a device in
-the current profile. Use it to skip machines that are often off:
+From server 0.23.0 `packmesh_device_group` has one series with the value 1 for each
+group of a device in the current profile. Use it to skip machines that are often off:
 
 ```promql
 (time() - packmesh_device_last_report_timestamp_seconds > 2 * packmesh_device_sync_interval_seconds)
