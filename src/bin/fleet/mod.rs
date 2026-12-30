@@ -250,6 +250,7 @@ async fn state(
         'removal_supported', coalesce(a.removal_supported,false),
         'problems', (SELECT count(*) FROM agent_problems p WHERE p.device=d.name AND a.token_hash IS NOT NULL AND (a.last_seen IS NULL OR p.last_at >= a.last_seen)),
         'operation', (SELECT to_json(o) FROM operations o WHERE device=d.name AND action IN ('sync','scheduled','cli','remove') ORDER BY id DESC LIMIT 1),
+        'uninstall', (SELECT to_json(o) FROM operations o WHERE device=d.name AND action='remove' ORDER BY id DESC LIMIT 1),
         'platform', a.platform, 'maintenance', a.maintenance, 'update_status', a.update_status, 'flatpak_status', a.flatpak_status, 'installs', a.installs, 'agent_version', a.agent_version, 'reported_mode', a.reported_mode, 'system', a.system_info, 'last_seen', extract(epoch from a.last_seen), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text,
         CASE WHEN a.token_hash IS NOT NULL AND a.revision <> $3 AND a.inventory IS NOT NULL THEN
           ARRAY(SELECT CASE WHEN item->>'source' IN ('flatpak','winget','choco','registry') THEN (item->>'source') || ':' ELSE '' END || (item->>'name')
@@ -864,7 +865,7 @@ async fn report(
     Ok(Status::NO_CONTENT)
 }
 async fn health(State(f): State<Fleet>) -> Api<Status> {
-    sqlx::query("SELECT device_access.platform, device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, device_access.removal_supported, device_access.installs, device_access.missing_since, rollout_targets.wake_sent, operations.canary_version, operations.removal, operations.removal_revision, operations.removal_next, package_changes.new_version, mcp_tokens.last_used, agent_problems.last_at, notifications.sent_at FROM device_access, profile_revisions, operations, rollout_targets, package_changes, mcp_tokens, agent_problems, notifications LIMIT 0")
+    sqlx::query("SELECT device_access.platform, device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, device_access.removal_supported, device_access.installs, device_access.missing_since, rollout_targets.wake_sent, operations.canary_version, operations.removal, operations.removal_revision, operations.removal_next, operations.removal_failed, package_changes.new_version, mcp_tokens.last_used, agent_problems.last_at, notifications.sent_at FROM device_access, profile_revisions, operations, rollout_targets, package_changes, mcp_tokens, agent_problems, notifications LIMIT 0")
         .execute(&f.pool)
         .await
         .map_err(|e| db(e))?;

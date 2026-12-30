@@ -459,8 +459,10 @@ pub(super) async fn finish(
     if changed.rows_affected() == 1 {
         // One failure does not stop the others. A newer profile does: it may want them.
         sqlx::query(
-            "INSERT INTO operations(device,actor,action,result,removal,removal_revision,removal_next)
-             SELECT device,actor,action,'queued',removal_next->0,removal_revision,nullif(removal_next - 0,'[]')
+            "INSERT INTO operations(device,actor,action,result,removal,removal_revision,removal_next,removal_failed)
+             SELECT device,actor,action,'queued',removal_next->0,removal_revision,nullif(removal_next - 0,'[]'),
+                CASE WHEN result='ok' THEN removal_failed
+                     ELSE coalesce(removal_failed,'[]') || jsonb_build_array(removal->'name') END
              FROM operations WHERE id=$1 AND removal_next IS NOT NULL
              AND removal_revision=(SELECT max(revision) FROM profile_revisions)
              ON CONFLICT DO NOTHING",

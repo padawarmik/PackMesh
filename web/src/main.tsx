@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { api, Conflict } from "./api";
 import {
   results,
-  failedRemovals,
+  shownUninstall,
   dashboardProfiles,
   validate,
   type Profiles,
@@ -362,7 +362,7 @@ function Dashboard({
               const latest = next.devices.find((n) => n.name === d.name);
               if (!latest) return d;
               return latest.projected
-                ? { ...d, operation: latest.operation }
+                ? { ...d, operation: latest.operation, uninstall: latest.uninstall }
                 : latest;
             }),
           }));
@@ -399,8 +399,7 @@ function Dashboard({
   const operation = removal && (selected?.operation?.id === removal.id
     ? selected.operation
     : fleet.operations.find(op => op.id === removal.id));
-  const last = selected?.operation;
-  const failures = last ? failedRemovals(last, fleet.operations) : [];
+  const uninstall = selected && shownUninstall(selected);
   const visible = devices.filter(
     (d) =>
       (filter === "All" ||
@@ -769,15 +768,15 @@ function Dashboard({
                 </button>
               ))}
             </div>
-            {!removal && selected.operation?.action === "remove" && (
-              <p role={selected.operation.finished_at && (selected.operation.result !== "ok" || failures.length) ? "alert" : "status"}>
-                {t("main.uninstallNumber")}{selected.operation.id} · {results[selected.operation.result]}
-                {selected.operation.removal && <>: {selected.operation.removal.name}</>}
-                {(failures.length > 1 || selected.operation.result === "ok") && !!failures.length && <><br />
-                  {t("main.uninstallFailed")} {failures.join(", ")}</>}
-                {!!selected.operation.removal_next?.length && <><br />
-                  {selected.operation.finished_at ? t("main.uninstallNotStarted") : t("main.uninstallNext")}{" "}
-                  {selected.operation.removal_next.map(item => item.name).join(", ")}</>}
+            {!removal && uninstall && (
+              <p role={uninstall.finished_at && (uninstall.result !== "ok" || uninstall.removal_failed?.length) ? "alert" : "status"}>
+                {t("main.uninstallNumber")}{uninstall.id} · {results[uninstall.result]}
+                {uninstall.removal && <>: {uninstall.removal.name}</>}
+                {!!uninstall.removal_failed?.length && <><br />
+                  {t("main.uninstallFailed")} {uninstall.removal_failed.join(", ")}</>}
+                {!!uninstall.removal_next?.length && <><br />
+                  {uninstall.finished_at ? t("main.uninstallNotStarted") : t("main.uninstallNext")}{" "}
+                  {uninstall.removal_next.map(item => item.name).join(", ")}</>}
               </p>
             )}
             {(tab === "packages" || tab === "changes" || tab === "problems") && <div className="box pad"><Lazy key={tab}>
@@ -804,7 +803,8 @@ function Dashboard({
                           // Each package gets its own operation, shown from the live state.
                           await client.removeMany(selected.name, items);
                           done?.();
-                          await refresh();
+                          // The packages are queued even if this fails.
+                          await refresh().catch(() => setError(t("main.changeSavedButTheData")));
                         }
                       } catch {
                         setError(t("main.failedToQueueUninstallRefresh", { name }));

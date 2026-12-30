@@ -63,7 +63,7 @@ export function suggestGroups(items: Installed[], profiles: Profiles, device = "
   const server = profiles.devices[device]?.groups.includes("server");
   const own = new Map<string, string>();
   for (const [group, names] of Object.entries(profiles.groups))
-    for (const name of names) if (!own.has(packageKey(name))) own.set(packageKey(name), group);
+    for (const name of names) if (!own.has(packageKey(name)) || own.get(packageKey(name)) === "server" && !server) own.set(packageKey(name), group);
   const names = catalog();
   const groups = new Map<string, Installed[]>();
   const rest: Installed[] = [];

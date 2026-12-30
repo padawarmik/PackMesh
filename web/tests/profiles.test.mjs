@@ -107,14 +107,19 @@ test("mode is optional but must be a supported string when supplied", () => {
   for (const mode of [null, "", "automatic", ["auto"], true])
     assert.throws(() => validate(withMode(mode)), /mode/);
 });
-test("a finished uninstall queue still names the packages that failed", () => {
-  const [a, b, c] = ["a", "b", "c"].map(name => ({ name, source: "pacman", version: "1" }));
-  const op = (id, result, removal, removal_next = null, device = "pc") => ({ id, device, action: "remove", result, removal, removal_next, finished_at: "x" });
-  const last = op(5, "ok", c);
-  const operations = [last, op(4, "ok", a, null, "other"), op(3, "ok", b, [c]), op(2, "apply_failed", a, [b, c]), op(1, "apply_failed", c)];
-  assert.deepEqual(policy.failedRemovals(last, operations), ["a"]);
-  assert.deepEqual(policy.failedRemovals(operations[4], operations), ["c"]);
-  assert.deepEqual(policy.failedRemovals({ ...last, removal: b }, operations), []);
+test("an incomplete uninstall stays visible for a day, a successful one only while current", () => {
+  const now = Date.parse("2026-01-02T00:00:00Z");
+  const op = { id: 3, action: "remove", result: "ok", finished_at: "2026-01-01T12:00:00Z" };
+  const sync = { id: 4, action: "sync" };
+  const shown = (uninstall, operation = sync, at = now) => policy.shownUninstall({ operation, uninstall }, at);
+  assert.equal(shown(op, op), op);
+  assert.equal(shown(op), undefined);
+  assert.equal(shown(undefined, null), undefined);
+  for (const left of [{ result: "apply_failed" }, { removal_failed: ["a"] }, { removal_next: [{ name: "b" }] }]) {
+    const failed = { ...op, ...left };
+    assert.equal(shown(failed), failed);
+    assert.equal(shown(failed, sync, now + 86400_000), undefined);
+  }
 });
 
 test("starter groups are opt-in, editable copies and skip existing names", () => {

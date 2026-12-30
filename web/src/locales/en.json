@@ -196,7 +196,7 @@
   "draft.securityChecks": "security checks",
   "draft.securityChecksOff": "security checks: off",
   "draft.securityChecksOn": "security checks: on",
-  "draft.serverOff": "leaves the server group: automatic Flatpak allowed, no alert about missing reports",
+  "draft.serverOff": "leaves the server group: its Flatpak block and alert about missing reports end",
   "draft.serverOn": "joins the server group: no automatic Flatpak, alert after an hour without a report",
   "groupTools.assignTo": "Assign these groups to: {devices}",
   "groupTools.atLeast": "Minimum number of devices",

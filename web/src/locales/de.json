@@ -196,7 +196,7 @@
   "draft.securityChecks": "Sicherheitsprüfungen",
   "draft.securityChecksOff": "Sicherheitsprüfungen: aus",
   "draft.securityChecksOn": "Sicherheitsprüfungen: ein",
-  "draft.serverOff": "verlässt die Gruppe server: automatisches Flatpak erlaubt, keine Warnung bei fehlenden Berichten",
+  "draft.serverOff": "verlässt die Gruppe server: deren Flatpak-Sperre und Warnung bei fehlenden Berichten entfallen",
   "draft.serverOn": "tritt der Gruppe server bei: kein automatisches Flatpak, Warnung nach einer Stunde ohne Bericht",
   "groupTools.assignTo": "Diese Gruppen zuweisen an: {devices}",
   "groupTools.atLeast": "Mindestanzahl der Geräte",

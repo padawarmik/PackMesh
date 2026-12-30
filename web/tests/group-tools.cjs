@@ -121,11 +121,13 @@ const path = require("node:path");
     await page.reload();
     await page.getByRole("alert").filter({ hasText: "Nie rozpoczęto: vlc" }).waitFor();
 
-    // The first package failed and the last one succeeded.
-    const [first, second] = removed;
-    const done = { device: "lab", actor: "user", action: "remove", requested_at: "2026-01-01", started_at: null, finished_at: "2026-01-01" };
-    devices[0].operation = { ...done, id: 8, result: "ok", removal: second, removal_next: null };
-    fleet.operations = [devices[0].operation, { ...done, id: 7, result: "apply_failed", removal: first, removal_next: [second] }];
+    // An earlier failure is visible during the queue, and after a later synchronization.
+    const op = devices[0].operation;
+    Object.assign(op, { id: 8, result: "running", finished_at: null, removal: removed[1], removal_next: null, removal_failed: ["steam"] });
+    await page.reload();
+    await page.getByRole("status").filter({ hasText: /W toku: vlc\s*Nie odinstalowano: steam/ }).waitFor();
+    devices[0].uninstall = { ...op, result: "ok", finished_at: new Date().toISOString() };
+    devices[0].operation = { id: 9, action: "scheduled", result: "ok", finished_at: new Date().toISOString() };
     await page.reload();
     await page.getByRole("alert").filter({ hasText: "Nie odinstalowano: steam" }).waitFor();
 

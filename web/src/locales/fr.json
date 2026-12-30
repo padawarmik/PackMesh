@@ -196,7 +196,7 @@
   "draft.securityChecks": "contrôles de sécurité",
   "draft.securityChecksOff": "contrôles de sécurité : désactivés",
   "draft.securityChecksOn": "contrôles de sécurité : activés",
-  "draft.serverOff": "quitte le groupe server : Flatpak automatique autorisé, pas d’alerte en l’absence de rapports",
+  "draft.serverOff": "quitte le groupe server : fin du blocage de Flatpak et de l’alerte en l’absence de rapports",
   "draft.serverOn": "rejoint le groupe server : pas de Flatpak automatique, alerte après une heure sans rapport",
   "groupTools.assignTo": "Attribuer ces groupes à : {devices}",
   "groupTools.atLeast": "Nombre minimal d’appareils",

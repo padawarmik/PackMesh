@@ -196,7 +196,7 @@
   "draft.securityChecks": "kontrola bezpieczeństwa",
   "draft.securityChecksOff": "kontrola bezpieczeństwa: wyłączona",
   "draft.securityChecksOn": "kontrola bezpieczeństwa: włączona",
-  "draft.serverOff": "opuszcza grupę server: automatyczny Flatpak dozwolony, bez alertu o braku raportów",
+  "draft.serverOff": "opuszcza grupę server: znika blokada Flatpaka i alert o braku raportów",
   "draft.serverOn": "dołącza do grupy server: bez automatycznego Flatpaka, alert po godzinie bez raportu",
   "groupTools.assignTo": "Przypisz te grupy do: {devices}",
   "groupTools.atLeast": "Minimalna liczba urządzeń",

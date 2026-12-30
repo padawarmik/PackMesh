@@ -972,11 +972,12 @@ assert claim['operation_id'] == op and claim['removal'] == several[0]
 api(device + '/report', key, holding('mc', 'nano', 'tree', operation_id=op, apply_failed=True), 204)
 claim = api(device + '/claim', key, poll)
 assert claim['operation_id'] > op and claim['removal'] == several[1]
-assert laptop_state()['operation']['removal_next'] == several[2:]
+assert laptop_state()['operation']['removal_next'] == several[2:] and laptop_state()['operation']['removal_failed'] == ['mc']
 for _ in range(2):  # A repeated report does not queue the next package twice.
     api(device + '/report', key, holding('mc', 'tree', operation_id=claim['operation_id']), 204)
 claim = api(device + '/claim', key, poll)
 assert claim['removal'] == several[2] and laptop_state()['operation']['removal_next'] is None
+assert laptop_state()['uninstall'] == laptop_state()['operation'] and laptop_state()['uninstall']['removal_failed'] == ['mc']
 api(device + '/report', key, holding('mc', operation_id=claim['operation_id']), 204)
 assert laptop_state()['operation'] | {'id': claim['operation_id'], 'result': 'ok'} == laptop_state()['operation']
 # A profile change invalidates the queued request before the next poll.
@@ -997,6 +998,9 @@ assert api(device + '/claim', key, poll)['removal'] == several[0]
 api(profiles, admin, {'revision': api(state, admin)['revision'], 'profiles': policy}, method='PUT')
 api(device + '/failure', key, {'operation_id': op, 'reason': 'plan_failed'}, 204)
 assert laptop_state()['operation']['id'] == op and laptop_state()['operation']['removal_next'] == several[2:]
+# A later synchronization does not hide the result.
+api(sync_request, admin, {})
+assert laptop_state()['operation']['action'] == 'sync' and laptop_state()['uninstall']['id'] == op
 print('Removal queue: order, failures, repeated reports and profile changes passed')
 # APT marks ordinary programs as automatically installed. Agents remove them since 0.21.0.
 policy['devices']['laptop'] = {'groups': [], 'mode': 'auto', 'include': ['git']}

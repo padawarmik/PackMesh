@@ -36,6 +36,8 @@ test("a computer is not proposed for the server group, which changes how it is m
   const fleet = { groups: { server: ["htop"] }, devices: { pc: { groups: [] }, box: { groups: ["server"] } } };
   assert.deepEqual(names(suggestGroups(items, fleet, "pc").groups), { tools: ["btop", "htop"] });
   assert.deepEqual(names(suggestGroups(items, fleet, "box").groups), { server: ["btop", "htop"] });
+  const both = { ...fleet, groups: { server: ["htop"], work: ["htop"] } };
+  assert.deepEqual(names(suggestGroups([item("htop")], both, "pc").groups), { work: ["htop"] });
 });
 
 test("one draft extends groups, creates new ones and assigns them", () => {

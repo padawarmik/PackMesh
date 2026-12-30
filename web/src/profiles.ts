@@ -73,23 +73,22 @@ export type Operation = {
   removal?: { name: string } | null;
   // Packages to uninstall after this one. Absent before server 0.22.0.
   removal_next?: { name: string }[] | null;
+  // Names that failed earlier in the same request.
+  removal_failed?: string[] | null;
 };
-/** Packages that failed in the uninstall queue ending with this operation. */
-export function failedRemovals(last: Operation, operations: Operation[]) {
-  const failed: string[] = [];
-  let next = last;
-  for (const op of [last, ...operations.filter(o => o.device === last.device && o.action === "remove" && o.id < last.id)]) {
-    // The previous operation in a queue held exactly this package and the ones after it.
-    if (op !== last && JSON.stringify(op.removal_next) !== JSON.stringify([next.removal, ...next.removal_next ?? []])) break;
-    if (op.removal && op.finished_at && op.result !== "ok") failed.unshift(op.removal.name);
-    next = op;
-  }
-  return failed;
+/** The last uninstall, while it is current or for a day if something was left installed. */
+export function shownUninstall({ operation, uninstall }: Pick<Device, "operation" | "uninstall">, now = Date.now()) {
+  const op = operation?.action === "remove" ? operation : uninstall;
+  if (!op || op === operation || !op.finished_at) return op ?? undefined;
+  const incomplete = op.result !== "ok" || !!op.removal_failed?.length || !!op.removal_next?.length;
+  return incomplete && now - Date.parse(op.finished_at) < 86400_000 ? op : undefined;
 }
 export type Device = {
   platform?: Platform | null;
   connection: keyof typeof connectionLabels;
   operation: Operation | null;
+  /** The latest uninstall. Absent before server 0.22.0. */
+  uninstall?: Operation | null;
   name: string;
   paired: boolean;
   removal_supported?: boolean;
