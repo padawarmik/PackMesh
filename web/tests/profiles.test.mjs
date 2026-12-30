@@ -107,6 +107,16 @@ test("mode is optional but must be a supported string when supplied", () => {
   for (const mode of [null, "", "automatic", ["auto"], true])
     assert.throws(() => validate(withMode(mode)), /mode/);
 });
+test("a finished uninstall queue still names the packages that failed", () => {
+  const [a, b, c] = ["a", "b", "c"].map(name => ({ name, source: "pacman", version: "1" }));
+  const op = (id, result, removal, removal_next = null, device = "pc") => ({ id, device, action: "remove", result, removal, removal_next, finished_at: "x" });
+  const last = op(5, "ok", c);
+  const operations = [last, op(4, "ok", a, null, "other"), op(3, "ok", b, [c]), op(2, "apply_failed", a, [b, c]), op(1, "apply_failed", c)];
+  assert.deepEqual(policy.failedRemovals(last, operations), ["a"]);
+  assert.deepEqual(policy.failedRemovals(operations[4], operations), ["c"]);
+  assert.deepEqual(policy.failedRemovals({ ...last, removal: b }, operations), []);
+});
+
 test("starter groups are opt-in, editable copies and skip existing names", () => {
   const options = policy.availableTemplates(profiles.groups);
   assert.deepEqual(Object.keys(options), [

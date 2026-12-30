@@ -243,9 +243,10 @@ Use the device list to change mode or attach/detach a group in one revision.
 
 From 0.22.0 **Sort into groups** proposes groups for explicit packages outside the
 profile. Your own groups come first, then a built-in list of common names; packages
-without a match are listed separately. **Shared group** on the groups page collects
-packages installed explicitly on a chosen number of devices. Both show the packages
-that each device would gain before you publish. Devices in Auto install them.
+without a match are listed separately. The `server` group is only proposed to devices
+already in it, because it also changes Flatpak and alerts. **Shared group** on the groups page collects
+packages installed explicitly on a chosen number of devices. Both show the
+effect on each device before you publish. Devices in Auto install new packages.
 
 For an online device in **Auto**, the **×** beside an eligible installed
 package queues a real uninstall immediately, without a confirmation dialog.

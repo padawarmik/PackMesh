@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { ChangeSummary } from "./ChangeSummary";
 import { t } from "./i18n.ts";
 import { unmanagedKeys, compareInstalled, type Installed, type Report } from "./inventory";
 import { type Fleet, type Profiles } from "./profiles";
@@ -7,9 +8,9 @@ import { commonPackages, groupDraft, suggestGroups } from "./suggest";
 type Publish = (draft: () => Profiles) => void;
 
 /** Choose packages for one or more groups, review the result and publish it. */
-function Picker({ groups, rest = [], assign, installed, fleet, publish }: {
+function Picker({ groups, rest = [], assign, fleet, publish }: {
   groups: Map<string, Installed[]>; rest?: Installed[]; assign: string[];
-  installed: Map<string, Installed[]>; fleet: Fleet; publish: Publish;
+  fleet: Fleet; publish: Publish;
 }) {
   const [skipped, setSkipped] = useState(new Set<string>());
   const [assigned, setAssigned] = useState(false);
@@ -31,7 +32,7 @@ function Picker({ groups, rest = [], assign, installed, fleet, publish }: {
   }
   function preview() {
     try {
-      setReview(groupDraft(fleet.profiles, picks, assigned ? assign : [], aur, fleet.devices, installed));
+      setReview(groupDraft(fleet.profiles, picks, assigned ? assign : [], aur, fleet.devices));
       setError("");
     } catch (e) {
       setError(e instanceof Error ? e.message : t("inventory.couldNotPrepareChanges"));
@@ -45,12 +46,7 @@ function Picker({ groups, rest = [], assign, installed, fleet, publish }: {
           <pre>{names.join("\n")}</pre>
         </div>
       ))}
-      {review.gains.length ? (
-        <>
-          <p className="amber">{t("groupTools.gains")}</p>
-          <pre>{review.gains.map(([name, names]) => `${name}: ${names.join(", ")}`).join("\n")}</pre>
-        </>
-      ) : <p>{t("groupTools.noGains")}</p>}
+      <ChangeSummary title={t("profileForm.afterPublishing")} before={fleet.profiles} after={review.draft} reports={fleet.devices} />
       <div className="row">
         <button type="button" onClick={() => setReview(undefined)}>{t("inventory.back")}</button>
         <button type="button" className="primary" onClick={() => publish(() => review.draft)}>{t("common.publish")}</button>
@@ -111,12 +107,11 @@ export function outsideProfile(report: Report) {
 export function GroupSplit({ name, report, fleet, publish }: {
   name: string; report: Report; fleet: Fleet; publish: Publish;
 }) {
-  const { groups, rest } = useMemo(() => suggestGroups(outsideProfile(report), fleet.profiles), [report, fleet.profiles]);
+  const { groups, rest } = useMemo(() => suggestGroups(outsideProfile(report), fleet.profiles, name), [report, fleet.profiles, name]);
   return (
     <section>
       <p>{t("groupTools.splitHelp")}</p>
-      <Picker groups={groups} rest={rest} assign={[name]} installed={new Map([[name, report.inventory ?? []]])}
-        fleet={fleet} publish={publish} />
+      <Picker groups={groups} rest={rest} assign={[name]} fleet={fleet} publish={publish} />
     </section>
   );
 }
@@ -184,7 +179,7 @@ export function CommonGroup({ fleet, load, publish }: {
             <input value={name} onChange={e => setName(e.target.value)} />
           </label>
           <Picker key={`${[...found.keys()]} ${atLeast}`} groups={new Map([[name.trim(), items]])}
-            assign={[...found.keys()]} installed={found} fleet={fleet} publish={publish} />
+            assign={[...found.keys()]} fleet={fleet} publish={publish} />
         </>
       )}
     </section>

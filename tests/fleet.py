@@ -1458,16 +1458,31 @@ tell('noisy', inventory=[affected])
 assert titled('noisy: critical vulnerabilities'), 'a vulnerability can come back after a clean scan'
 # A package counts as missing from the first report without it, and only in Auto mode.
 sent.clear()
-tell('gap', mode='auto', missing=['stuck', 'fresh'])
-sql("UPDATE device_access SET missing_since=missing_since || jsonb_build_object('stuck', extract(epoch FROM now())-90000) WHERE name='gap'")
-tell('gap', mode='auto', missing=['stuck', 'fresh'])
+gap = ['stuck', 'fresh']
+
+
+def backdate():
+    sql("UPDATE device_access SET missing_since=missing_since || jsonb_build_object('stuck', extract(epoch FROM now())-90000) WHERE name='gap'")
+
+
+tell('gap', mode='auto', missing=gap)
+backdate()
+# Agents leave out the mode when an installation failed, which is when this matters most.
+tell('gap', missing=gap)
 assert titled('gap: packages still missing') == ['stuck']
-tell('gap', mode='auto', missing=['fresh'])
-tell('gap', mode='auto', missing=['stuck', 'fresh'])
-sql("DO $$ BEGIN ASSERT (SELECT (missing_since->>'stuck')::float8 > extract(epoch FROM now())-600 FROM device_access WHERE name='gap'); END $$")
-sql("UPDATE device_access SET reported_mode='manual', missing_since='{\"fresh\": 0}' WHERE name='gap'")
-time.sleep(3)
+for mode in ['auto', None]:
+    tell('gap', mode=mode, missing=gap)
+    time.sleep(3)
 assert len(sent) == 1, sent
+tell('gap', mode='auto', missing=['fresh'])
+tell('gap', mode='auto', missing=gap)
+sql("DO $$ BEGIN ASSERT (SELECT (missing_since->>'stuck')::float8 > extract(epoch FROM now())-600 FROM device_access WHERE name='gap'); END $$")
+# Days in another mode do not count after a switch to Auto.
+document = api(state, admin)
+document['profiles']['devices']['gap']['mode'] = 'manual'
+revision = api(profiles, admin, {'revision': document['revision'], 'profiles': document['profiles']}, method='PUT')['revision']
+tell('gap', mode='manual', missing=gap)
+sql("DO $$ BEGIN ASSERT (SELECT missing_since='{}' FROM device_access WHERE name='gap'); END $$")
 print('Notifications: delayed delivery, retries, thresholds, recovery and privacy passed')
 # The server looks up Debian and Ubuntu vulnerabilities by source package.
 oval = '''<oval_definitions>

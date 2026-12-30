@@ -52,6 +52,11 @@ export function draftChanges(before: Profiles, after: Profiles, reports: Device[
       if (modes[0] !== modes[1]) notes.push(`${t("draft.mode")}: ${modes[0]} → ${modes[1]}`);
       if (checks(before, old) !== checks(after, next))
         notes.push(checks(after, next) ? t("draft.securityChecksOn") : t("draft.securityChecksOff"));
+      const server = [old, next].map(d => d.groups.includes("server"));
+      if (server[0] !== server[1]) notes.push(server[1] ? t("draft.serverOn") : t("draft.serverOff"));
+      const windows = [[before, old], [after, next]] as const;
+      const [from, to] = windows.map(([p, d]) => d.groups.filter(g => p.maintenance?.[g]).sort().map(g => p.maintenance![g]));
+      if (!same(from, to)) notes.push(t("draft.maintenanceWindow"));
       const files = [...new Set([...Object.keys(old.files ?? {}), ...Object.keys(next.files ?? {})])]
         .filter(id => old.files?.[id] !== next.files?.[id]);
       if (files.length) notes.push(`${t("draft.files")}: ${files.join(", ")}`);

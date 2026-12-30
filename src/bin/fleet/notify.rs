@@ -232,19 +232,20 @@ fn difference<'a>(
 /// names a vulnerability there: the binary package with the details can change.
 /// They have many critical vulnerabilities without a fix, which nobody can act on yet.
 /// A package is missing for a day between two reports, so time spent switched off alone
-/// does not count. Only Auto mode installs packages without anybody at the device.
+/// does not count. Only Auto mode installs packages without anybody at the device. The mode
+/// comes from the profile, because agents do not report it after a failed installation.
 async fn active(pool: &PgPool) -> sqlx::Result<BTreeSet<Alert>> {
     let rows: Vec<Alert> = sqlx::query_as(
         "WITH paired AS (SELECT * FROM device_access WHERE token_hash IS NOT NULL),
-         servers AS (
-            SELECT d.key AS name FROM (SELECT profiles FROM profile_revisions ORDER BY revision DESC LIMIT 1) p,
-                jsonb_each(p.profiles->'devices') d WHERE d.value->'groups' ? 'server')
+         devices AS (
+            SELECT d.key AS name, d.value AS profile FROM (SELECT profiles FROM profile_revisions ORDER BY revision DESC LIMIT 1) p,
+                jsonb_each(p.profiles->'devices') d)
          SELECT 'offline', name, '' FROM paired
-            WHERE last_seen < now() - interval '1 hour' AND name IN (SELECT name FROM servers)
+            WHERE last_seen < now() - interval '1 hour' AND name IN (SELECT name FROM devices WHERE profile->'groups' ? 'server')
          UNION SELECT 'problem', p.device, p.summary FROM agent_problems p JOIN paired a ON a.name=p.device
             WHERE p.count > 1 AND (a.last_seen IS NULL OR p.last_at >= a.last_seen)
          UNION SELECT 'missing', a.name, m.key FROM paired a, jsonb_each_text(a.missing_since) m
-            WHERE a.reported_mode='auto' AND extract(epoch FROM a.last_seen) - m.value::float8 >= 86400
+            WHERE a.name IN (SELECT name FROM devices WHERE profile->>'mode'='auto') AND extract(epoch FROM a.last_seen) - m.value::float8 >= 86400
          UNION SELECT 'critical', a.name, concat(v->>'cve', ' (', regexp_replace(regexp_replace(
                 coalesce(item->'origin'->>'name', item->>'name'), '(:|-amd64$).*', ''), '^linux-signed', 'linux'), ')')
             FROM paired a,

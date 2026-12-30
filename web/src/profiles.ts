@@ -74,6 +74,18 @@ export type Operation = {
   // Packages to uninstall after this one. Absent before server 0.22.0.
   removal_next?: { name: string }[] | null;
 };
+/** Packages that failed in the uninstall queue ending with this operation. */
+export function failedRemovals(last: Operation, operations: Operation[]) {
+  const failed: string[] = [];
+  let next = last;
+  for (const op of [last, ...operations.filter(o => o.device === last.device && o.action === "remove" && o.id < last.id)]) {
+    // The previous operation in a queue held exactly this package and the ones after it.
+    if (op !== last && JSON.stringify(op.removal_next) !== JSON.stringify([next.removal, ...next.removal_next ?? []])) break;
+    if (op.removal && op.finished_at && op.result !== "ok") failed.unshift(op.removal.name);
+    next = op;
+  }
+  return failed;
+}
 export type Device = {
   platform?: Platform | null;
   connection: keyof typeof connectionLabels;

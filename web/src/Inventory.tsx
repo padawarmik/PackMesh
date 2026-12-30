@@ -20,7 +20,7 @@ type Props = {
   name: string;
   fleet: Fleet;
   load: (name: string) => Promise<Report>;
-  remove?: (items: Installed[]) => void;
+  remove?: (items: Installed[], done?: () => void) => void;
   publish: (draft: () => Profiles) => void;
   /** Start with the packages that have an update. */
   updates?: boolean;
@@ -166,7 +166,8 @@ function Packages({
     [first, second, diff, ignoreVersions],
   );
   const block = removalBlock(fleet, name, first.last_seen);
-  const removable = [...selection.values()].filter(item => !block.item(item));
+  // The latest versions: the server rejects a package that changed after it was selected.
+  const removable = rows.flatMap(({ key, left }) => left && selection.has(key) && !block.item(left) ? [left] : []);
   const needle = query.trim().toLowerCase();
   const comparable =
     !!second && second.inventory !== null && first.inventory !== null;
@@ -199,7 +200,7 @@ function Packages({
           </button>
         )}
       </div>
-      {splitting && !!sortable && <GroupSplit name={name} report={first} fleet={fleet} publish={publish} />}
+      {splitting && !!sortable && <GroupSplit key={fleet.revision} name={name} report={first} fleet={fleet} publish={publish} />}
       {!rows.length ? (
         first.inventory?.length === 0 && <p>{t("inventory.thePackageListIsEmpty")}</p>
       ) : (
@@ -350,10 +351,8 @@ function Packages({
               title={removable.length > 50 ? t("inventory.uninstallAtMost50") : undefined}
               onClick={async () => {
                 const packages = removable.map(item => item.name).join(", ");
-                if (await ask(t("inventory.uninstallSelectedConfirm", { packages, device: name }), t("inventory.uninstall"))) {
-                  remove?.(removable);
-                  setSelection(new Map());
-                }
+                if (await ask(t("inventory.uninstallSelectedConfirm", { packages, device: name }), t("inventory.uninstall")))
+                  remove?.(removable, () => setSelection(new Map()));
               }}>
               {t("inventory.uninstallSelected", { count: removable.length, total: selection.size })}
             </button>
@@ -361,7 +360,7 @@ function Packages({
           {fleet.admin && !!selection.size && (
             <Destination
               initialTarget={preset}
-              key={JSON.stringify([preset, ...selection.keys()])}
+              key={JSON.stringify([fleet.revision, preset, ...selection.keys()])}
               items={[...selection.values()]}
               clear={() => { setPreset(""); setSelection(new Map()); }}
               fleet={fleet}

@@ -22,12 +22,13 @@ const path = require("node:path");
       win: [item("Some Program", "registry"), item("Microsoft.VCRedist.2015+.x64", "winget")],
     };
     const outside = { lab: ["steam", "vlc", "paru", "tool"], desk: ["steam", "vlc"], win: [] };
-    let published, removed, broken = true;
+    let published, removed, conflict = false, broken = true;
     await page.route("**/*", route => {
       const request = route.request();
       const url = new URL(request.url()).pathname;
       const device = url.split("/")[4];
       if (url === "/v1/admin/state") return route.fulfill({ json: fleet });
+      if (url === "/v1/admin/profiles" && conflict) return route.fulfill({ status: 409 });
       if (url === "/v1/admin/profiles") { published = request.postDataJSON(); return route.fulfill({ json: { revision: 4 } }); }
       if (url.endsWith("/inventory")) {
         if (device === "win" && broken) return route.fulfill({ status: 503 });
@@ -52,9 +53,29 @@ const path = require("node:path");
     await page.getByLabel(/Przypisz te grupy do: lab/).check();
     await shot("split");
     await button("Sprawdź zmiany").click();
-    // steam is installed here already, but the existing group also brings lutris.
-    await page.getByText("lab: lutris", { exact: true }).waitFor();
+    const summary = page.locator(".destination .change-summary");
+    // The existing group also brings lutris.
+    assert.match((await summary.innerText()).replace(/\s+/g, " "), /lab \+lutris \+steam zainstaluje się samo, jeśli brakuje/);
     await shot("split-review");
+    // Another administrator publishes first. The old draft must not replace that revision.
+    const mine = fleet.profiles;
+    conflict = true;
+    fleet.revision = 9;
+    fleet.profiles = { ...mine, groups: { ...mine.groups, theirs: ["jq"] } };
+    await button("Opublikuj").click();
+    await page.locator("dialog[open]").waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator("dialog[open]").waitFor({ state: "detached" });
+    await button("Sprawdź zmiany").waitFor();
+    assert.equal(await button("Opublikuj").count(), 0, "a review from an older revision is discarded");
+    conflict = false;
+    fleet.revision = 3;
+    fleet.profiles = mine;
+    await page.reload();
+    await button("Podziel na grupy (4)").click();
+    await page.getByLabel("vlc", { exact: true }).uncheck();
+    await page.getByLabel(/Przypisz te grupy do: lab/).check();
+    await button("Sprawdź zmiany").click();
     await button("Opublikuj").click();
     await page.getByText("Opublikowano rewizję #4.").waitFor();
     assert.deepEqual(published, { revision: 3, profiles: { groups: { gaming: ["lutris", "steam"] },
@@ -73,7 +94,7 @@ const path = require("node:path");
     assert.equal(await page.getByLabel("steam", { exact: true }).isChecked(), false, "renaming keeps the selection");
     await shot("common");
     await button("Sprawdź zmiany").click();
-    await page.getByText("Żadne urządzenie nie dostanie nowych pakietów").waitFor();
+    await page.getByText("Żadne urządzenie się nie zmieni.").waitFor();
     await page.getByLabel("Nazwa grupy").fill("wspolna");
     assert.equal(await button("Opublikuj").count(), 0, "a renamed group must be reviewed again");
     await button("Sprawdź zmiany").click();
@@ -99,6 +120,14 @@ const path = require("node:path");
     Object.assign(devices[0].operation, { result: "expired", finished_at: "2026-01-01" });
     await page.reload();
     await page.getByRole("alert").filter({ hasText: "Nie rozpoczęto: vlc" }).waitFor();
+
+    // The first package failed and the last one succeeded.
+    const [first, second] = removed;
+    const done = { device: "lab", actor: "user", action: "remove", requested_at: "2026-01-01", started_at: null, finished_at: "2026-01-01" };
+    devices[0].operation = { ...done, id: 8, result: "ok", removal: second, removal_next: null };
+    fleet.operations = [devices[0].operation, { ...done, id: 7, result: "apply_failed", removal: first, removal_next: [second] }];
+    await page.reload();
+    await page.getByRole("alert").filter({ hasText: "Nie odinstalowano: steam" }).waitFor();
 
     fleet.admin = false;
     await page.reload();

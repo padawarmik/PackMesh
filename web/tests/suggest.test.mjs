@@ -29,23 +29,25 @@ test("inventory entries that cannot be installed by name are left out", () => {
   assert.deepEqual(names(groups), { base: ["Git.Git"] });
   assert.deepEqual(rest, []);
   assert.deepEqual(commonPackages([odd, odd], 2).map(p => p.name), ["Git.Git"]);
-  const picks = new Map([["gaming", [item("Valve.Steam", "winget")]]]);
-  assert.deepEqual(groupDraft(profiles, picks, [], false, devices, new Map([["win", odd]])).gains, [["win", ["winget:Valve.Steam"]]]);
 });
 
-test("one draft extends groups, creates new ones and lists what each device gains", () => {
+test("a computer is not proposed for the server group, which changes how it is managed", () => {
+  const items = [item("btop"), item("htop")];
+  const fleet = { groups: { server: ["htop"] }, devices: { pc: { groups: [] }, box: { groups: ["server"] } } };
+  assert.deepEqual(names(suggestGroups(items, fleet, "pc").groups), { tools: ["btop", "htop"] });
+  assert.deepEqual(names(suggestGroups(items, fleet, "box").groups), { server: ["btop", "htop"] });
+});
+
+test("one draft extends groups, creates new ones and assigns them", () => {
   const picks = new Map([["gaming", [item("steam")]], ["base", [item("git")]], ["tools", [item("paru", "foreign"), item("blocked")]]]);
   assert.throws(() => groupDraft(profiles, picks, ["desk"], false, devices), /AUR/);
-  const installed = new Map([["desk", [item("steam"), item("git"), item("paru", "foreign"), item("blocked")]]]);
-  const { draft, added, gains } = groupDraft(profiles, picks, ["desk"], true, devices, installed);
+  const { draft, added } = groupDraft(profiles, picks, ["desk"], true, devices);
   validate(draft);
   assert.deepEqual(draft.groups, { gaming: ["lutris", "steam"], base: ["git"], tools: ["aur:paru", "blocked"] });
   assert.deepEqual(draft.devices.desk, { groups: ["base", "gaming", "tools"], exclude: ["blocked"] });
   assert.deepEqual(added, [["gaming", ["steam"]], ["tools", ["aur:paru", "blocked"]]]);
-  // desk already has steam and paru, but the existing group also brings lutris.
-  assert.deepEqual(gains, [["desk", ["lutris"]], ["other", ["steam"]]]);
   assert.deepEqual(profiles.groups.gaming, ["lutris"], "the published profile is not modified");
-  assert.deepEqual(groupDraft(profiles, picks, [], true, devices, installed).draft.devices, profiles.devices);
+  assert.deepEqual(groupDraft(profiles, picks, [], true, devices).draft.devices, profiles.devices);
 });
 
 test("a draft without any change or without a group name is refused", () => {

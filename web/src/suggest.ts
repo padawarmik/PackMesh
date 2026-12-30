@@ -1,5 +1,5 @@
 import { explicitSelection, identifier, stage, type Installed } from "./inventory.ts";
-import { availableTemplates, managed, packageKey, type Device, type Profiles } from "./profiles.ts";
+import { availableTemplates, packageKey, type Device, type Profiles } from "./profiles.ts";
 
 // Names that often appear next to the starter groups. They only produce a proposal, so a
 // package missing here is listed as unsorted instead of being guessed.
@@ -54,8 +54,13 @@ function catalog() {
   return groups;
 }
 
-/** Sort packages into groups: first those that already list the package, then by known names. */
-export function suggestGroups(items: Installed[], profiles: Profiles) {
+/**
+ * Sort packages into groups: first those that already list the package, then by known names.
+ * The server group also blocks Flatpak and turns on alerts about silence, so it is only
+ * proposed to a device that is in it.
+ */
+export function suggestGroups(items: Installed[], profiles: Profiles, device = "") {
+  const server = profiles.devices[device]?.groups.includes("server");
   const own = new Map<string, string>();
   for (const [group, names] of Object.entries(profiles.groups))
     for (const name of names) if (!own.has(packageKey(name))) own.set(packageKey(name), group);
@@ -68,7 +73,8 @@ export function suggestGroups(items: Installed[], profiles: Profiles) {
     // Flatpak and WinGet IDs end with the program name, as in org.videolan.VLC.
     const short = item.source === "flatpak" || item.source === "winget"
       ? item.name.split(".").at(-1)! : item.name;
-    const group = own.get(id) ?? own.get(item.name) ?? names.get(short.toLowerCase());
+    const match = own.get(id) ?? own.get(item.name) ?? names.get(short.toLowerCase());
+    const group = match === "server" && !server ? "tools" : match;
     if (group) groups.set(group, [...groups.get(group) ?? [], item]);
     else rest.push(item);
   }
@@ -90,18 +96,13 @@ export function commonPackages(inventories: Installed[][], atLeast: number) {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/**
- * Put the picked packages into groups and assign those groups to devices, in one draft.
- * `gains` lists packages that are new in a device's profile and not installed there, as far
- * as its inventory is known.
- */
+/** Put the picked packages into groups and assign those groups to devices, in one draft. */
 export function groupDraft(
   profiles: Profiles,
   picks: Map<string, Installed[]>,
   assign: string[],
   allowAur: boolean,
   devices: Pick<Device, "name" | "platform">[],
-  installed = new Map<string, Installed[]>(),
 ) {
   let draft = structuredClone(profiles);
   const added: [string, string[]][] = [];
@@ -122,13 +123,5 @@ export function groupDraft(
   }
   // Reuse the message of an empty selection.
   if (!added.length && !assigned) stage(profiles, { kind: "new", name: "-" }, [], allowAur);
-  const gains: [string, string[]][] = [];
-  for (const { name, platform } of devices) {
-    if (!Object.hasOwn(profiles.devices, name)) continue;
-    const before = managed(profiles, name, platform);
-    const present = new Set(installed.get(name)?.map(key));
-    const gained = [...managed(draft, name, platform)].filter(pkg => !before.has(pkg) && !present.has(packageKey(pkg)));
-    if (gained.length) gains.push([name, gained]);
-  }
-  return { draft, added, gains };
+  return { draft, added };
 }

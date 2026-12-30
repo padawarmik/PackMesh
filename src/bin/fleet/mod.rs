@@ -824,7 +824,7 @@ async fn report(
     changes::record(&mut tx, &name, bearer(&h)?.as_slice(), inventory.as_deref()).await?;
     let result = sqlx::query(
         "UPDATE device_access SET revision=$3, missing=$4, system_info=$5::jsonb, inventory=$6::jsonb, reported_mode=$7, agent_version=$8, flatpak_status=$9, update_status=$10, maintenance=$11::jsonb, platform=$12, installs=$13::jsonb, last_seen=now(),
-        missing_since=(SELECT coalesce(jsonb_object_agg(p, coalesce(missing_since->p, to_jsonb(extract(epoch FROM now())))),'{}') FROM unnest($4::text[]) p)
+        missing_since=(SELECT coalesce(jsonb_object_agg(p, coalesce(missing_since->p, to_jsonb(extract(epoch FROM now())))),'{}') FROM unnest(CASE WHEN $14 THEN $4::text[] ELSE '{}' END) p)
         WHERE name=$1 AND token_hash=$2 AND $3=(SELECT max(revision) FROM profile_revisions)",
     )
     .bind(&name)
@@ -840,6 +840,7 @@ async fn report(
     .bind(r.maintenance.map(|w| json!(w).to_string()))
     .bind(platform.as_str())
     .bind(r.installs.map(|i| json!(i).to_string()))
+    .bind(profiles.mode(&name) == Some(Mode::Auto))
     .execute(&mut *tx)
     .await
     .map_err(|e| db(e))?;

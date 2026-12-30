@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { api, Conflict } from "./api";
 import {
   results,
+  failedRemovals,
   dashboardProfiles,
   validate,
   type Profiles,
@@ -398,6 +399,8 @@ function Dashboard({
   const operation = removal && (selected?.operation?.id === removal.id
     ? selected.operation
     : fleet.operations.find(op => op.id === removal.id));
+  const last = selected?.operation;
+  const failures = last ? failedRemovals(last, fleet.operations) : [];
   const visible = devices.filter(
     (d) =>
       (filter === "All" ||
@@ -767,9 +770,11 @@ function Dashboard({
               ))}
             </div>
             {!removal && selected.operation?.action === "remove" && (
-              <p role={selected.operation.finished_at && selected.operation.result !== "ok" ? "alert" : "status"}>
+              <p role={selected.operation.finished_at && (selected.operation.result !== "ok" || failures.length) ? "alert" : "status"}>
                 {t("main.uninstallNumber")}{selected.operation.id} · {results[selected.operation.result]}
                 {selected.operation.removal && <>: {selected.operation.removal.name}</>}
+                {(failures.length > 1 || selected.operation.result === "ok") && !!failures.length && <><br />
+                  {t("main.uninstallFailed")} {failures.join(", ")}</>}
                 {!!selected.operation.removal_next?.length && <><br />
                   {selected.operation.finished_at ? t("main.uninstallNotStarted") : t("main.uninstallNext")}{" "}
                   {selected.operation.removal_next.map(item => item.name).join(", ")}</>}
@@ -788,7 +793,7 @@ function Dashboard({
                 load={client.inventory}
                 remove={busy || stale || deferred || (removal && !operation?.finished_at)
                   ? undefined
-                  : items => run(async () => {
+                  : (items, done) => run(async () => {
                       setRemoval(undefined);
                       const name = items.map(item => item.name).join(", ");
                       try {
@@ -798,6 +803,7 @@ function Dashboard({
                         } else {
                           // Each package gets its own operation, shown from the live state.
                           await client.removeMany(selected.name, items);
+                          done?.();
                           await refresh();
                         }
                       } catch {

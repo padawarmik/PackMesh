@@ -259,7 +259,7 @@ without the package. There is no automatic retry after a failed removal.
 From server 0.22.0 an admin can select up to 50 packages and uninstall them together.
 The server checks all of them first, then queues one operation at a time: the next
 starts after the previous one has finished, usually within a minute. A failed package
-does not stop the others. A published profile change, a timeout or revoked access does;
+does not stop the others and stays listed on the device page. A published profile change, a timeout or revoked access does;
 the device page then names the packages that were not started. Agents need no update.
 
 ### Native installer
