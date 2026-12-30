@@ -126,7 +126,7 @@ export function matchesFilter(row: { left?: Installed; right?: Installed }, sour
     (!source || source === item.source) &&
     (!reason || item.dependency === (reason === "dependency")));
 }
-function identifier({ name, source }: Installed, allowAur: boolean) {
+export function identifier({ name, source }: Installed, allowAur: boolean) {
   if (windowsName(`${source}:${name}`)) return `${source}:${name}`;
   if (source === "apt" && aptName(name)) return name;
   if (

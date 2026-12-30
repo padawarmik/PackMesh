@@ -7,6 +7,8 @@ use serde::de::DeserializeOwned;
 
 const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const PAGE: usize = 200;
+/// Characters of installer output for each problem.
+const OUTPUT: usize = 2000;
 
 pub(super) async fn tokens(
     State(f): State<Fleet>,
@@ -176,6 +178,15 @@ fn tools(write: bool) -> Vec<Value> {
         ),
     ];
     if write {
+        // Viewers do not see installer output either.
+        list.push(tool(
+            "list_problems",
+            true,
+            "What the agent of a device could not do, such as a failed installation, with the end of the installer output. Newest first.",
+            json!({"device":device,
+                "all":{"type":"boolean","description":"Include problems that the latest report no longer contains"}}),
+            &["device"],
+        ));
         list.push(tool(
             "update_profiles",
             false,
@@ -277,6 +288,12 @@ fn patched(before: &Value, patch: &Value) -> Result<Value, String> {
 #[derive(Deserialize)]
 struct Device {
     device: String,
+}
+#[derive(Deserialize)]
+struct Troubled {
+    device: String,
+    #[serde(default)]
+    all: bool,
 }
 #[derive(Deserialize)]
 struct Revision {
@@ -392,6 +409,23 @@ async fn call(f: &Fleet, user: User, name: &str, args: &Value) -> Result<Value, 
         "list_package_changes" => {
             let device = arguments::<Device>(args)?.device;
             changes::list(state, Path(device), Query(arguments(args)?)).await
+        }
+        "list_problems" => {
+            let Troubled { device, all } = arguments(args)?;
+            problems::list(state, user, Path(device))
+                .await
+                .map(|Json(mut list)| {
+                    if let Some(rows) = list.as_array_mut() {
+                        rows.retain(|row| all || row["current"] == true);
+                        for row in rows {
+                            let details = row["details"].as_str().unwrap_or_default();
+                            // The end says why it failed.
+                            let skip = details.chars().count().saturating_sub(OUTPUT);
+                            row["details"] = json!(details.chars().skip(skip).collect::<String>());
+                        }
+                    }
+                    Json(list)
+                })
         }
         "list_operations" => operations::list(state, Query(arguments(args)?)).await,
         "search_catalog" => catalog::search(Query(arguments(args)?)).await,

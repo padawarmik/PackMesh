@@ -107,16 +107,33 @@ test("mode is optional but must be a supported string when supplied", () => {
   for (const mode of [null, "", "automatic", ["auto"], true])
     assert.throws(() => validate(withMode(mode)), /mode/);
 });
+test("an incomplete uninstall stays visible for a day, a successful one only while current", () => {
+  const now = Date.parse("2026-01-02T00:00:00Z");
+  const op = { id: 3, action: "remove", result: "ok", finished_at: "2026-01-01T12:00:00Z" };
+  const sync = { id: 4, action: "sync" };
+  const shown = (uninstall, operation = sync, at = now) => policy.shownUninstall({ operation, uninstall }, at);
+  assert.equal(shown(op, op), op);
+  assert.equal(shown(op), undefined);
+  assert.equal(shown(undefined, null), undefined);
+  for (const left of [{ result: "apply_failed" }, { removal_failed: ["a"] }, { removal_next: [{ name: "b" }] }]) {
+    const failed = { ...op, ...left };
+    assert.equal(shown(failed), failed);
+    assert.equal(shown(failed, sync, now + 86400_000), undefined);
+  }
+});
+
 test("starter groups are opt-in, editable copies and skip existing names", () => {
   const options = policy.availableTemplates(profiles.groups);
   assert.deepEqual(Object.keys(options), [
     "server", "desktop", "development", "devops", "networking", "media", "gaming",
+    "productivity", "remote",
   ]);
   const groups = policy.availableTemplates({});
   validate({ groups, devices: {} });
   assert.ok(groups.base.includes("git"));
   for (const list of Object.values(groups)) {
     assert.ok(list.length && list.every((pkg) => !pkg.includes(":")));
+    assert.equal(new Set(list).size, list.length);
   }
   options.server.push("custom");
   assert.ok(!policy.availableTemplates({}).server.includes("custom"));

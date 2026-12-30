@@ -90,6 +90,8 @@ export function api(onUnauthorized?: () => void) {
       ),
     problems: (name: string) => request<Problem[]>(`/v1/admin/devices/${encodeURIComponent(name)}/problems`),
     remove: (device: string, { name, source, version }: import("./inventory").Installed) => request<number>(`/v1/admin/devices/${encodeURIComponent(device)}/remove`, "POST", { name, source, version }),
+    removeMany: (device: string, items: import("./inventory").Installed[]) => request<number>(`/v1/admin/devices/${encodeURIComponent(device)}/removals`, "POST",
+      items.map(({ name, source, version }) => ({ name, source, version }))),
     sync: (name: string) =>
       request<number>(`/v1/admin/devices/${encodeURIComponent(name)}/sync`, "POST"),
     pair: (name: string) =>

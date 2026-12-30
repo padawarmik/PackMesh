@@ -44,6 +44,17 @@ test("only packages that the agent can install are announced as automatic", () =
   assert.deepEqual(add({ groups: ["base", "server"] }, all).installs, ["htop"]);
 });
 
+test("joining the server group or a maintenance window is mentioned", () => {
+  const [auto] = changes(d => { d.devices.auto.groups.push("server"); }).devices;
+  assert.equal(auto.notes.length, 1);
+  assert.match(auto.notes[0], /server.*Flatpak/);
+  const window = { timezone: "UTC", days: ["sun"], start: "02:00", end: "04:00" };
+  const old = { ...before, maintenance: { spare: window } };
+  const next = structuredClone(old);
+  next.devices.auto.groups.push("spare");
+  assert.deepEqual(draftChanges(old, next, reports).devices[0].notes, ["okno serwisowe"]);
+});
+
 test("unblocking Flatpak shows the apps that were waiting for it", () => {
   const app = "flatpak:org.app.Example";
   const device = extra => ({ groups: { base: [] }, devices: { pc: { groups: [], mode: "auto", include: [app], ...extra } } });

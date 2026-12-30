@@ -949,6 +949,37 @@ assert laptop_state()['operation']['result'] == 'running'
 api(device + '/report', key, report | {'operation_id': op, 'inventory': report['inventory'][1:]}, 204)
 assert laptop_state()['operation']['result'] == 'ok'
 api(remove, admin, target, 409)
+# Several packages run one after another, each on the inventory of the previous report.
+removals = '/v1/admin/devices/laptop/removals'
+several = [target | {'name': name} for name in ['mc', 'nano', 'tree']]
+
+
+def holding(*names, **extra):
+    items = [item for item in several if item['name'] in names]
+    return report | {'inventory': report['inventory'] + [item | {'dependency': False} for item in items]} | extra
+
+
+api(device + '/report', key, holding('mc', 'nano', 'tree'), 204)
+api(removals, key, several, 401)
+for invalid, code in [([], 400), (several + several[:1], 400), ([target | {'name': f'p{n}'} for n in range(51)], 400),
+                      (several + [target | {'name': 'git'}], 409)]:
+    api(removals, admin, invalid, code)
+op = api(removals, admin, several)
+api(remove, admin, target, 409)
+claim = api(device + '/claim', key, poll)
+assert claim['operation_id'] == op and claim['removal'] == several[0]
+# A package that cannot be removed does not stop the others.
+api(device + '/report', key, holding('mc', 'nano', 'tree', operation_id=op, apply_failed=True), 204)
+claim = api(device + '/claim', key, poll)
+assert claim['operation_id'] > op and claim['removal'] == several[1]
+assert laptop_state()['operation']['removal_next'] == several[2:] and laptop_state()['operation']['removal_failed'] == ['mc']
+for _ in range(2):  # A repeated report does not queue the next package twice.
+    api(device + '/report', key, holding('mc', 'tree', operation_id=claim['operation_id']), 204)
+claim = api(device + '/claim', key, poll)
+assert claim['removal'] == several[2] and laptop_state()['operation']['removal_next'] is None
+assert laptop_state()['uninstall'] == laptop_state()['operation'] and laptop_state()['uninstall']['removal_failed'] == ['mc']
+api(device + '/report', key, holding('mc', operation_id=claim['operation_id']), 204)
+assert laptop_state()['operation'] | {'id': claim['operation_id'], 'result': 'ok'} == laptop_state()['operation']
 # A profile change invalidates the queued request before the next poll.
 api(device + '/report', key, report, 204)
 api(remove, admin, target)
@@ -956,6 +987,21 @@ policy['devices']['laptop']['mode'] = 'read_only'
 api(profiles, admin, {'revision': report['revision'], 'profiles': policy}, method='PUT')
 assert 'removal' not in api(device + '/claim', key, poll)
 api(remove, admin, target, 409)
+# It also stops the packages that have not started.
+policy['devices']['laptop']['mode'] = 'auto'
+api(profiles, admin, {'revision': api(state, admin)['revision'], 'profiles': policy}, method='PUT')
+key = enroll('laptop')
+first = api(device + '/claim', key, poll)
+api(device + '/report', key, holding('mc', 'tree', revision=api(state, admin)['revision'], operation_id=first['operation_id']), 204)
+op = api(removals, admin, [several[0], several[2]])
+assert api(device + '/claim', key, poll)['removal'] == several[0]
+api(profiles, admin, {'revision': api(state, admin)['revision'], 'profiles': policy}, method='PUT')
+api(device + '/failure', key, {'operation_id': op, 'reason': 'plan_failed'}, 204)
+assert laptop_state()['operation']['id'] == op and laptop_state()['operation']['removal_next'] == several[2:]
+# A later synchronization does not hide the result.
+api(sync_request, admin, {})
+assert laptop_state()['operation']['action'] == 'sync' and laptop_state()['uninstall']['id'] == op
+print('Removal queue: order, failures, repeated reports and profile changes passed')
 # APT marks ordinary programs as automatically installed. Agents remove them since 0.21.0.
 policy['devices']['laptop'] = {'groups': [], 'mode': 'auto', 'include': ['git']}
 api(profiles, admin, {'revision': api(state, admin)['revision'], 'profiles': policy}, method='PUT')
@@ -1247,8 +1293,8 @@ with http.open(note, timeout=10) as response:
     assert response.status == 202 and response.read() == b''
 assert rpc(reader, 'nope')['error']['code'] == -32601
 read_tools = {t['name'] for t in rpc(reader, 'tools/list')['result']['tools']}
-assert {t['name'] for t in rpc(writer, 'tools/list')['result']['tools']} - read_tools == {'update_profiles', 'sync_device'}
-for name in ['update_profiles', 'sync_device']:
+assert {t['name'] for t in rpc(writer, 'tools/list')['result']['tools']} - read_tools == {'update_profiles', 'sync_device', 'list_problems'}
+for name in ['update_profiles', 'sync_device', 'list_problems']:
     assert rpc(reader, 'tools/call', name=name, arguments={'device': 'laptop'})['error']['code'] == -32602
 
 private = policy | {'devices': policy['devices'] | {'laptop': policy['devices']['laptop'] | {'files': {'rc': 'private text'}, 'local_files': []}}}
@@ -1308,6 +1354,14 @@ assert ('mcp:writer', f'publish #{revision}') in {(op['actor'], op['action']) fo
 assert {'issue token'} <= actions('kind=access')
 assert tool(writer, 'sync_device', device='ghost').startswith('Not found')
 assert tool(reader, 'list_operations', device='a\0') == 'Invalid device name.'
+trouble_revision = api(state, admin)['revision']
+laptop_key, key = key, enroll('trouble')
+trouble('old')
+trouble('new\n' + 'x' * 5000 + 'end')
+found = tool(writer, 'list_problems', device='trouble')
+assert [(p['summary'], len(p['details'])) for p in found] == [('new', 2000)] and found[0]['details'].endswith('end'), found
+assert {p['summary'] for p in tool(writer, 'list_problems', device='trouble', all=True)} == {'old', 'new'}
+key = laptop_key
 
 listed = {row['name']: row for row in api(tokens, admin)}
 assert listed['writer']['last_used']
@@ -1349,8 +1403,9 @@ document = api(state, admin)
 for name, groups in [('noisy', []), ('box', ['server']), ('pc', ['server']), ('desk', [])]:
     document['profiles']['groups'].setdefault('server', [])
     document['profiles']['devices'][name] = {'groups': groups}
+document['profiles']['devices']['gap'] = {'groups': [], 'mode': 'auto', 'include': ['stuck', 'fresh']}
 revision = api(profiles, admin, {'revision': document['revision'], 'profiles': document['profiles']}, method='PUT')['revision']
-keys = {name: enroll(name) for name in ['noisy', 'box', 'pc', 'desk']}
+keys = {name: enroll(name) for name in ['noisy', 'box', 'pc', 'desk', 'gap']}
 
 
 def tell(name, platform=None, **extra):
@@ -1405,6 +1460,33 @@ tell('noisy', system=clean)
 time.sleep(3)
 tell('noisy', inventory=[affected])
 assert titled('noisy: critical vulnerabilities'), 'a vulnerability can come back after a clean scan'
+# A package counts as missing from the first report without it, and only in Auto mode.
+sent.clear()
+gap = ['stuck', 'fresh']
+
+
+def backdate():
+    sql("UPDATE device_access SET missing_since=missing_since || jsonb_build_object('stuck', extract(epoch FROM now())-90000) WHERE name='gap'")
+
+
+tell('gap', mode='auto', missing=gap)
+backdate()
+# Agents leave out the mode when an installation failed, which is when this matters most.
+tell('gap', missing=gap)
+assert titled('gap: packages still missing') == ['stuck']
+for mode in ['auto', None]:
+    tell('gap', mode=mode, missing=gap)
+    time.sleep(3)
+assert len(sent) == 1, sent
+tell('gap', mode='auto', missing=['fresh'])
+tell('gap', mode='auto', missing=gap)
+sql("DO $$ BEGIN ASSERT (SELECT (missing_since->>'stuck')::float8 > extract(epoch FROM now())-600 FROM device_access WHERE name='gap'); END $$")
+# Days in another mode do not count after a switch to Auto.
+document = api(state, admin)
+document['profiles']['devices']['gap']['mode'] = 'manual'
+revision = api(profiles, admin, {'revision': document['revision'], 'profiles': document['profiles']}, method='PUT')['revision']
+tell('gap', mode='manual', missing=gap)
+sql("DO $$ BEGIN ASSERT (SELECT missing_since='{}' FROM device_access WHERE name='gap'); END $$")
 print('Notifications: delayed delivery, retries, thresholds, recovery and privacy passed')
 # The server looks up Debian and Ubuntu vulnerabilities by source package.
 oval = '''<oval_definitions>

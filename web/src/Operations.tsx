@@ -46,7 +46,7 @@ export function OperationList({ operations, actor = id => id }: {
       <div key={op.id} className="operation">
         <span className={`dot ${color}`} />
         <div>
-          <strong>{action(op.action)}{op.canary_version && ` ${op.canary_version}`}</strong>
+          <strong>{action(op.action)}{op.removal && `: ${op.removal.name}`}{op.canary_version && ` ${op.canary_version}`}</strong>
           <small>{op.device ?? t("operations.fleet")} · {actor(op.actor)} · #{op.id}</small>
         </div>
         <span className={`pill ${color}`}>{results[op.result] ?? op.result}</span>

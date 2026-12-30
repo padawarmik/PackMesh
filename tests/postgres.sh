@@ -92,6 +92,11 @@ docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -c 'ANALYZE operations' -c
     -c 'SET LOCAL enable_seqscan=off' -c 'SET LOCAL enable_bitmapscan=off' \
     -c "EXPLAIN SELECT id FROM operations
     WHERE device='laptop' AND $actions ORDER BY id DESC LIMIT 1" -c ROLLBACK | grep 'using latest_sync'
+docker exec "$db" psql -v ON_ERROR_STOP=1 -U postgres -c BEGIN \
+    -c 'ALTER TABLE operations DROP CONSTRAINT operations_pkey CASCADE' -c 'DROP INDEX latest_sync' \
+    -c 'SET LOCAL enable_seqscan=off' -c 'SET LOCAL enable_bitmapscan=off' \
+    -c "EXPLAIN SELECT id FROM operations
+    WHERE device='laptop' AND action='remove' ORDER BY id DESC LIMIT 1" -c ROLLBACK | grep 'using latest_removal'
 # Exercise the starter migration twice against an existing fleet, then roll back.
 {
     printf 'BEGIN; CREATE TEMP TABLE baseline AS SELECT count(*) AS n FROM profile_revisions;\n'
