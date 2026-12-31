@@ -85,6 +85,8 @@ on `agent_problems`. [Notifications](notifications.md) (0.19.0) need migration
 0024 and SELECT, INSERT and DELETE on `notifications`, even when they are off.
 Server 0.22.0 needs migrations 0025 and 0026. They only add columns, so there are no new
 grants and an older server still works with the migrated database.
+Migration 0027 adds [token scopes](mcp.md#security) in the same way. Run it before
+the server that needs it starts; `/healthz` fails without it.
 
 Upgrade the server before agents. Run migration 0009; if runtime and migration
 roles differ, grant the runtime role SELECT, INSERT and UPDATE on `operations`

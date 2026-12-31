@@ -1275,15 +1275,17 @@ api(tokens, key, status=401)
 url, flow = begin('viewer')
 session = auth(url, flow)['Set-Cookie'].split(';')[0]
 api(tokens, admin, status=403)
-api(tokens, admin, {'name': 'x', 'write': False, 'days': 1}, 403)
+api(tokens, admin, {'name': 'x', 'scopes': [], 'days': 1}, 403)
 session = admin_session
-for bad in [{'name': 'a b'}, {'name': 'a' * 65}, {'days': 0}, {'days': 366}]:
-    api(tokens, admin, {'name': 'reader', 'write': False, 'days': 1} | bad, 400)
-reader, writer = (api(tokens, admin, {'name': name, 'write': write, 'days': 30})['token']
-                  for name, write in [('reader', False), ('writer', True)])
-api(tokens, admin, {'name': 'reader', 'write': True, 'days': 30}, 409)
+for bad in [{'name': 'a b'}, {'name': 'a' * 65}, {'days': 0}, {'days': 366}, {'scopes': ['write']}]:
+    api(tokens, admin, {'name': 'reader', 'scopes': [], 'days': 1} | bad, 400)
+every = ['diagnose', 'sync', 'profiles', 'mode']
+reader, writer = (api(tokens, admin, {'name': name, 'scopes': scopes, 'days': 30})['token']
+                  for name, scopes in [('reader', []), ('writer', every[::-1])])
+api(tokens, admin, {'name': 'reader', 'scopes': every, 'days': 30}, 409)
 listed = {row['name']: row for row in api(tokens, admin)}
 assert set(listed) == {'reader', 'writer'} and listed['writer']['last_used'] is None
+assert (listed['reader']['scopes'], listed['writer']['scopes']) == ([], every)
 assert writer not in json.dumps(listed)
 sql(f"DO $$ BEGIN ASSERT NOT EXISTS (SELECT FROM mcp_tokens t WHERE t::text LIKE '%{writer}%'); END $$")
 # Tokens, device keys and sessions never work in place of each other.
@@ -1302,10 +1304,22 @@ note = Request(origin + mcp, data=b'{"jsonrpc":"2.0","method":"notifications/ini
 with http.open(note, timeout=10) as response:
     assert response.status == 202 and response.read() == b''
 assert rpc(reader, 'nope')['error']['code'] == -32601
-read_tools = {t['name'] for t in rpc(reader, 'tools/list')['result']['tools']}
-assert {t['name'] for t in rpc(writer, 'tools/list')['result']['tools']} - read_tools == {'update_profiles', 'sync_device', 'list_problems'}
-for name in ['update_profiles', 'sync_device', 'list_problems']:
-    assert rpc(reader, 'tools/call', name=name, arguments={'device': 'laptop'})['error']['code'] == -32602
+# Access matrix: a tool that is not listed cannot be called either.
+guarded = {'list_problems': {'diagnose'}, 'sync_device': {'sync'}, 'update_profiles': {'profiles', 'mode'}}
+scoped = {s: api(tokens, admin, {'name': s, 'scopes': [s], 'days': 30})['token'] for s in every}
+common = {t['name'] for t in rpc(reader, 'tools/list')['result']['tools']}
+assert not common & set(guarded)
+for token, scopes in [(reader, set()), (writer, set(every))] + [(scoped[s], {s}) for s in every]:
+    allowed = {name for name, needs in guarded.items() if needs & scopes}
+    assert {t['name'] for t in rpc(token, 'tools/list')['result']['tools']} == common | allowed, scopes
+    for name in guarded:
+        # An unknown argument stops an allowed call before it does anything.
+        answer = rpc(token, 'tools/call', name=name, arguments={'typo': 1})
+        if name in allowed:
+            assert answer['result']['content'][0]['text'] == 'Unknown argument: typo', (scopes, name)
+        else:
+            assert answer['error']['code'] == -32602, (scopes, name)
+sql("DO $$ BEGIN ASSERT (SELECT array_agg(name) FROM mcp_tokens WHERE write) = '{writer}'; END $$")
 
 private = policy | {'devices': policy['devices'] | {'laptop': policy['devices']['laptop'] | {'files': {'rc': 'private text'}, 'local_files': []}}}
 revision = api(profiles, admin, {'revision': api(state, admin)['revision'], 'profiles': private}, method='PUT')['revision']
@@ -1356,11 +1370,24 @@ for patch, reason in [({'devices': {'laptop': None}}, 'revoke'), ({'devices': {'
                       ({'maintenance': {'agents': group_window('02:00', '04:00', tz='Mars/Olympus')}}, 'Invalid')]:
     assert reason in tool(writer, 'update_profiles', revision=revision, patch=patch), patch
 assert api(state, admin)['revision'] == revision
+# Profile edits and mode changes are separate, also when one patch mixes them.
+mode = {'devices': {'laptop': {'mode': 'manual' if policy['devices']['laptop'].get('mode') == 'auto' else 'auto'}}}
+edit = {'groups': {'agents': ['jq', 'git']}}
+for scope, patch, reason in [('profiles', mode, 'no mode access'), ('profiles', edit | mode, 'no mode access'),
+                             ('mode', edit, 'no profiles access'), ('mode', edit | mode, 'no profiles access')]:
+    assert reason in tool(scoped[scope], 'update_profiles', revision=revision, patch=patch), (scope, patch)
+assert api(state, admin)['revision'] == revision
+before = api(state, admin)['profiles']
+for scope, patch in [('profiles', edit), ('mode', mode)]:
+    revision = tool(scoped[scope], 'update_profiles', revision=revision, patch=patch)['revision']
+changed_profiles = api(state, admin)['profiles']
+assert changed_profiles['groups']['agents'] == ['jq', 'git'] and changed_profiles['devices']['laptop'] == before['devices']['laptop'] | mode['devices']['laptop']
+revision = api(profiles, admin, {'revision': revision, 'profiles': before}, method='PUT')['revision']
 api(device + '/packages', key)
 queued = tool(writer, 'sync_device', device='laptop')['operation_id']
 history = {op['id']: op for op in api(operations, admin)}
 assert history[queued]['actor'] == 'mcp:writer'
-assert ('mcp:writer', f'publish #{revision}') in {(op['actor'], op['action']) for op in history.values()}
+assert ('mcp:writer', f"publish #{update['revision']}") in {(op['actor'], op['action']) for op in history.values()}
 assert {'issue token'} <= actions('kind=access')
 assert tool(writer, 'sync_device', device='ghost').startswith('Not found')
 assert tool(reader, 'list_operations', device='a\0') == 'Invalid device name.'
@@ -1371,6 +1398,7 @@ trouble('new\n' + 'x' * 5000 + 'end')
 found = tool(writer, 'list_problems', device='trouble')
 assert [(p['summary'], len(p['details'])) for p in found] == [('new', 2000)] and found[0]['details'].endswith('end'), found
 assert {p['summary'] for p in tool(writer, 'list_problems', device='trouble', all=True)} == {'old', 'new'}
+assert tool(scoped['diagnose'], 'list_problems', device='trouble') == found
 key = laptop_key
 
 listed = {row['name']: row for row in api(tokens, admin)}
@@ -1379,10 +1407,11 @@ api(f"{tokens}/{listed['writer']['id']}", admin, status=204, method='DELETE')
 api(f"{tokens}/{listed['writer']['id']}", admin, status=404, method='DELETE')
 rpc(writer, 'ping', 401)
 audited = {op['action'] for op in api(operations + '?kind=access', admin)}
-assert {f"{verb} token #{listed['writer']['id']} writer (write)" for verb in ['issue', 'revoke']} <= audited
+assert {f"{verb} token #{listed['writer']['id']} writer ({', '.join(every)})" for verb in ['issue', 'revoke']} <= audited
+assert f"issue token #{listed['reader']['id']} reader (read)" in audited
 sql("UPDATE mcp_tokens SET expires_at=now() WHERE name='reader'")
 rpc(reader, 'ping', 401)
-print('MCP: token roles, isolation, expiry, hidden files, guarded updates and audit passed')
+print('MCP: token scopes, isolation, expiry, hidden files, guarded updates and audit passed')
 # Notifications. Nothing has listened so far, so everything still true must arrive now.
 sent, answer = [], 200
 

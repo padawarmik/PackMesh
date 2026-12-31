@@ -1,6 +1,6 @@
 import { ask } from "./Confirm";
 import { useEffect, useState } from "react";
-import { Conflict, type api, type McpToken } from "./api";
+import { Conflict, type api, type McpScope, type McpToken } from "./api";
 import { CopyCommand } from "./CopyCommand";
 import { ago } from "./Devices";
 import { locale, t } from "./i18n.ts";
@@ -27,6 +27,12 @@ export function McpAccess({ client }: { client: ReturnType<typeof api> }) {
   }
   useEffect(() => { void run(); }, [client]);
   const date = (seconds: number) => new Date(seconds * 1000).toLocaleDateString(locale());
+  const scopes: [McpScope, string][] = [
+    ["diagnose", t("mcpAccess.scopeDiagnose")],
+    ["sync", t("mcpAccess.scopeSync")],
+    ["profiles", t("mcpAccess.scopeProfiles")],
+    ["mode", t("mcpAccess.scopeMode")],
+  ];
   return (
     <fieldset disabled={busy}>
       <h2 id="title">{t("common.aiAgentsMcp")}</h2>
@@ -47,9 +53,9 @@ export function McpAccess({ client }: { client: ReturnType<typeof api> }) {
             <small>
               {token.expires_at * 1000 <= Date.now() ? t("mcpAccess.expired") : t("mcpAccess.validUntil")} {date(token.expires_at)}
               {" · "}{token.last_used ? `${t("mcpAccess.used")} ${ago(token.last_used)}` : t("mcpAccess.neverUsed")}
+              {" · "}{scopes.filter(([scope]) => token.scopes.includes(scope)).map(([, label]) => label).join(", ") || t("mcpAccess.read")}
             </small>
           </div>
-          <span className={`pill ${token.write ? "amber" : "muted"}`}>{token.write ? t("mcpAccess.write") : t("mcpAccess.read")}</span>
           <button className="danger" aria-label={t("mcpAccess.revokeToken", { name: token.name })} onClick={async () => {
             if (await ask(t("mcpAccess.revokeTokenTheAgentLoses", { name: token.name }), t("mcpAccess.revoke")))
               void run(async () => {
@@ -66,7 +72,7 @@ export function McpAccess({ client }: { client: ReturnType<typeof api> }) {
         const data = new FormData(form);
         const name = String(data.get("name"));
         void run(async () => {
-          const { token } = await client.createMcpToken({ name, write: data.get("access") === "write", days: Number(data.get("days")) });
+          const { token } = await client.createMcpToken({ name, scopes: data.getAll("scopes") as McpScope[], days: Number(data.get("days")) });
           setCreated({ name, token });
           form.reset();
         });
@@ -75,18 +81,17 @@ export function McpAccess({ client }: { client: ReturnType<typeof api> }) {
           <input name="name" required maxLength={64} pattern="[A-Za-z0-9_\-]+" placeholder="claude"
             title={t("mcpAccess.lettersDigitsAnd")} />
         </label>
-        <label>{t("mcpAccess.access")}
-          <select name="access">
-            <option value="read">{t("mcpAccess.read")}</option>
-            <option value="write">{t("mcpAccess.readAndWrite")}</option>
-          </select>
-        </label>
         <label>{t("mcpAccess.validity")}
           <select name="days" defaultValue="90">
             {[30, 90, 365].map(days => <option key={days} value={days}>{days} {t("mcpAccess.days")}</option>)}
           </select>
         </label>
         <p>{t("mcpAccess.readCoversTheWholeFleet")}</p>
+        {scopes.map(([scope, label]) => (
+          <label key={scope}>
+            <input type="checkbox" name="scopes" value={scope} /> {label}
+          </label>
+        ))}
         <button className="primary">{t("mcpAccess.createToken")}</button>
       </form>
     </fieldset>
