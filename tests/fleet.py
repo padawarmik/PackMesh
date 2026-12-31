@@ -266,6 +266,16 @@ with subscribe() as stream:
     sql(f"UPDATE operations SET requested_at=now()-interval '6 minutes' WHERE id={op}")
     changed(stream)
 assert laptop_state()["operation"]["result"] == "expired"
+# The rule behind model/: a closed operation accepts no late result and is not handed out again.
+op = api(sync_request, admin, {})
+assert api(device + "/claim", token, {"scheduled": True}) == op
+with subscribe() as stream:
+    sql(f"UPDATE operations SET started_at=now()-interval '61 minutes' WHERE id={op}")
+    changed(stream)
+api(device + "/report", token, failure | {"operation_id": op, "apply_failed": False}, 409)
+api(device + "/failure", token, {"operation_id": op, "reason": "apply_failed"}, 409)
+assert api(device + "/claim", token, {"scheduled": True}) is None
+assert laptop_state()["operation"] | {"id": op, "result": "timeout"} == laptop_state()["operation"]
 print("Operations: roles, SSE, claims, expiry, history, isolated metrics and idempotent retry passed")
 
 

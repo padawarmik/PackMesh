@@ -4,3 +4,4 @@
 .env
 .env.*
 /agent-gui/target/
+/model/target/
