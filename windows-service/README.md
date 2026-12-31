@@ -37,3 +37,19 @@ Read `OK\n` or `ERROR\n` and close. A busy service may refuse connection. The re
 Chocolatey receives `uninstall ID --version=VERSION --yes`, without dependency or all-version switches.
 
 Neither path requests a reboot. Package IDs in a profile trust upstream code, including future versions and dependencies, not hash pins or a sandbox. Third-party installers and uninstallers can disregard scope, silence or reboot conventions. Do not add packages when that risk is unacceptable.
+
+## Access by account
+
+[access-test.ps1](../packaging/windows/access-test.ps1) checks this with real accounts on a disposable Windows CI runner:
+
+| Action | Paired standard user | Other standard user | Administrator, not paired |
+|---|---|---|---|
+| Send a request | valid requests only | denied | denied |
+| Connect through SMB (`\\127.0.0.1\pipe\…`) | denied | denied | denied |
+| Add a second server to the pipe | denied | denied | denied |
+| Create files in the service directory or its `temp` | denied | denied | allowed |
+| Change `policy.json` | denied | denied | allowed |
+| Read `policy.json` | allowed | allowed | allowed |
+| Change the service configuration | denied | denied | allowed |
+
+The pipe is no barrier against administrators: they can change the policy or the service, and BUILTIN\Administrators owns the pipe. If another process already holds the pipe name, the service does not start.
