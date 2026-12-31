@@ -2,6 +2,7 @@ import { t, locale } from "./i18n.ts";
 import { useEffect, useMemo, useState } from "react";
 import { agentStatus, missingTools } from "./agent-status";
 import type { Report } from "./inventory";
+import { devicePackages } from "./matrix";
 import {
   ArrowRight,
   Monitor,
@@ -22,7 +23,7 @@ import {
   connectionLabels,
   compare,
   current,
-  managed, packageKey,
+  managed,
   isApt,
   upgradeLabel,
   modeLabels,
@@ -43,7 +44,7 @@ function fresh(d: Device, revision: number) {
 }
 export function status(d: Device, rev: number) {
   if (!d.paired) return t("devices.unpaired");
-  if (d.revision === null) return t("devices.noReport");
+  if (d.revision === null || d.last_seen == null) return t("devices.noReport");
   if (d.connection === "offline") return t("devices.noCurrentData");
   if (!current(d, rev)) return t("devices.outdatedReport");
   return d.missing.length ? t("devices.missingPackages") : t("devices.noMissingPackages");
@@ -299,85 +300,52 @@ export function DeviceMeta({ device: d }: { device: Device }) {
     </p>
   );
 }
-export function Card({
-  device: d,
-  fleet,
-  busy,
-}: {
+export function Card({ device: d, fleet, busy, selected, select }: {
   device: Device;
   fleet: Fleet;
   busy: boolean;
+  selected: boolean;
+  select: () => void;
 }) {
-  const { revision, profiles } = fleet;
-  const profile = profiles.devices[d.name];
-  const wanted = managed(profiles, d.name, d.platform);
-  const known = fresh(d, revision);
-  const reportedMissing = new Set(d.missing.map(packageKey));
-  const missing = [...wanted].filter(name => reportedMissing.has(packageKey(name))).length;
-  const color = known && !wanted.size ? "muted" : tone(d, revision);
-  const Badge = !known ? CircleHelp : !wanted.size ? Minus : missing ? CircleAlert : CircleCheck;
-  const agent = agentStatus(d, revision);
+  const packages = devicePackages(fleet, d);
+  const states = [...packages.values()];
+  const known = fresh(d, fleet.revision) && !states.includes("unknown");
+  const missing = states.filter(state => state === "missing").length;
+  const Badge = !known ? CircleHelp : !packages.size ? Minus : missing ? CircleAlert : CircleCheck;
+  const color = !known || !packages.size ? "muted" : missing ? "danger" : "mint";
   const risk = risks(d);
+  const agent = agentStatus(d, fleet.revision);
   return (
-    <a className="card" href={`#device/${encodeURIComponent(d.name)}`} aria-disabled={busy}
-      onClick={(e) => { if (busy) e.preventDefault(); }}>
-      <span className="device">
+    <div className="inspector-row">
+      <button className="device" aria-pressed={selected} onClick={select} disabled={busy}>
         <span className="glyph">
           <DeviceIcon device={d} />
           <span className={"dot " + (d.connection === "online" ? "mint" : "muted")} />
         </span>
         <span>
           <strong>{d.name}</strong>
-          <small>
-            {d.system?.os || (vendorPatches(d) ? upgradeLabel(d.platform) : "—")}
-            {d.agent_version && ` · v${d.agent_version.replace(/^v/, "")}`}
-            {outdatedAgent(d.agent_version, fleet.server_version) && (
-              <span className="amber"> · {t("devices.outdatedAgent")}</span>
-            )}
-          </small>
+          <small>{d.system?.os || (vendorPatches(d) ? upgradeLabel(d.platform) : "—")}</small>
         </span>
-      </span>
-      <span className="connection" title={seen(d)}>
-        <span className={`pill ${agent.tone}`}>{agent.label}</span>
-        <small>{connectionLabels[d.connection]} · {relative(d)}</small>
-      </span>
-      <span className="assignment">
-        <span>{modeLabels[profile.mode ?? "read_only"]}</span>
-        <Groups groups={profile.groups} />
-      </span>
-      <span className="compliance">
+      </button>
+      <a className="card" href={`#device/${encodeURIComponent(d.name)}`} aria-disabled={busy}
+        title={t("devices.viewDetails")} onClick={(e) => { if (busy) e.preventDefault(); }}>
+        <span className="inspector-link-label">{t("devices.viewDetails")}: {d.name}</span>
         <span className={"flex " + color}>
           <Badge />
-          {known
-            ? missing
-              ? t("devices.missingOf", { count: missing, total: wanted.size })
-              : wanted.size
-                ? t("devices.noMissingPackagesCount", { total: wanted.size })
-                : t("devices.emptyProfile")
-            : status(d, revision)}
+          {!known ? status(d, fleet.revision) : !packages.size ? t("devices.emptyProfile")
+            : missing ? t("devices.missingOf", { count: missing, total: packages.size })
+            : t("devices.noMissingPackagesCount", { total: packages.size })}
         </span>
-        {!wanted.size && <small>{t("devices.assignAGroupOrPackages")}</small>}
-        {known && !!wanted.size && (
-          <progress className={tone(d, revision)} aria-hidden="true" max={wanted.size} value={wanted.size - missing} />
-        )}
-        {d.revision !== null && (d.projected || !known) && (
-          <small>
-            {source(d)} #{d.revision}
-          </small>
-        )}
+        {!packages.size && <small>{t("devices.assignAGroupOrPackages")}</small>}
+        {outdatedAgent(d.agent_version, fleet.server_version) && <small className="amber">{t("devices.outdatedAgent")}</small>}
+        {d.revision !== null && (d.projected || !known) && <small>{source(d)} #{d.revision}</small>}
+        {agent.tone !== "mint" && <small className={agent.tone}>{agent.label}</small>}
         {!!d.unmanaged && <small>{t("devices.outsideProfile")}: {d.unmanaged}</small>}
-      </span>
-      <span className="upkeep">
-        {d.system?.pending_updates == null && risk === null && <small>{t("common.noData")}</small>}
-        {d.system?.pending_updates != null && <span>{t("devices.available")}: {d.system.pending_updates}</span>}
-        {risk !== null && (
-          <small className={risk ? "danger" : ""}>
-            {riskLabel(d, risk)}
-          </small>
-        )}
-      </span>
-      <ChevronRight className="muted" />
-    </a>
+        {d.system?.pending_updates != null && <small>{t("devices.available")}: {d.system.pending_updates}</small>}
+        {risk !== null && <small className={risk ? "danger" : ""}>{riskLabel(d, risk)}</small>}
+        <ChevronRight className="muted" />
+      </a>
+    </div>
   );
 }
 export function Reports({ fleet }: { fleet: Fleet }) {

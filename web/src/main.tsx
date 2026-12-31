@@ -12,6 +12,7 @@ import {
   type Device,
   type Fleet,
 } from "./profiles";
+import { defaultFilters } from "./matrix";
 import "./style.css";
 
 import {
@@ -20,6 +21,7 @@ import {
   Bot,
   ShieldCheck,
   LayoutDashboard,
+  Grid3X3,
   Columns2,
   Ellipsis,
   Layers,
@@ -33,7 +35,8 @@ import {
   Plus,
   ListChecks,
 } from "lucide-react";
-import { ago, Attention, Card, Comparison, Reports, DeviceMeta, DeviceSummary, needsAttention, status } from "./Devices";
+import { Inspector } from "./Inspector";
+import { ago, Attention, Comparison, Reports, DeviceMeta, DeviceSummary, needsAttention, status } from "./Devices";
 import { Groups } from "./Groups";
 import { CopyCommand } from "./CopyCommand";
 import { Lazy } from "./Lazy";
@@ -42,6 +45,7 @@ import { ChangeSummary } from "./ChangeSummary";
 
 const BulkForm = lazy(async () => ({ default: (await import("./ProfileForm")).BulkForm }));
 const ProfileForm = lazy(async () => ({ default: (await import("./ProfileForm")).ProfileForm }));
+const FleetMatrix = lazy(() => import("./FleetMatrix"));
 const Security = lazy(async () => ({ default: (await import("./Security")).Security }));
 const Inventory = lazy(async () => ({ default: (await import("./Inventory")).Inventory }));
 const CommonGroup = lazy(async () => ({ default: (await import("./GroupTools")).CommonGroup }));
@@ -280,6 +284,7 @@ function Dashboard({
 }) {
   const pages = [
     ["overview", t("main.overview"), LayoutDashboard, t("main.devices")],
+    ["matrix", t("matrix.nav"), Grid3X3, t("matrix.heading")],
     ["groups", t("common.groups"), Layers, t("main.packageGroups")],
     ["packages", t("common.packages"), Package, t("main.installedPackages")],
     ["updates", t("common.updates"), Download],
@@ -288,6 +293,7 @@ function Dashboard({
   ] as const;
   const [fleet, setFleet] = useState(initial);
   const [hash, setHash] = useState(location.hash);
+  const [matrix, setMatrix] = useState(defaultFilters);
   const current = pages.find(([id]) => hash.split("/")[0] === `#${id}`) ?? pages[0];
   const page = hash.startsWith("#device/") ? "device" : current[0];
   const from = window.history.state?.from;
@@ -621,7 +627,7 @@ function Dashboard({
                     ? `${t("main.backTo")} ${deviceName(from)}`
                     : from?.startsWith("#packages")
                       ? t("main.backToPackages")
-                      : t("main.backToOverview")}
+                      : from?.startsWith("#matrix") ? t("matrix.back") : t("main.backToOverview")}
               </button>
             )}
             <h1>{page === "device"
@@ -841,11 +847,16 @@ function Dashboard({
             )}
           </fieldset>
         )}
+        {page === "matrix" && <Lazy key="matrix">
+          <FleetMatrix fleet={fleet} filters={matrix} setFilters={setMatrix}
+            comparing={hash === "#matrix/compare"} switchView={compare => {
+              const next = compare ? "#matrix/compare" : "#matrix";
+              window.history.replaceState(window.history.state, "", next);
+              setHash(next);
+            }} />
+        </Lazy>}
         {page === "security" && <Lazy key="security"><Security key={hash} device={deviceName(hash)} fleet={fleet} client={client} /></Lazy>}
         {page === "updates" && <Lazy key="updates"><Rollouts client={client} fleet={fleet} /></Lazy>}
-        {page === "overview" && filter === "All" && !search && (
-          <Attention fleet={fleet} showAll={() => setFilter("attention")} />
-        )}
         {page === "overview" && !!devices.length && (
           <div className="row controls">
             <div className="tabs" role="group" aria-label={t("main.quickFilter")}>
@@ -885,34 +896,14 @@ function Dashboard({
             </select>
           </div>
         )}
-        {page === "overview" && !devices.length && (
-          <section className="box empty">
-            {t("common.noDevices")}
-          </section>
+        {page === "overview" && (
+          !devices.length ? <section className="box empty">{t("common.noDevices")}</section>
+          : !visible.length ? <button onClick={reset}>{t("main.noResultsClearFilters")}</button>
+          : <Inspector fleet={fleet} devices={visible} busy={busy} search={search}
+              edit={admin ? name => open({ kind: "device", name }) : undefined} />
         )}
-        {page === "overview" && !!devices.length && (
-          <div className="cards box">
-            <div className="columns" aria-hidden="true">
-              <span>{t("common.device")}</span>
-              <span>{t("common.agentStatus")}</span>
-              <span>{t("main.modeAndGroups")}</span>
-              <span>{t("common.profilePackages")}</span>
-              <span>{t("common.updates")}</span>
-            </div>
-            {visible.map((d) => (
-              <Card
-                key={d.name}
-                device={d}
-                fleet={fleet}
-                busy={busy}
-              />
-            ))}
-            {!visible.length && (
-              <button onClick={reset}>
-                {t("main.noResultsClearFilters")}
-              </button>
-            )}
-          </div>
+        {page === "overview" && filter === "All" && !search && (
+          <Attention fleet={fleet} showAll={() => setFilter("attention")} />
         )}
         {page === "groups" && (
           <Groups profiles={profiles} admin={admin} busy={busy} edit={(name) => open({ kind: "group", name })} />
