@@ -201,6 +201,7 @@ jobs:
           name: windows-upgrade-test
           path: upgrade
       - run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging/windows/update-test.ps1 -Old upgrade/old.msi -New upgrade/new.msi
+      - run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging/windows/access-test.ps1
 
   sign-and-publish:
     needs: [build, debian, downloads, windows-upgrade]
