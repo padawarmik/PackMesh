@@ -170,10 +170,7 @@ fn raised(kind: &str, device: &str, items: &[&str]) -> Message {
         ),
         _ => (
             format!("System upgrade failed on {device}"),
-            format!(
-                "Rollout #{}. Devices that have not started are skipped.",
-                items.join(", #")
-            ),
+            format!("Job #{}.", items.join(", #")),
             4,
             page,
         ),

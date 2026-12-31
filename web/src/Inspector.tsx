@@ -66,6 +66,8 @@ export function Inspector({ fleet, devices, busy, search, edit }: {
           {device.agent_version && <small>v{device.agent_version.replace(/^v/, "")}</small>}
           {outdatedAgent(device.agent_version, fleet.server_version) && <small className="amber">{t("devices.outdatedAgent")}</small>}
         </div>
+        {!!device.system?.pending_updates && <p><a href={`#updates/${device.name}`}>
+          {t("rollouts.toUpdate")} {device.system.pending_updates}</a></p>}
         <h3>{t("common.profilePackages")}</h3>
         {!packages.length && <p>{t("devices.assignAGroupOrPackages")}</p>}
         <ul className="inspector-packages" key={device.name}>

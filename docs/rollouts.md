@@ -3,7 +3,7 @@
 Full upgrades are separate from routine missing-package installs. Migrate the
 server first (including `0012_rollouts.sql`), grant the runtime role SELECT,
 INSERT and UPDATE on `rollout_targets` and USAGE on `rollout_id`, and upgrade
-the agents. Older Linux agents ignore this feature and will block their wave. The
+the agents. Older Linux agents ignore this feature and their job expires. The
 server refuses Windows agents older than 0.20.0.
 
 ## Central scheduling (0.8.0+)
@@ -53,8 +53,7 @@ overlap a window of every selected device, otherwise the server rejects it. The
 agent gets the job only while the window is open, and the job's deadline (signed
 in central mode) is shortened to the end of the window. The installer checks it
 before starting the package manager, but a transaction already running is not
-interrupted. The first device also has to finish before the next wave starts, so
-leave enough time in the window. Changing a window affects devices that have not
+interrupted. Changing a window affects devices that have not
 claimed their job yet. Missing-package installs are not restricted. No agent
 upgrade is needed.
 
@@ -100,7 +99,7 @@ no signing key or local window: any process of the paired account may already
 install packages from these sources. Group maintenance windows apply.
 
 The packages are upgraded one after another. A failed one does not stop the
-others, but the device then counts as failed and the next waves do not start. The
+others, but the device then counts as failed. The
 reasons are in the **Problems** tab. No new package starts after 25 minutes or
 after the end of the window; schedule another upgrade for the rest. A package
 that needs a restart counts as upgraded. PackMesh does not restart Windows, but an
@@ -119,11 +118,11 @@ user, so it can stay above zero after a successful upgrade.
 
 ## Scheduling and reviewing
 
-Open **Aktualizacje**. Select paired Auto devices in the desired order. Choose
-**Aktualizuj teraz** or schedule an interval in browser local time. Any selected
+Open **Aktualizacje**. Pick a device to see its packages with an update, then choose
+**Aktualizuj wszystkie** or schedule an interval in browser local time. **Wiele
+urządzeń** does the same for several paired Auto devices. Any selected
 local windows must cover that interval. Central devices need no local dates.
-Review the waves and confirm. Use the recent history selector to revisit one of
-the last 20 rollouts. A scheduled poll wakes an eligible target once without
+**Historia** shows active jobs and the last 50 finished ones. A scheduled poll wakes an eligible target once without
 waiting for its regular inventory interval; it does not bypass local approval.
 
 In local mode, agents from 0.7.2 report readable local windows. Provision the root-owned file
@@ -133,22 +132,29 @@ or unreadable file and older agents cannot establish eligibility in the GUI.
 The report is advisory; the privileged installer still checks the current file.
 Do not extend local approval indefinitely: it also applies to wheel members.
 
-One rollout at a time, at most 256 distinct
-devices and 24 hours. Allow several timer periods plus upgrade time.
+Every device gets its own job, so devices never wait for each other and a failure
+on one does not stop the rest (0.25.0+; earlier servers upgraded in waves and ran one
+rollout at a time). A device takes one job at a time. A request covers at most 256
+distinct devices and 24 hours, and is rejected as a whole if one of them already has
+a job. Allow several timer periods plus upgrade time. A bad package can reach all
+devices at once: schedule the important ones for a later time.
 
-Only non-interactive Auto syncs claim work. The first device must succeed before
-the next three can start; all three must succeed before the rest. A failure
-skips all unclaimed devices, including peers in that wave. Already running
-transactions can finish. Re-pairing never transfers a pending claim. Lost
-acknowledgements are not retried. When the window ends, outstanding devices
+Only non-interactive Auto syncs claim work. **Anuluj zlecenie** stops a job that no
+agent has taken yet; a running transaction is never interrupted. Re-pairing never
+transfers a pending claim. Lost acknowledgements are not retried. When the window ends, outstanding devices
 show `expired` (outcome unknown, not proof of failure); check their journals
 before scheduling again. Success means the package manager exited successfully, not that
 the host rebooted or passed a health check.
 
-Accepted schedules appear in the operation history as `rollout #ID` with the
-administrator's OIDC subject.
+Accepted schedules appear in the operation history as `rollout #ID` with the device
+and the administrator's OIDC subject, canceled ones as `cancel rollout #ID`.
 
 Admin API (same OIDC session, Origin and `X-PackMesh: 1` as profile edits):
-`POST /v1/admin/rollouts` takes `starts`, `ends` and ordered `devices` and
-returns `id`. `GET /v1/admin/rollouts/{id}` returns the window and `waves`,
-with final flags, device statuses and snapshot numbers when reported.
+`POST /v1/admin/rollouts` takes `starts`, `ends` and `devices` and returns one `id`
+and `device` per job. `GET /v1/admin/rollouts` lists the latest jobs with their status
+and snapshot number when reported. `DELETE /v1/admin/rollouts/{id}/{device}` cancels
+a pending job.
+
+Migration `0028_independent_upgrades.sql` cancels devices that an older rollout had
+skipped after a failure. Others still waiting in an unfinished rollout become
+independent and can start at the next poll.

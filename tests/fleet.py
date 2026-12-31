@@ -686,7 +686,7 @@ assert api(win + '/report', tokens[1], win_report | {'missing': ['winget:Microso
 assert next(d for d in api(state, admin)['devices'] if d['name'] == 'pc4')['missing'] == ['choco:Git']
 api(rollouts, admin, schedule, 400)
 api(win + '/rollouts/claim', tokens[1], {}, 401)
-# Windows upgrades its packages through the same waves, from agent 0.20.0.
+# Windows upgrades its packages through the same jobs, from agent 0.20.0.
 assert win_plan['upgrades'] is True
 win_window = window | {'devices': ['pc4']}
 api(win + '/report', tokens[1], win_report | {'agent_version': '0.19.1'}, 204, platform='windows')
@@ -695,7 +695,7 @@ win_new = win_report | {'agent_version': '0.20.0', 'inventory': [win_items[2] | 
 api(win + '/report', tokens[1], win_new, 204, platform='windows')
 assert api('/v1/admin/devices/pc4/inventory', admin)['inventory'][0]['update'] == '2.0'
 for ok in [True, False]:
-    win_id = api(rollouts, admin, win_window)['id']
+    win_id = api(rollouts, admin, win_window)[0]['id']
     woken = api(win + '/claim', tokens[1], {'scheduled': True, 'agent_version': '0.20.0'}, platform='windows')
     assert woken is not None, 'a rollout should wake an idle Windows agent'
     api(win + '/report', tokens[1], win_new | {'operation_id': woken}, 204, platform='windows')
@@ -704,8 +704,8 @@ for ok in [True, False]:
     assert api(win + '/rollouts/claim', tokens[1], {}, platform='windows') is None
     api(f'{win}/rollouts/{win_id}', tokens[1], {'success': ok}, 409)
     api(f'{win}/rollouts/{win_id}', tokens[1], {'success': ok}, 204, platform='windows')
-    outcome = api(f'{rollouts}/{win_id}', admin)['waves'][0]['devices'][0]
-    assert outcome == {'device': 'pc4', 'status': 'success' if ok else 'failed', 'snapshot': None}
+    assert api(rollouts, admin)[0] == window | {
+        'id': win_id, 'device': 'pc4', 'status': 'success' if ok else 'failed', 'snapshot': None}
 tokens[1] = enroll('pc4')
 # Not reported yet: there is nothing to do, which is not an error.
 assert api(win + '/rollouts/claim', tokens[1], {}, platform='windows') is None
@@ -718,11 +718,17 @@ def claim(i):
 
 
 def finish(i, ok=True, status=204):
-    api(f'/v1/devices/{names[i]}/rollouts/{rid}', tokens[i], {'success': ok, 'snapshot': 42}, status)
+    api(f'/v1/devices/{names[i]}/rollouts/{jobs[names[i]]}', tokens[i], {'success': ok, 'snapshot': 42}, status)
 
 
-def waves():
-    return api(f'{rollouts}/{rid}', admin)
+def plan_jobs(body):
+    created = {job['device']: job['id'] for job in api(rollouts, admin, body)}
+    assert set(created) == set(body['devices']) and len(set(created.values())) == len(created)
+    return created
+
+
+def statuses():
+    return {job['device']: job['status'] for job in api(rollouts, admin) if job['id'] == jobs.get(job['device'])}
 
 
 api(f'/v1/devices/{names[0]}/report', tokens[0], {'revision': 6, 'missing': []}, 204)
@@ -731,43 +737,55 @@ def scheduled_poll(i):
 
 
 assert scheduled_poll(0) is None
-rid = api(rollouts, admin, schedule)['id']
-audit = api(state, admin)['operations'][0]
-assert (audit['action'], audit['actor'], audit['result']) == (f'rollout #{rid}', api(state, admin)['user'], 'ok')
+jobs = plan_jobs(schedule)
+audit = {op['device']: op for op in api(state, admin)['operations'][:len(names)]}
+for name in names:
+    assert (audit[name]['action'], audit[name]['actor'], audit[name]['result']) == (
+        f'rollout #{jobs[name]}', api(state, admin)['user'], 'ok')
 api('/v1/devices/pc5/rollouts/claim', tokens[0], {}, 401, platform='windows')
 started = scheduled_poll(0)
 assert started is not None, 'eligible rollout should wake an idle agent'
 api(f'/v1/devices/{names[0]}/report', tokens[0], {'revision': 6, 'missing': [], 'operation_id': started}, 204)
 assert scheduled_poll(0) is None
-assert api(rollouts, admin)[0] == window | {'id': rid, 'count': len(names), 'final': False}
-api(rollouts, admin, schedule, 409)
 api("/v1/devices/pc5/rollouts/claim", tokens[1], {}, 401)
-api(f"{rollouts}/{rid}", status=401)
-assert not waves()['final'] and claim(1) is None
+assert set(statuses().values()) == {'pending'}
 finish(1, status=409)
 with ThreadPoolExecutor(2) as pool:
-    jobs = list(pool.map(claim, [0, 0]))
-    assert jobs.count(None) == 1 and {'id': rid, **window} in jobs
-assert claim(1) is None
-finish(0)
+    claims = list(pool.map(claim, [0, 0]))
+    assert claims.count(None) == 1 and {'id': jobs['pc5'], **window} in claims
+# Nobody waits for the first device, and its failure changes nothing for the others.
+assert claim(1)['id'] == jobs['pc4']
+finish(0, False)
 finish(0, status=409)
-assert claim(1) and claim(2)
-finish(1, False)
-assert claim(3) is None and claim(4) is None and not waves()['final']
+assert claim(2)['id'] == jobs['pc3']
+finish(1)
 finish(2)
-report = waves()
-assert report['final'] and [len(w['devices']) for w in report['waves']] == [1, 3, 2]
-assert report['waves'][0]['devices'][0]['snapshot'] == 42
-assert sorted(d['status'] for w in report['waves'] for d in w['devices']) == [
-    'failed', 'skipped', 'skipped', 'skipped', 'success', 'success']
-
-rid = api(rollouts, admin, schedule)['id']
-for i in range(6):
-    if i < 4:
-        assert claim(4) is None
-    assert claim(i)['id'] == rid
+assert statuses() == {'pc5': 'failed', 'pc4': 'success', 'pc3': 'success',
+                      'pc2': 'pending', 'pc1': 'pending', 'pc0': 'pending'}
+# A device takes one job at a time. One busy device rejects the whole request.
+api(rollouts, admin, schedule | {'devices': ['pc5', 'pc2']}, 409)
+assert statuses()['pc5'] == 'failed'
+jobs |= plan_jobs(schedule | {'devices': ['pc5']})
+assert claim(0)['id'] == jobs['pc5']
+finish(0)
+# Only a job that has not started can be canceled, and only for its own device.
+cancel = f"{rollouts}/{jobs['pc2']}"
+api(cancel + '/pc2', status=401, method='DELETE')
+api(cancel + '/pc1', admin, status=409, method='DELETE')
+api(cancel + '/pc2', admin, status=204, method='DELETE')
+api(cancel + '/pc2', admin, status=409, method='DELETE')
+audit = api(state, admin)['operations'][0]
+assert (audit['action'], audit['device']) == (f"cancel rollout #{jobs['pc2']}", 'pc2')
+assert audit in api('/v1/admin/operations?kind=rollouts', admin)
+assert statuses()['pc2'] == 'canceled' and claim(3) is None
+assert claim(4)
+api(f"{rollouts}/{jobs['pc1']}/pc1", admin, status=409, method='DELETE')
+finish(4)
+jobs |= plan_jobs(schedule | {'devices': ['pc2']})
+for i in (3, 5):
+    assert claim(i)
     finish(i)
-assert waves()['final'] and all(w['final'] for w in waves()['waves'])
+assert set(statuses().values()) == {'success'}
 
 with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as listener:
     sock = str(Path(tmp) / 'install.sock')
@@ -781,7 +799,8 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as list
     code = api('/v1/admin/devices/pc5/pair', admin, {})['code']
     subprocess.run([agent, 'pair', origin, 'pc5'], input=code.encode(), env=env, check=True)
     for success in [True, False]:
-        rid = api(rollouts, admin, schedule | {'devices': ['pc5']})['id']
+        jobs = plan_jobs(schedule | {'devices': ['pc5']})
+        rid = jobs['pc5']
         with subprocess.Popen([agent, 'sync', origin, 'pc5'], env=env, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE) as proc:
             with listener.accept()[0] as conn:
@@ -799,18 +818,24 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as list
                              + (b'' if success else b'ERROR\nupgrade failed\nconflicting files'))
             proc.communicate(timeout=10)
             assert (proc.returncode == 0) == success
-        assert waves()['waves'][0]['devices'][0]['status'] == ('success' if success else 'failed')
+        assert api(rollouts, admin)[0] == window | {
+            'id': rid, 'device': 'pc5', 'status': 'success' if success else 'failed', 'snapshot': 12}
     # The real agent sent the installer's reason through the failure endpoint.
     problem = api('/v1/admin/devices/pc5/problems', admin)[0]
     assert (problem['summary'], problem['details'], problem['current']) == ('upgrade failed', 'conflicting files', True)
 
-rid = api(rollouts, admin, schedule | {"devices": [names[1]], "ends": int(time.time()) + 2})["id"]
+jobs = plan_jobs(schedule | {"devices": [names[1]], "ends": int(time.time()) + 2})
 tokens[1] = enroll(names[1])
 assert claim(1) is None
 time.sleep(2)
-assert waves()["final"] and waves()["waves"][0]["devices"][0]["status"] == "expired"
-rid = api(rollouts, admin, schedule | {"devices": [names[1]], "starts": window["ends"] - 10})["id"]
+assert statuses() == {names[1]: "expired"}
+jobs = plan_jobs(schedule | {"devices": [names[1]], "starts": window["ends"] - 10})
 assert claim(1) is None
+# Many newer finished jobs must not hide one that can still start.
+sql("INSERT INTO rollout_targets(rollout,starts,ends,name,enrollment,state) "
+    "SELECT 1000000+n,1,2,'pc0','','success' FROM generate_series(1,600) n")
+assert len(api(rollouts, admin)) == 500 and statuses() == {names[1]: 'pending'}
+sql("DELETE FROM rollout_targets WHERE rollout > 1000000")
 # Agent updates are independent of package rollout mode. A legacy report without
 # update_status is not evidence that the agent understands self-updates.
 fleet['devices']['pc5']['auto_update'] = False  # Ignored: updates cannot be turned off.
@@ -881,7 +906,7 @@ if os.environ.get("BROWSER_TEST") == "1":
         "inventory": [entry | {"name": "git"}, entry | {"name": "vlc"}]}, 204)
     subprocess.run(["node", "tests/projection.cjs", origin], check=True, env=browser_env)
     assert laptop_state()["revision"] == 8 and laptop_state()["projected"]
-print('Rollouts: windows, concurrent claims, waves, failure barrier, reports and agent socket passed')
+print('Rollouts: windows, concurrent claims, independent jobs, cancellation, reports and agent socket passed')
 # A removal is a single, version-bound operation, not a profile edit.
 # Problems: one row per summary, current until a report without it, and only for administrators.
 problems = '/v1/admin/devices/trouble/problems'
@@ -1231,7 +1256,7 @@ policy['maintenance'] = {'prod': group_window(hhmm(10800), hhmm(14400))}
 publish_policy()
 upgrade(600, 412)
 period, job = upgrade(18000)
-rid = job['id']
+rid = job[0]['id']
 assert claim_upgrade() is None
 # A closed window must not spend the one-time wake-up.
 send(installed('git'))
@@ -1251,7 +1276,7 @@ job = claim_upgrade()
 assert job['id'] == rid and job['starts'] == period['starts']
 assert job['ends'] == laptop_state()['next_window'][1] < period['ends'], 'authorization must end with the window'
 api(f"{device}/rollouts/{rid}", key, {'success': True}, 204)
-assert waves()['final']
+assert api(rollouts, admin)[0]['status'] == 'success'
 del policy['maintenance']
 publish_policy()
 assert 'next_window' not in laptop_state()

@@ -928,7 +928,7 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
             "/v1/admin/rollouts",
             get(rollouts::list).post(rollouts::schedule),
         )
-        .route("/v1/admin/rollouts/{id}", get(rollouts::report))
+        .route("/v1/admin/rollouts/{id}/{name}", delete(rollouts::cancel))
         .route("/v1/admin/devices/{name}/sync", post(operations::enqueue))
         .route("/v1/admin/devices/{name}/remove", post(operations::remove))
         .route(

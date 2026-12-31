@@ -12,6 +12,7 @@ function action(raw: string) {
     remove: t("operations.packageUninstall"),
     publish: t("operations.profilesPublished"),
     rollout: t("operations.systemUpgrade"),
+    "cancel rollout": t("operations.systemUpgradeCanceled"),
     pair: t("operations.pairing"),
     revoke: t("operations.accessRevoked"),
     "issue code": t("operations.pairingCode"),

@@ -82,16 +82,17 @@ test("inventory uses an uncached session GET and handles expiration", async (t) 
   assert.equal(opts.cache, "no-store");
   assert.equal(opts.credentials, "same-origin");
 });
-test("schedule preserves canary order and loads the matching report", async (t) => {
-  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ id: 8 }));
+test("one request schedules several devices and cancels a single job", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json([{ id: 8, device: "pc2" }, { id: 9, device: "pc1" }]));
   const body = { starts: 11, ends: 22, devices: ["pc2", "pc1"] };
-  const { id } = await api().schedule(body);
-  await api().rollout(id);
+  const [job] = await api().schedule(body);
+  await api().cancelRollout(job);
   const [path, opts] = fetch.mock.calls[0].arguments;
   assert.equal(path, "/v1/admin/rollouts");
   assert.equal(opts.method, "POST");
   assert.deepEqual(JSON.parse(opts.body), body);
-  assert.equal(fetch.mock.calls[1].arguments[0], "/v1/admin/rollouts/8");
+  assert.equal(fetch.mock.calls[1].arguments[0], "/v1/admin/rollouts/8/pc2");
+  assert.equal(fetch.mock.calls[1].arguments[1].method, "DELETE");
 });
 
 test("catalog queries stay on the admin API and cannot inject extra parameters", async (t) => {
@@ -102,7 +103,7 @@ test("catalog queries stay on the admin API and cannot inject extra parameters",
   assert.equal(opts.mode, "same-origin");
 });
 test("recent rollouts use an uncached admin GET", async (t) => {
-  const history = [{id: 7, starts: 30, ends: 90, final: false, count: 2}];
+  const history = [{ id: 7, device: "a", starts: 30, ends: 90, status: "pending", snapshot: null }];
   const fetch = t.mock.method(globalThis, "fetch", async () => Response.json(history));
   assert.deepEqual(await api().rollouts(), history);
   const [url, opts] = fetch.mock.calls[0].arguments;
@@ -111,7 +112,7 @@ test("recent rollouts use an uncached admin GET", async (t) => {
   assert.equal(opts.credentials, "same-origin");
   assert.equal(opts.cache, "no-store");
 });
-test("central windows require paired Auto devices and local approval in selection order", async () => {
+test("central windows require paired Auto devices and local approval", async () => {
   const { rolloutPlan } = await import("../src/api.ts");
   const host = { name: "a", paired: true, maintenance: { starts: 10, ends: 100 } };
   const fleet = {

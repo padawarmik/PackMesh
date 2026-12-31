@@ -521,6 +521,7 @@ function Dashboard({
   }
   // Devices are opened from the overview, so it stays marked on their pages.
   const section = page === "device" ? "overview" : page;
+  const outdated = devices.filter(d => d.paired && d.system?.pending_updates).length;
   const nav = pages.map(([id, name, Icon]) => (
     <a
       key={name}
@@ -535,6 +536,7 @@ function Dashboard({
       <Icon />
       <span>{name}</span>
       {id === "groups" && <b>{Object.keys(profiles.groups).length}</b>}
+      {id === "updates" && !!outdated && <b title={t("updates.devicesWithUpdates")}>{outdated}</b>}
     </a>
   ));
   return (
@@ -627,7 +629,7 @@ function Dashboard({
                     ? `${t("main.backTo")} ${deviceName(from)}`
                     : from?.startsWith("#packages")
                       ? t("main.backToPackages")
-                      : from?.startsWith("#matrix") ? t("matrix.back") : t("main.backToOverview")}
+                      : from?.startsWith("#matrix") ? t("matrix.back") : from?.startsWith("#updates") ? t("updates.back") : t("main.backToOverview")}
               </button>
             )}
             <h1>{page === "device"
@@ -856,7 +858,10 @@ function Dashboard({
             }} />
         </Lazy>}
         {page === "security" && <Lazy key="security"><Security key={hash} device={deviceName(hash)} fleet={fleet} client={client} /></Lazy>}
-        {page === "updates" && <Lazy key="updates"><Rollouts client={client} fleet={fleet} /></Lazy>}
+        {page === "updates" && <Lazy key="updates"><Rollouts client={client} fleet={fleet} hash={hash} go={next => {
+          window.history.replaceState(window.history.state, "", next);
+          setHash(next);
+        }} /></Lazy>}
         {page === "overview" && !!devices.length && (
           <div className="row controls">
             <div className="tabs" role="group" aria-label={t("main.quickFilter")}>

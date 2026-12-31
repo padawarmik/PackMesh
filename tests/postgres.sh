@@ -130,6 +130,21 @@ END $$;
 ROLLBACK;
 SQL
 } | docker exec -i "$db" psql -v ON_ERROR_STOP=1 -U postgres >/dev/null
+# Devices skipped after a failure in an older rollout must not start now. The others still can.
+{
+    echo 'BEGIN; DELETE FROM rollout_targets; ALTER TABLE rollout_targets DROP CONSTRAINT rollout_targets_state_check,
+        ADD CONSTRAINT rollout_targets_state_check CHECK (true);'
+    echo "INSERT INTO rollout_targets(rollout,starts,ends,wave,name,enrollment,state)
+        VALUES(1,1,2,1,'a','','failed'),(1,1,2,2,'b','','pending'),(2,1,2,1,'c','','success'),(2,1,2,2,'d','','pending');"
+    cat migrations/0028_independent_upgrades.sql
+    cat <<'SQL'
+DO $$
+BEGIN
+    ASSERT (SELECT string_agg(state, ',' ORDER BY name) FROM rollout_targets) = 'failed,canceled,success,pending';
+END $$;
+ROLLBACK;
+SQL
+} | docker exec -i "$db" psql -v ON_ERROR_STOP=1 -U postgres >/dev/null
 # Simulate a missing migration after startup. Do not mistake storage failure for an empty fleet.
 docker exec "$db" psql -U postgres -c 'DROP TABLE device_access' >/dev/null
 [[ $(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' "http://$address/healthz") == 503 ]]

@@ -2,10 +2,9 @@ import { t, locale } from "./i18n.ts";
 import type { Change, Report } from "./inventory";
 import { upgradesWindows, type Device, type Fleet, type Operation, type Profiles } from "./profiles.ts";
 export type Rollout = {
-  id: number; starts: number; ends: number; final: boolean;
-  waves: {wave: number; final: boolean; devices: {device: string; status: string; snapshot: number | null}[]}[];
+  id: number; device: string; starts: number; ends: number; snapshot: number | null;
+  status: "pending" | "running" | "failed" | "success" | "expired" | "canceled";
 };
-export type RolloutSummary = Omit<Rollout, "waves"> & { count: number };
 export type McpScope = "diagnose" | "sync" | "profiles" | "mode";
 export type McpToken = { id: number; name: string; scopes: McpScope[]; expires_at: number; last_used: number | null };
 export type OperationFilter = { device?: string; kind?: string; status?: string; routine?: boolean };
@@ -55,9 +54,10 @@ export function api(onUnauthorized?: () => void) {
   }
   return {
     schedule: (body: {starts: number; ends: number; devices: string[]}) =>
-      request<{id: number}>("/v1/admin/rollouts", "POST", body),
-    rollouts: () => request<RolloutSummary[]>("/v1/admin/rollouts"),
-    rollout: (id: number) => request<Rollout>(`/v1/admin/rollouts/${id}`),
+      request<Pick<Rollout, "id" | "device">[]>("/v1/admin/rollouts", "POST", body),
+    rollouts: () => request<Rollout[]>("/v1/admin/rollouts"),
+    cancelRollout: ({ id, device }: Pick<Rollout, "id" | "device">) =>
+      request<void>(`/v1/admin/rollouts/${id}/${encodeURIComponent(device)}`, "DELETE"),
     logout: () => request<void>("/auth/logout", "POST"),
     state: () => request<Fleet>("/v1/admin/state"),
     catalog: (q: string, source?: CatalogSource) => request<Catalog>(

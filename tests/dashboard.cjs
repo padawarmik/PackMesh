@@ -121,8 +121,8 @@ const [, , origin, home] = process.argv;
       await page.getByRole("button", { name: "Wróć do przeglądu" }).click();
       await laptop.waitFor();
       await page.locator('nav [aria-label="Aktualizacje"]').click();
-      await page.getByText("Ostatnie aktualizacje").waitFor();
-      assert.equal(await page.getByText("Aktualizuj teraz", {exact: true}).count(), viewer ? 0 : 1);
+      await page.locator("#updated-device").waitFor();
+      assert.equal(await page.getByText("Aktualizuj wszystkie", {exact: true}).count(), viewer ? 0 : 1);
       await page.close();
     }
     console.log(
