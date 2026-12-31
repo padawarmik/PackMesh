@@ -206,17 +206,56 @@ fn isolated_transaction() {
     )
     .unwrap();
     sign(&home, &root.join("packmesh.db"));
-    system
-        .install("1.10.0", &work, |name, dest, _| {
-            fs::copy(root.join(name), dest).map(|_| ())
+    let fetch = |version: &str, name: &str, dest: &Path, _| {
+        // Package names contain their version. Both must belong to the same release.
+        assert!(!name.contains("-x86_64") || name.contains(version));
+        fs::copy(root.join(name), dest).map(|_| ())
+    };
+    let payload = || fs::read_to_string(root.join("payload")).unwrap();
+    // A rejected version was installed for the test, and the old one comes back.
+    let rejected = private_dir(root).unwrap();
+    let error = system
+        .install("1.10.0", rejected.path(), fetch, |problem| {
+            assert!(problem.is_none());
+            assert_eq!(payload(), "1.10.0");
+            // Another pacman runs at the moment of the restore.
+            let lock = db.join("db.lck");
+            fs::write(&lock, "").unwrap();
+            std::thread::spawn(move || {
+                // Longer than the attempts for other errors.
+                std::thread::sleep(Duration::from_secs(15));
+                fs::remove_file(lock).unwrap();
+            });
+            false
         })
-        .unwrap();
+        .unwrap_err();
+    assert_eq!(error.to_string(), "packmesh-agent 1.0.0-1 was restored");
+    assert_eq!(payload(), "1.0.0");
+    // Without the old package nothing is installed.
+    let missing = private_dir(root).unwrap();
+    let no_way_back = |version: &str, name: &str, dest: &Path, limit| match version {
+        "1.0.0" => Err(Error::other("404")),
+        _ => fetch(version, name, dest, limit),
+    };
+    let unexpected = |_: Option<&Error>| panic!("nothing to confirm");
+    assert!(
+        system
+            .install("1.10.0", missing.path(), no_way_back, unexpected)
+            .is_err()
+    );
+    assert_eq!(payload(), "1.0.0");
+    system.install("1.10.0", &work, fetch, |_| true).unwrap();
     assert_eq!(fs::read_to_string(root.join("payload")).unwrap(), "1.10.0");
     assert!(!db.join("sync/packmesh.db").exists());
     // A full system upgrade may have installed the target before self-update.
     let retry = private_dir(root).unwrap();
     system
-        .install("1.10.0", retry.path(), |_, _, _| panic!("unexpected fetch"))
+        .install(
+            "1.10.0",
+            retry.path(),
+            |_, _, _, _| panic!("unexpected fetch"),
+            unexpected,
+        )
         .unwrap();
     // Replaying the previous transaction with a stale precondition must abort under lock.
     assert!(
@@ -299,6 +338,15 @@ fn deb_transaction() {
     build("1.10.0", "1.11.0", "");
     build("1.12.0", "1.12.0", "Depends: packmesh-missing\n");
     let tampered = build("1.13.0", "1.13.0", "");
+    // Its files are installed before the script fails.
+    let script = root.join("tree/DEBIAN/postinst");
+    fs::write(&script, "#!/bin/sh\nexit 1\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    build("1.14.0", "1.14.0", "");
+    fs::remove_file(&script).unwrap();
     let mut data = fs::read(&tampered).unwrap();
     *data.last_mut().unwrap() ^= 1;
     fs::write(&tampered, data).unwrap();
@@ -308,10 +356,16 @@ fn deb_transaction() {
             .arg(&old),
     )
     .unwrap();
-    let run = |version: &str, pin: &str| {
+    let run = |version: &str, pin: &str, keep: bool| {
         let work = private_dir(root).unwrap();
-        upgrade_deb(version, work.path(), pin, |name, dest, _| {
+        let fetch = |release: &str, name: &str, dest: &Path, _| {
+            assert!(!name.ends_with(".deb") || name.contains(release));
             fs::copy(root.join(name), dest).map(|_| ())
+        };
+        upgrade_deb(version, work.path(), pin, fetch, |problem| {
+            // Only the package with a failing script reports a problem.
+            assert_eq!(problem.is_some(), version == "1.14.0");
+            keep && problem.is_none()
         })
     };
     let installed = || {
@@ -322,12 +376,107 @@ fn deb_transaction() {
         ]))
         .unwrap()
     };
-    assert!(run("1.10.0", PIN).is_err(), "other signing key");
+    assert!(run("1.10.0", PIN, true).is_err(), "other signing key");
     for bad in ["1.11.0", "1.12.0", "1.13.0", "0.9.0"] {
-        assert!(run(bad, &key).is_err(), "{bad}");
+        assert!(run(bad, &key, true).is_err(), "{bad}");
     }
     assert_eq!(installed(), "1.0.0-1");
-    run("1.10.0", &key).unwrap();
+    let error = run("1.10.0", &key, false).unwrap_err();
+    assert_eq!(error.to_string(), "packmesh-agent 1.0.0-1 was restored");
+    assert_eq!(installed(), "1.0.0-1");
+    let error = run("1.14.0", &key, true).unwrap_err();
+    assert!(
+        error.to_string().ends_with("1.0.0-1 was restored"),
+        "{error}"
+    );
+    let status = command("/usr/bin/dpkg-query")
+        .args([
+            "--show",
+            "--showformat=${Status} ${Version}",
+            "packmesh-agent",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(status.stdout, b"install ok installed 1.0.0-1");
+    fs::rename(&old, root.join("hidden")).unwrap();
+    assert!(run("1.10.0", &key, true).is_err(), "no way back");
+    assert_eq!(installed(), "1.0.0-1");
+    fs::rename(root.join("hidden"), &old).unwrap();
+    run("1.10.0", &key, true).unwrap();
     assert_eq!(installed(), "1.10.0-1");
-    run("1.10.0", &key).unwrap();
+    run("1.10.0", &key, false).unwrap();
+}
+
+#[test]
+fn only_a_successful_check_keeps_the_new_version() {
+    let talk = |check: super::super::Result<()>, last: &'static [u8]| {
+        let (client, mut service) = UnixStream::pair().unwrap();
+        let service = std::thread::spawn(move || {
+            let verdict = confirmed(&mut service);
+            service.write_all(last).unwrap();
+            verdict
+        });
+        let result = exchange(client, || check).map_err(|e| e.to_string());
+        (result, service.join().unwrap())
+    };
+    assert_eq!(talk(Ok(()), b"OK\n"), (Ok(()), Verdict::Keep));
+    let long = format!("exit status: 101\npanicked {}", "ż".repeat(MAX_ANSWER));
+    let (result, verdict) = talk(Err(long.into()), b"ERROR\n1.0.0 was restored");
+    assert!(matches!(verdict, Verdict::Broken(r) if r.starts_with("exit status: 101 panicked ż")));
+    let error = result.unwrap_err();
+    assert!(error.contains("exit status: 101") && error.contains("1.0.0 was restored"));
+
+    // The caller disappeared, or was killed in the middle of its answer.
+    for answer in [&b""[..], b"KEEP", b"KEEP more\n", b"RESTORE cut"] {
+        let (mut client, mut service) = UnixStream::pair().unwrap();
+        client.write_all(answer).unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        assert_eq!(confirmed(&mut service), Verdict::Unknown);
+    }
+}
+
+#[test]
+fn a_failed_version_waits_a_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("update-failed");
+    assert_eq!(paused(&file, "1.10.0"), None);
+    fs::write(&file, "1.10.0\nno plan").unwrap();
+    assert_eq!(paused(&file, "1.10.0").unwrap(), "no plan");
+    assert_eq!(paused(&file, "1.10.1"), None);
+    let set = |time| {
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(time)
+            .unwrap()
+    };
+    let now = std::time::SystemTime::now();
+    set(now - PAUSE - Duration::from_secs(1));
+    assert_eq!(paused(&file, "1.10.0"), None);
+    set(now + PAUSE);
+    assert!(paused(&file, "1.10.0").is_some());
+}
+
+#[test]
+fn an_already_installed_version_is_tested_but_not_restored() {
+    for (check, ok) in [(Ok(()), true), (Err("no plan".into()), false)] {
+        let (client, mut service) = UnixStream::pair().unwrap();
+        // The installer had nothing to do and never asked.
+        let service = std::thread::spawn(move || serve(&mut service, true, |_| Ok(())));
+        let result = exchange(client, || check);
+        assert_eq!(result.is_ok(), ok, "{result:?}");
+        service.join().unwrap().unwrap();
+    }
+    // An older agent gets a single answer.
+    let (mut client, mut service) = UnixStream::pair().unwrap();
+    let keep = |confirm: &mut dyn FnMut() -> Verdict| {
+        assert_eq!(confirm(), Verdict::Keep);
+        Ok(())
+    };
+    serve(&mut service, false, keep).unwrap();
+    drop(service);
+    let mut answer = String::new();
+    client.read_to_string(&mut answer).unwrap();
+    assert_eq!(answer, "OK\n");
 }

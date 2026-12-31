@@ -207,6 +207,9 @@ enum Action {
     Sync,
     Apply,
     Poll,
+    /// Everything a sync needs, without changes. Called by the updater of the previous
+    /// version, so keep the command and its meaning.
+    Check,
 }
 fn action(command: &str, flags: &[String]) -> Result<Action> {
     match (command, flags) {
@@ -215,6 +218,7 @@ fn action(command: &str, flags: &[String]) -> Result<Action> {
         ("sync", []) => Ok(Action::Sync),
         ("sync", [flag]) if flag == "--apply" => Ok(Action::Apply),
         ("poll", []) => Ok(Action::Poll),
+        ("check", []) => Ok(Action::Check),
         _ => bail!(USAGE),
     }
 }
@@ -286,6 +290,19 @@ enum Policy {
     Confirm,
     Automatic,
 }
+/// The version that failed to install or did not work, and the reason if it is known. The
+/// cause can be temporary, so it counts for a day only.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn failed_update(path: &std::path::Path) -> Option<(String, String)> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    // A modification time in the future counts as recent.
+    if modified.elapsed().is_ok_and(|age| age.as_secs() >= 86400) {
+        return None;
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    let (version, reason) = text.split_once('\n').unwrap_or((&text, ""));
+    Some((version.trim().into(), reason.trim().into()))
+}
 impl Plan {
     fn policy(&self, action: Action) -> Result<Policy> {
         ensure!(self.platform == "windows", "wrong platform");
@@ -314,8 +331,8 @@ impl Plan {
         }
     }
 
-    /// Independent of the package mode. `failed` is the version whose installation
-    /// last failed here: never retry it, or a broken package would loop.
+    /// Independent of the package mode. `failed` is the version that last failed here:
+    /// do not retry it at every sync, or a broken package would loop.
     fn update_status(
         &self,
         action: Action,

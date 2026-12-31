@@ -33,22 +33,42 @@ function Confirm-Release($Root, $Pin, $Version) {
 function Install-Release($Root, $Pin, $Version) {
     Confirm-Release $Root $Pin $Version
     $arguments = '/i "' + $Root + '\packmesh-agent-x64.msi" /qn /norestart'
-    $process = Start-Process -FilePath 'C:\Windows\System32\msiexec.exe' -ArgumentList $arguments -Wait -PassThru
+    $deadline = (Get-Date).AddMinutes(10)
+    while ($true) {
+        $process = Start-Process -FilePath 'C:\Windows\System32\msiexec.exe' -ArgumentList $arguments -Wait -PassThru
+        # 1618: another installation is running, for example from Windows Update.
+        if ($process.ExitCode -ne 1618 -or (Get-Date) -gt $deadline) { break }
+        Start-Sleep -Seconds 5
+    }
     if ($process.ExitCode -ne 0) {
         throw "MSI returned $($process.ExitCode). Check installation and reboot requirements before configuring the service."
     }
+}
+
+function Get-Installed {
+    # One by one: Windows PowerShell cannot read some values that other programs write there.
+    Get-ChildItem 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | ForEach-Object {
+        try { Get-ItemProperty -LiteralPath $_.PSPath -Name DisplayName, DisplayVersion -ErrorAction Stop } catch { $null = $_ }
+    } | Where-Object { $_.DisplayName -ceq 'PackMesh Agent' }
 }
 
 # Stage only under the protected directory, never in a user's TEMP.
 function Save-Release($Root, $Version) {
     $stage = "$Root\update"
     if (Test-Path -LiteralPath $stage) { throw 'Another PackMesh update is running.' }
-    $null = New-Item -ItemType Directory -Path $stage
+    $releases = @{ $stage = $Version }
+    # Without the installed release there is no way back, so do not start.
+    $installed = Get-Installed
+    if ($installed) { $releases["$stage\previous"] = "v$($installed.DisplayVersion)" }
     try {
-        foreach ($file in 'packmesh-agent-x64.msi','packmesh-agent-x64.msi.rsa') {
-            Invoke-WebRequest -UseBasicParsing -TimeoutSec 300 -Uri "https://github.com/padawarmik/PackMesh/releases/download/$version/$file" -OutFile "$stage\$file"
+        foreach ($release in $releases.GetEnumerator()) {
+            $null = New-Item -ItemType Directory -Force -Path $release.Key
+            $version = $release.Value
+            foreach ($file in 'packmesh-agent-x64.msi','packmesh-agent-x64.msi.rsa') {
+                Invoke-WebRequest -UseBasicParsing -TimeoutSec 300 -Uri "https://github.com/padawarmik/PackMesh/releases/download/$version/$file" -OutFile "$($release.Key)\$file"
+            }
+            Confirm-Release $release.Key (Get-Pin) $version
         }
-        Confirm-Release $stage (Get-Pin) $Version
     } catch {
         Remove-Item -LiteralPath $stage -Recurse -Force
         throw
@@ -66,41 +86,138 @@ function Get-Running($Root, $Name) {
     Get-Process -Name $Name -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Root\*" }
 }
 
-# Replaces an existing installation with the staged release. Policy, pairing and task stay.
-function Update-Release($Root, $Pin, $Version) {
-    $stage = "$Root\update"
-    try {
-        $task = Get-ScheduledTask -TaskName PackMeshPoll -ErrorAction SilentlyContinue
-        if ($task -and "$($task.State)" -ne 'Disabled') {
-            $null = New-Item -ItemType File -Path "$stage\resume"
-            $null = Disable-ScheduledTask -TaskName PackMeshPoll
-        }
-        # The sync that requested this update still has to send its report.
-        $deadline = (Get-Date).AddMinutes(10)
-        while (Get-Running $Root 'packmesh-agent','packmesh-poll') {
-            if ((Get-Date) -gt $deadline) { throw 'PackMesh is still running.' }
-            Start-Sleep -Seconds 1
-        }
-        Stop-Service -Name PackMeshInstaller
-        # Open files would postpone the replacement until a reboot.
-        Get-Running $Root 'packmesh-*' | Stop-Process -Force -ErrorAction SilentlyContinue
-        while (Get-Running $Root 'packmesh-*') {
-            if ((Get-Date) -gt $deadline) { throw 'PackMesh is still running.' }
-            Start-Sleep -Milliseconds 200
-        }
-        # The agent reads this and does not retry a version that failed to install.
-        Set-Content -LiteralPath "$Root\update-failed" -Value $Version.TrimStart('v') -Encoding ASCII
-        Install-Release $stage $Pin $Version
-        Remove-Item -LiteralPath "$Root\update-failed"
-    } finally {
-        try { Resume-Polling $Root } finally { Start-Service -Name PackMeshInstaller }
+# Open files would postpone the replacement until a reboot.
+function Stop-Agent($Root, [switch]$Force) {
+    $task = Get-ScheduledTask -TaskName PackMeshPoll -ErrorAction SilentlyContinue
+    if ($task -and "$($task.State)" -ne 'Disabled') {
+        $null = New-Item -ItemType File -Path "$Root\update\resume"
+        $null = Disable-ScheduledTask -TaskName PackMeshPoll
     }
+    # The sync that requested this update still has to send its report.
+    $deadline = (Get-Date).AddMinutes(10)
+    while (Get-Running $Root 'packmesh-agent','packmesh-poll') {
+        if ((Get-Date) -gt $deadline) {
+            # A version that does not work may never end.
+            if ($Force) { break }
+            throw 'PackMesh is still running.'
+        }
+        Start-Sleep -Seconds 1
+    }
+    $deadline = (Get-Date).AddMinutes(1)
+    Stop-Service -Name PackMeshInstaller
+    Get-Running $Root 'packmesh-*' | Stop-Process -Force -ErrorAction SilentlyContinue
+    while (Get-Running $Root 'packmesh-*') {
+        if ((Get-Date) -gt $deadline) { throw 'PackMesh is still running.' }
+        Start-Sleep -Milliseconds 200
+    }
+}
+
+# Runs a program as the user of the task. Returns its exit code, or nothing while the user is signed out.
+function Invoke-AsTaskUser($Task, $Execute, $Argument) {
+    $name = 'PackMeshCheck'
+    $action = New-ScheduledTaskAction -Execute $Execute -Argument $Argument
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    $null = Register-ScheduledTask -TaskName $name -Action $action -Principal $Task.Principal -Settings $settings -Force
+    try {
+        Start-ScheduledTask -TaskName $name
+        $started = Get-Date
+        do {
+            Start-Sleep -Seconds 1
+            $age = ((Get-Date) - $started).TotalSeconds
+            $result = [uint32](Get-ScheduledTaskInfo -TaskName $name).LastTaskResult
+            # 0x41303: not run yet. 0x41301: running.
+        } while (($result -eq 0x41303 -and $age -lt 30) -or ($result -eq 0x41301 -and $age -lt 300))
+        # 2147946720 (0x800710E0): refused, because the user is signed out.
+        if ($result -ne 0x41303 -and $result -ne 2147946720) { $result }
+    } finally { Unregister-ScheduledTask -TaskName $name -Confirm:$false }
+}
+
+# Returns what is wrong with the installed version, or nothing. This script still belongs to the previous one.
+function Get-AgentProblem($Root, $Version, [switch]$Check) {
+    # Not Start-Process: in Windows PowerShell it can lose the exit code of a short process.
+    $start = New-Object Diagnostics.ProcessStartInfo "$Root\packmesh-agent.exe", '--version'
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    try {
+        $process = [Diagnostics.Process]::Start($start)
+        if (!$process.WaitForExit(60000)) {
+            $process.Kill()
+            return 'The agent does not start: no answer within a minute'
+        }
+        $output = $process.StandardOutput.ReadToEnd().Trim()
+    } catch { return "The agent does not start: $_" }
+    if ($process.ExitCode -ne 0 -or $output -notlike "*$($Version.TrimStart('v'))") {
+        return "The agent does not start: exit code $($process.ExitCode), version '$output'"
+    }
+    Start-Sleep -Seconds 5
+    $service = (Get-Service -Name PackMeshInstaller).Status
+    if ($service -ne 'Running') { return "The service does not run: $service" }
+    $task = Get-ScheduledTask -TaskName PackMeshPoll -ErrorAction SilentlyContinue
+    if (!$Check -or !$task) { return }
+    foreach ($pause in 20, 40, 0) {
+        # An error of the Task Scheduler says nothing about the agent.
+        try { $code = Invoke-AsTaskUser $task "$Root\packmesh-poll.exe" "check $($task.Actions[0].Arguments)" } catch {
+            Write-Warning "The connection was not tested: $_"
+            return
+        }
+        if (!$code) { return }
+        # The server may just be restarting.
+        Start-Sleep -Seconds $pause
+    }
+    "The agent cannot fetch its plan or read the packages: exit code $code"
+}
+
+# Replaces an existing installation with the staged release. Policy, pairing and task stay.
+# If the new version does not work, installs the previous one again. -Check includes the server.
+function Update-Release($Root, $Pin, $Version, [switch]$Check) {
+    $stage = "$Root\update"
+    $previous = "$Root\previous"
+    $marker = "$Root\update-failed"
+    $number = $Version.TrimStart('v')
+    $from = "v$((Get-Installed).DisplayVersion)"
+    $failure = $null
+    $problem = $null
+    try {
+        Stop-Agent $Root
+        # Resume-Polling deletes the staging directory.
+        if (Test-Path -LiteralPath $previous) { Remove-Item -LiteralPath $previous -Recurse -Force }
+        Move-Item -LiteralPath "$stage\previous" -Destination $previous
+        # The agent reads this and does not retry the version for a day.
+        Set-Content -LiteralPath $marker -Value $number -Encoding ASCII
+        try { Install-Release $stage $Pin $Version } catch {
+            Set-Content -LiteralPath $marker -Value $number, "$_" -Encoding ASCII
+            throw
+        }
+    } catch { $failure = $_ }
+    try { Resume-Polling $Root } finally {
+        try { Start-Service -Name PackMeshInstaller } catch { $problem = "The service does not start: $_" }
+    }
+    if ($failure) {
+        # Usually Windows Installer has rolled back. Otherwise files are replaced, so restore them.
+        if ("v$((Get-Installed).DisplayVersion)" -eq $from) { throw $failure }
+        $problem = "$failure"
+    }
+    if (!$problem) { $problem = Get-AgentProblem $Root $Version -Check:$Check }
+    if ($problem) {
+        Set-Content -LiteralPath $marker -Value $number, $problem -Encoding ASCII
+        $null = New-Item -ItemType Directory -Path $stage
+        try {
+            Stop-Agent $Root -Force
+            Install-Release $previous $Pin $from
+        } finally {
+            try { Resume-Polling $Root } finally { Start-Service -Name PackMeshInstaller }
+        }
+        Remove-Item -LiteralPath $previous -Recurse -Force
+        throw "PackMesh $from was restored. $problem"
+    }
+    Remove-Item -LiteralPath $marker
+    Remove-Item -LiteralPath $previous -Recurse -Force
 }
 # End of shared functions.
 
 function Confirm-Existing($Root, $Sid, $Arguments) {
-    $installed = Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -ceq 'PackMesh Agent' }
-    if (!$installed -or !(Get-Service -Name PackMeshInstaller -ErrorAction SilentlyContinue)) {
+    if (!(Get-Installed) -or !(Get-Service -Name PackMeshInstaller -ErrorAction SilentlyContinue)) {
         throw 'Incomplete or pre-MSI installation: see packaging/windows/README.md.'
     }
     $policy = Get-Content -LiteralPath "$Root\policy.json" -Raw | ConvertFrom-Json
@@ -115,7 +232,7 @@ function New-Policy([string]$Sid) {
 }
 
 function Get-Version {
-    $version = 'v0.24.0'
+    $version = 'v0.25.0'
     $version
 }
 

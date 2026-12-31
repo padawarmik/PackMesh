@@ -148,6 +148,19 @@ Compatibility is independent of release ordering. A newer agent never downgrades
 Ordinary syncs (not interactive `--apply`) target the server's exact stable
 release. From server 0.21.1 every device updates independently at its next check
 after a server update; older servers updated one device of each kind first.
+
+From 0.25.0 an update that does not work is undone. The first protected update is
+therefore the one from 0.25.0 to a later version. Before the installation the
+installer also downloads and verifies the package of the installed version; without it
+the update does not start. Then the old agent, still running, starts the new one
+with `packmesh-agent check SERVER DEVICE`. That command must fetch the plan, read the
+installed packages and get an answer from the new installer service. It changes
+nothing. After three failed attempts within a few minutes, a failed package script, or if the old agent
+disappears before it confirms the result, the installer puts the previous package
+back. The reason is in the **Problems** tab, and that version is tried again after a
+day. To retry at once, delete `/var/lib/packmesh/update-failed` as root. A power loss
+during the test leaves the new version in place. Windows has its own test, see
+[Windows agent updates](../packaging/windows/README.md#agent-updates-0131).
 `updated` means the installer finished; the running process still reports its old
 version until the next sync. On failure other devices proceed, and a Linux device
 tries again at each full sync. Check the user service journal,

@@ -515,6 +515,16 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
             "interactive console required"
         );
     }
+    if action == Action::Check {
+        // Without the lock: a sync that runs at the same time is not a fault of this version.
+        let c = load(&directory("LOCALAPPDATA")?.join("PackMesh"))?;
+        c.check(base, device)?;
+        let url = format!("{base}/v1/devices/{device}/plan");
+        let plan: Plan = response(device_request(client()?.get(url), &c.token))?;
+        plan.policy(action)?;
+        scan()?;
+        return Ok(());
+    }
     let store = Store::open()?;
     let client = client()?;
     if matches!(action, Action::Pair | Action::Provision) {
@@ -633,20 +643,25 @@ pub(super) fn run(action: Action, base: &str, device: &str) -> Result<()> {
         upgrades::attach(&mut outcome.body, listing.as_ref());
         // Last, so the updater only has to wait for this report. A failed package
         // must not block it, because the update may contain the fix.
-        let failed = fs::read_to_string(r"C:\Program Files\PackMesh\update-failed").ok();
+        let failed = failed_update(Path::new(r"C:\Program Files\PackMesh\update-failed"));
         let mut problem = None;
-        let status = plan.update_status(action, failed.as_deref().map(str::trim), |version| {
-            update(version).inspect_err(|e| {
-                problem = Some(format!("Agent update to {version} failed: {e:#}"));
-            })
-        });
+        let status = plan.update_status(
+            action,
+            failed.as_ref().map(|(version, _)| version.as_str()),
+            |version| {
+                update(version).inspect_err(|e| {
+                    problem = Some(format!("Agent update to {version} failed: {e:#}"));
+                })
+            },
+        );
         if let Some(status) = status {
             outcome.body["update_status"] = json!(status);
             if status == "failed" {
                 let problem = problem.unwrap_or_else(|| {
                     format!(
-                        "Agent update to {} failed during installation and will not be retried",
-                        plan.server_version
+                        "Agent update to {} failed, so version {VERSION} stays for now. The next attempt is a day later.\n{}",
+                        plan.server_version,
+                        failed.map(|(_, reason)| reason).unwrap_or_default()
                     )
                 });
                 match outcome.body["problems"].as_array_mut() {
