@@ -1,0 +1,107 @@
+name: Dependency audit
+
+# Fails on:
+# - any RustSec vulnerability not excused in .cargo/audit.toml; unmaintained crates only warn
+# - a license or source not allowed in deny.toml
+# - an npm advisory rated high or critical; npm has no list of exceptions
+# - a high or critical CVE with a released fix in the published server image
+# - a scanner or advisory database that cannot be loaded
+# This workflow never publishes and the release jobs do not depend on it.
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - web/package.json
+      - web/package-lock.json
+      - deny.toml
+      - .cargo/audit.toml
+      - .github/workflows/audit.yml
+permissions:
+  contents: read
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MANIFEST_DIRS: . agent-gui windows-agent windows-service
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install cargo-audit and cargo-deny
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o audit.tgz https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz
+          curl -fsSL --retry 3 -o deny.tgz https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz
+          sha256sum -c <<'EOF'
+          4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811  audit.tgz
+          f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c  deny.tgz
+          EOF
+          mkdir bin
+          tar xzf audit.tgz -C bin --strip-components=1
+          tar xzf deny.tgz -C bin --strip-components=1
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Check RustSec advisories
+        run: |
+          status=0
+          for dir in $MANIFEST_DIRS; do
+            echo "== $dir/Cargo.lock"
+            cargo-audit audit --file "$dir/Cargo.lock" || status=1
+          done
+          exit "$status"
+      - name: Check licenses and sources
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          for dir in $MANIFEST_DIRS; do
+            echo "== $dir/Cargo.toml"
+            cargo-deny --config deny.toml --locked --manifest-path "$dir/Cargo.toml" check bans licenses sources || status=1
+          done
+          exit "$status"
+  npm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm --prefix web audit --package-lock-only --audit-level=high
+  image:
+    # A pull request cannot change the published image.
+    if: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: read
+    steps:
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.77.0
+      - name: Scan the published server image
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ github.token }}
+        run: trivy image --image-src remote --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --no-progress --exit-code 1 ghcr.io/padawarmik/packmesh-server:latest
+  report:
+    # GitHub mails scheduled failures only to the last editor of the cron line, which may be a bot.
+    needs: [rust, npm, image]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: Scheduled dependency audit failed
+    steps:
+      - name: Open an issue unless one is already open
+        run: |
+          set -euo pipefail
+          open=$(gh issue list --state open --limit 200 --json title --jq 'any(.[]; .title == env.TITLE)')
+          [[ $open == true ]] || gh issue create --title "$TITLE" --body "See $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
