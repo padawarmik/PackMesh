@@ -1,0 +1,40 @@
+.matrix { font-size: 13px; font-variant-numeric: tabular-nums; }
+.matrix .controls .search { flex-basis: 175px; }
+.matrix label { cursor: pointer; min-height: 40px; }
+.matrix .tabs .on, .matrix-chips button { color: var(--accent); background: color-mix(in srgb, var(--brand) 18%, transparent); }
+.matrix .matrix-chips, .matrix-legend, .matrix > p { margin-top: 12px; }
+.matrix-chips button { padding: 5px 10px; min-height: 32px; max-width: 100%; }
+.matrix-legend { font-size: 12px; color: var(--muted); }
+.matrix-legend button { padding-inline: 9px; }
+.matrix .present { color: var(--mint); }
+.matrix .missing { color: var(--red); }
+.matrix .missing svg { background: color-mix(in srgb, var(--brand) 25%, transparent); border-radius: 5px; }
+.matrix .outside, .matrix .unknown { color: var(--muted); }
+.matrix-table { margin-top: 14px; max-height: max(300px, 60dvh); overflow: auto; scroll-padding: 52px 0 0 155px; }
+.matrix-table table { width: 100%; border-spacing: 0; text-align: center; }
+.matrix-table :is(td, th) { padding: 0; border-bottom: 1px solid var(--line); min-width: 72px; }
+.matrix-table th { position: sticky; background: var(--raised); top: 0; z-index: 1; padding: 12px 6px; }
+.matrix-table th:first-child { left: 0; text-align: left; min-width: 128px; max-width: 240px; padding-inline: 15px; border-right: 1px solid var(--line); }
+.matrix-table thead th:first-child { z-index: 2; }
+.matrix-table tbody th { background: var(--panel); top: auto; }
+.matrix-table small { margin-left: 9px; font-weight: 500; }
+.matrix-table tbody tr:is(:hover, :focus-within) > * { background: var(--raised); }
+.matrix-table :is(a, button) { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 44px; outline-offset: -3px; text-decoration: none; }
+.matrix-table thead a { min-height: 24px; color: var(--fg); }
+.matrix-table a:hover { background: #ffffff0d; }
+.matrix dialog :is(label, a) { border-bottom: 1px solid var(--line); padding-block: 10px; }
+.matrix dialog .search input { width: 100%; }
+.matrix-table .distribution { width: 28%; padding-inline: 14px; }
+.matrix-table .distribution svg { width: 100%; height: 6px; border-radius: 3px; }
+@media (max-width: 740px) {
+  .matrix-table .distribution { display: none; }
+}
+@media (max-width: 650px) {
+  .matrix-table small { display: none; }
+  .matrix-table :is(td, th) { min-width: 65px; }
+  .matrix-table th:first-child { min-width: 104px; max-width: 130px; padding-inline: 7px; }
+  .matrix-table th { font-size: 12px; }
+  .matrix-table button { padding: 4px; gap: 2px; }
+  .matrix-table { scroll-padding-left: 130px; }
+  .matrix .controls > * { flex: auto; }
+}
