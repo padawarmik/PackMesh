@@ -470,6 +470,7 @@ cargo test --workspace --locked
 # On Linux with Docker, OpenSSL, Python 3 (standard library), Node.js 24 and curl:
 cargo build --locked --bins
 bash tests/postgres.sh
+cargo test --locked --manifest-path model/Cargo.toml # model of the operation lifecycle
 npm --prefix web ci
 npm --prefix web test
 npm --prefix web run build
