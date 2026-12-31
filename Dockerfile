@@ -13,7 +13,7 @@ COPY migrations/ migrations/
 COPY src/ src/
 RUN cargo build --release --locked --bin packmesh-server
 
-FROM gcr.io/distroless/static-debian12
+FROM gcr.io/distroless/static-debian13
 # Renovate finds the release notes through this label.
 LABEL org.opencontainers.image.source=https://github.com/padawarmik/PackMesh
 WORKDIR /app
