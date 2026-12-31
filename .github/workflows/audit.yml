@@ -73,7 +73,7 @@ jobs:
       - run: npm --prefix web audit --package-lock-only --audit-level=high
   image:
     # A pull request cannot change the published image.
-    if: true
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
