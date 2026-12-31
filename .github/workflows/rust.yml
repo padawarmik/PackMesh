@@ -41,12 +41,15 @@ jobs:
         run: |
           label=$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.source"}}' packmesh:ci)
           test "$label" = https://github.com/padawarmik/PackMesh
-      - run: |
-          docker run --rm --entrypoint sh packmesh:ci -ec '
-            test "$(id -u)" != 0
-            test -s /app/web/index.html
-            command -v packmesh-server
-          '
+      - name: Smoke test the image from outside, it has no shell
+        run: |
+          test "$(docker inspect -f '{{.Config.User}}' packmesh:ci)" = 10001:10001
+          id=$(docker create packmesh:ci)
+          docker cp "$id:/app/web/index.html" - | tar -xO | grep -q '<html'
+          docker rm "$id"
+          # Reaching the config check proves that the binary starts on this base.
+          out=$(docker run --rm packmesh:ci 2>&1 || true)
+          grep -F 'DATABASE_URL is required' <<<"$out"
       - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
           version: v0.77.0

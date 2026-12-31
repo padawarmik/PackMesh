@@ -6,16 +6,14 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build && test -s dist/index.html
 
-FROM ${BASE_REGISTRY}rust:bookworm AS server
+FROM ${BASE_REGISTRY}rust:alpine AS server
 WORKDIR /build
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY migrations/ migrations/
 COPY src/ src/
 RUN cargo build --release --locked --bin packmesh-server
 
-FROM ${BASE_REGISTRY}debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+FROM gcr.io/distroless/static-debian12
 # Renovate finds the release notes through this label.
 LABEL org.opencontainers.image.source=https://github.com/padawarmik/PackMesh
 WORKDIR /app
