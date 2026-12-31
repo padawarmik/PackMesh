@@ -39,6 +39,10 @@ impl Home {
             .env("PACKMESH_TEST_PLATFORM", "arch")
             .env_remove("DATABASE_URL")
             .env("PACKMESH_INSTALL_SOCKET", self.0.join("sock"))
+            .env(
+                "PACKMESH_CHECK_PROGRAM",
+                env!("CARGO_BIN_EXE_packmesh-agent"),
+            )
             .env("HOME", &self.0)
             .env("PATH", &self.0)
             .args(args)
@@ -835,7 +839,10 @@ install) echo "$*" >> "$HOME/install";;
 }
 #[tokio::test]
 async fn read_only_self_update_reports_running_version_until_next_sync() {
-    use std::{io::Read, os::unix::net::UnixListener};
+    use std::{
+        io::{BufRead, BufReader, Read},
+        os::unix::net::UnixListener,
+    };
     let (url, recv) = reporting_plan(json!({"revision":1,"packages":[],"files":{},"protocol":1,
         "mode":"read_only","auto_update":true,"server_version":"99.10.0"}))
     .await;
@@ -847,13 +854,25 @@ async fn read_only_self_update_reports_running_version_until_next_sync() {
         assert!(home.agent(&["pair", &url, "pc"]).status.success());
         let socket = UnixListener::bind(home.0.join("sock")).unwrap();
         let listener = std::thread::spawn(move || {
+            let line = |stream: &std::os::unix::net::UnixStream| {
+                let mut line = String::new();
+                BufReader::new(stream).read_line(&mut line).unwrap();
+                line
+            };
+            let update = "{\"update_agent\":\"99.10.0\",\"check\":true}\n";
             let (mut client, _) = socket.accept().unwrap();
+            assert_eq!(line(&client), update);
+            client.write_all(b"OK\n").unwrap();
+            // The installed agent fetches the plan, reads the packages and asks the new service.
+            let (mut check, _) = socket.accept().unwrap();
             let mut request = String::new();
-            client.read_to_string(&mut request).unwrap();
-            assert_eq!(request, r#"{"update_agent":"99.10.0"}"#);
+            check.read_to_string(&mut request).unwrap();
+            assert_eq!(request, r#"{"check":true}"#);
+            check.write_all(b"OK\n").unwrap();
+            assert_eq!(line(&client), "KEEP\n");
             client.write_all(b"OK\n").unwrap();
             let (mut client, _) = socket.accept().unwrap();
-            client.read_to_string(&mut request).unwrap();
+            assert_eq!(line(&client), update);
             client
                 .write_all(b"ERROR\nbad signature\ngpg output")
                 .unwrap();

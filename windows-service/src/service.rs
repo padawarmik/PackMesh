@@ -92,12 +92,14 @@ fn run(_: Vec<OsString>) {
     let result = (|| -> io::Result<()> {
         let policy = load()?;
         let mut pipe = create(&policy.sid)?;
+        // Before the updater continues: it can create this directory again at once.
+        let interrupted = Path::new(ROOT).join("update").exists();
         report(ServiceState::Running, 0).map_err(io::Error::other)?;
         // Interrupted installers leave files behind.
         let _ = std::fs::remove_dir_all(TEMP);
         let _ = prepare_temp();
         // A reboot can interrupt the updater while it holds polling disabled.
-        if Path::new(ROOT).join("update").exists() {
+        if interrupted {
             let _ = powershell(&setup_script(RESUME)).spawn();
         }
         serve(&mut pipe, &policy.sid)

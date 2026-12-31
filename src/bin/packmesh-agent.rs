@@ -151,7 +151,7 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
     };
     if action == "poll" {
         dir.lock_for_poll().await?;
-    } else if action != "trust-rollouts" {
+    } else if action != "trust-rollouts" && action != "check" {
         dir.lock()?;
     }
     let saved = if provision { dir.settings()? } else { None };
@@ -213,6 +213,9 @@ async fn remote(client: &Client, args: &[String]) -> Result<()> {
         )?;
         eprintln!("Central upgrade trust verified. Wait for the next report.");
         return Ok(());
+    }
+    if action == "check" {
+        return check(client, &endpoint, &token).await;
     }
     let apply = !flags.is_empty();
     if apply {
@@ -560,7 +563,7 @@ async fn sync(
     if run.removal.is_none()
         && !provision
         && let Some(status) = plan.update_status(apply, |version| {
-            installer::update_agent(version).inspect_err(|error| {
+            installer::update_agent(version, || check_update(endpoint)).inspect_err(|error| {
                 // First: the server keeps a limited number of problems per report.
                 run.problems
                     .insert(0, format!("Agent update to {version} failed: {error}"));
@@ -589,6 +592,51 @@ async fn sync(
     }
     run.reported = true;
     result
+}
+
+/// Everything a sync needs, without changes on the device or the server. The previous version
+/// runs this right after an update, so keep the command and its meaning.
+async fn check(client: &Client, endpoint: &str, token: &str) -> Result<()> {
+    let plan: Plan = response(
+        client
+            .get(format!("{endpoint}/plan"))
+            .header("X-PackMesh-Platform", platform()?.as_str())
+            .bearer_auth(token)
+            .send()
+            .await?,
+    )
+    .await?;
+    check_packages(&plan.packages)?;
+    scan_packages(&plan.packages, None)?;
+    inventory::read(plan.platform.is_apt(), None)?;
+    installer::check()
+}
+
+/// Test the version that was just installed. This process is still the previous one.
+fn check_update(endpoint: &str) -> Result<()> {
+    let (base, device) = endpoint
+        .split_once("/v1/devices/")
+        .ok_or("invalid endpoint")?;
+    // The package owns this path. The running binary has no path any more.
+    let program = env::var("PACKMESH_CHECK_PROGRAM");
+    let program = program.as_deref().unwrap_or("/usr/bin/packmesh-agent");
+    let mut attempt = 1;
+    loop {
+        let output = inventory::bounded("120", program)
+            .args(["check", base, device])
+            .stdin(std::process::Stdio::null())
+            .output()?;
+        if output.status.success() {
+            return Ok(());
+        }
+        if attempt == 3 {
+            let reason = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("{}\n{}", output.status, reason.trim_end()).into());
+        }
+        // The server may just be restarting.
+        std::thread::sleep(Duration::from_secs(20 * attempt));
+        attempt += 1;
+    }
 }
 
 fn strip_security_details(report: &mut serde_json::Value) {
@@ -826,7 +874,7 @@ async fn main() -> Result<()> {
     if args.first().is_some_and(|s| {
         matches!(
             s.as_str(),
-            "pair" | "provision" | "trust-rollouts" | "sync" | "poll"
+            "pair" | "provision" | "trust-rollouts" | "sync" | "poll" | "check"
         )
     }) {
         return remote(&client, &args).await;

@@ -14,18 +14,19 @@ $target = 'https://127.0.0.1:9 ci'
 $key = [Security.Cryptography.RSACryptoServiceProvider]::new(3072)
 $pin = [BitConverter]::ToString($key.ExportParameters($false).Modulus).Replace('-', '')
 
-function Stage($Msi, $Version) {
-    $null = New-Item -ItemType Directory -Path "$root\update"
-    Copy-Item -LiteralPath $Msi -Destination "$root\update\packmesh-agent-x64.msi"
+function Stage($Msi, $Version, $Directory = "$root\update") {
+    $null = New-Item -ItemType Directory -Path $Directory
+    Copy-Item -LiteralPath $Msi -Destination "$Directory\packmesh-agent-x64.msi"
     $hash = (Get-FileHash -LiteralPath $Msi).Hash.ToLowerInvariant()
     $signature = $key.SignData([Text.Encoding]::ASCII.GetBytes("${Version}:$hash"), [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
-    [IO.File]::WriteAllBytes("$root\update\packmesh-agent-x64.msi.rsa", $signature)
+    [IO.File]::WriteAllBytes("$Directory\packmesh-agent-x64.msi.rsa", $signature)
 }
 function Hashes { (Get-ChildItem "$root\*.exe" | Sort-Object Name | ForEach-Object { (Get-FileHash $_).Hash }) -join ',' }
 function Check-Running($Case) {
     Check ((Get-Service PackMeshInstaller).Status -eq 'Running') "${Case}: service is not running"
     Check ("$((Get-ScheduledTask PackMeshPoll).State)" -ne 'Disabled') "${Case}: polling stayed disabled"
     Check (!(Test-Path "$root\update")) "${Case}: staging directory left behind"
+    Check (!(Get-ScheduledTask PackMeshCheck -ErrorAction SilentlyContinue)) "${Case}: check task left behind"
     Check ((Get-FileHash "$root\policy.json").Hash -eq $policy) "${Case}: policy changed"
 }
 
@@ -55,9 +56,37 @@ foreach ($bad in @('S-1-5-21-1-2-3-4', $target), @($sid, 'https://other.example 
 }
 Write-Host 'PASS existing installation checks'
 
-Stage $New 'v0.24.0'
-Update-Release $root $pin 'v0.24.0'
+# A real task of this user, so the exit code comes from the Task Scheduler.
+$poll = Get-ScheduledTask PackMeshPoll
+foreach ($expected in 0, 7) {
+    $code = Invoke-AsTaskUser $poll 'C:\Windows\System32\cmd.exe' "/c exit $expected"
+    Check ($code -eq $expected) "Expected exit code $expected from the task, got '$code'"
+}
+Write-Host 'PASS check as the user'
+
+# The new MSI installs, but the version does not work: another number first, then no server.
+foreach ($case in @('v0.25.1', $false, 'does not start'), @('v0.25.0', $true, 'cannot fetch its plan')) {
+    $version, $server, $reason = $case
+    Stage $New $version
+    Stage $Old 'v0.0.1' "$root\update\previous"
+    $message = ''
+    try { Update-Release $root $pin $version -Check:$server } catch { $message = "$_" }
+    Write-Host "${version}: $message"
+    Check ($message -match '^PackMesh v0\.0\.1 was restored' -and $message -match $reason) 'A version that does not work was kept'
+    Check-Running "restore after $version"
+    Check ((Hashes) -eq $before) 'The previous binaries were not restored'
+    Check (@(Get-Installed).Count -eq 1 -and (Get-Installed).DisplayVersion -eq '0.0.1') 'Windows lists another version'
+    $failed = @(Get-Content "$root\update-failed")
+    Check ($failed[0] -ceq $version.TrimStart('v') -and $failed[1] -match $reason) "The reason was not recorded: $failed"
+    Check (!(Test-Path "$root\previous")) 'The previous MSI was left behind'
+}
+Write-Host 'PASS restore'
+
+Stage $New 'v0.25.0'
+Stage $Old 'v0.0.1' "$root\update\previous"
+Update-Release $root $pin 'v0.25.0'
 Check-Running 'upgrade'
+Check (!(Test-Path "$root\previous")) 'The previous MSI was left behind after the upgrade'
 $after = Hashes
 Check ($after -ne $before) 'Binaries were not replaced'
 Check (!(Test-Path "$root\update-failed")) 'Successful update marked as failed'
@@ -69,12 +98,14 @@ Write-Host 'PASS upgrade'
 $broken = Join-Path $env:RUNNER_TEMP 'broken.msi'
 Set-Content $broken 'not an installer'
 Stage $broken 'v9999.0.0'
+Stage $New 'v0.25.0' "$root\update\previous"
 $rejected = $false
 try { Update-Release $root $pin 'v9999.0.0' } catch { $rejected = $true }
 Check $rejected 'Broken MSI accepted'
 Check-Running 'failed update'
 Check ((Hashes) -eq $after) 'Failed update changed binaries'
-Check ((Get-Content "$root\update-failed") -ceq '9999.0.0') 'Failed version not recorded'
+$failed = @(Get-Content "$root\update-failed")
+Check ($failed[0] -ceq '9999.0.0' -and $failed[1] -match 'MSI returned') "Failed version not recorded: $failed"
 Write-Host 'PASS failed update'
 
 # Interrupted update: the service itself, running as SYSTEM, restores polling.

@@ -9,10 +9,15 @@ fn main() -> std::io::Result<std::process::ExitCode> {
     };
     use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
     let exe = std::env::current_exe()?.with_file_name("packmesh-agent.exe");
+    let mut args = std::env::args_os().skip(1).peekable();
+    // The updater of the previous version tests this one with `check`.
+    let action = args
+        .next_if(|arg| arg == "check")
+        .unwrap_or_else(|| "poll".into());
     let status = Command::new(exe)
         .creation_flags(CREATE_NO_WINDOW)
-        .arg("poll")
-        .args(std::env::args_os().skip(1))
+        .arg(action)
+        .args(args)
         .status()?;
     Ok(if status.success() {
         ExitCode::SUCCESS

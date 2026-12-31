@@ -93,7 +93,7 @@ const SETUP: &str = include_str!("../../packaging/windows/setup.ps1");
 const ROOT: &str = r"C:\Program Files\PackMesh";
 const TEMP: &str = r"C:\Program Files\PackMesh\temp";
 const PREPARE: &str = "Save-Release $root $version";
-const UPDATE: &str = "Update-Release $root (Get-Pin) $version";
+const UPDATE: &str = "Update-Release $root (Get-Pin) $version -Check";
 const RESUME: &str = "Resume-Polling $root";
 
 fn setup_script(action: &str) -> String {

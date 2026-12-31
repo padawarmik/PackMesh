@@ -33,8 +33,11 @@ fn upgrade<'a>(version: &str, installed: &'a str) -> io::Result<Option<&'a str>>
 }
 use std::{
     fs,
-    path::Path,
+    io::{Read, Write},
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
+    time::{Duration, Instant},
 };
 const PIN: &str = "1153E6C17239FDBD4D37627FF00879426E21ADC1";
 
@@ -105,7 +108,14 @@ fn verify(home: &Path, pin: &str, file: &Path) -> io::Result<()> {
 #[serde(deny_unknown_fields)]
 pub(super) struct Request<'a> {
     pub(super) update_agent: &'a str,
+    /// The caller tests the new version and then sends KEEP or RESTORE.
+    #[serde(default)]
+    pub(super) check: bool,
 }
+const KEEP: &[u8] = b"KEEP\n";
+/// Followed by the reason on the same line.
+const RESTORE: &str = "RESTORE ";
+const MAX_ANSWER: usize = 2048;
 
 fn newer(version: &str) -> io::Result<()> {
     if stable(version)? <= stable(env!("CARGO_PKG_VERSION"))? {
@@ -114,14 +124,117 @@ fn newer(version: &str) -> io::Result<()> {
     Ok(())
 }
 
-pub fn update_agent(version: &str) -> io::Result<()> {
+/// Install `version` and keep it only if `check` succeeds. This process and the installer
+/// are still the old version, so a broken new one cannot prevent its own removal.
+pub fn update_agent(version: &str, check: impl FnOnce() -> super::Result<()>) -> io::Result<()> {
     newer(version)?;
-    let payload = serde_json::to_vec(&Request {
+    let mut payload = serde_json::to_vec(&Request {
         update_agent: version,
+        check: true,
     })?;
-    super::send(&payload, 900)
-        .and_then(super::reply)
+    payload.push(b'\n');
+    super::open(&payload, 900)
+        .and_then(|socket| exchange(socket, check))
         .map_err(|e| Error::other(e.to_string()))
+}
+
+fn exchange(
+    mut socket: UnixStream,
+    check: impl FnOnce() -> super::Result<()>,
+) -> super::Result<()> {
+    super::reply(&socket)?;
+    let Err(problem) = check() else {
+        socket.write_all(KEEP)?;
+        return super::reply(&socket);
+    };
+    let reason: String = problem.to_string().replace('\n', " ");
+    let mut end = reason.len().min(MAX_ANSWER - RESTORE.len() - 1);
+    while !reason.is_char_boundary(end) {
+        end -= 1;
+    }
+    socket.write_all(format!("{RESTORE}{}\n", &reason[..end]).as_bytes())?;
+    let result = super::reply(&socket).err().map(|e| e.to_string());
+    Err(format!(
+        "the new version did not work: {problem}\n{}",
+        result.unwrap_or_default()
+    )
+    .into())
+}
+
+/// Runs `install` and answers the caller, who tests the new version if `check` is set.
+pub(super) fn serve(
+    socket: &mut UnixStream,
+    check: bool,
+    install: impl FnOnce(&mut dyn FnMut() -> Verdict) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut asked = false;
+    install(&mut || {
+        asked = true;
+        // Agents before 0.25.0 do not test the new version.
+        if check {
+            confirmed(socket)
+        } else {
+            Verdict::Keep
+        }
+    })?;
+    if check && !asked {
+        // A system upgrade already installed this version. The caller still tests it and
+        // reports the result, but there is nothing to restore.
+        confirmed(socket);
+    }
+    socket.write_all(b"OK\n")
+}
+
+/// Anything but a clear yes restores the old version, also when the caller disappears.
+pub(super) fn confirmed(socket: &mut UnixStream) -> Verdict {
+    // Three attempts of the caller, see `check_update`. A total limit, however slowly it writes.
+    let deadline = Instant::now() + Duration::from_secs(600);
+    let mut answer = Vec::new();
+    let mut sent = socket.write_all(b"OK\n").is_ok();
+    while sent && answer.len() < MAX_ANSWER && !answer.ends_with(b"\n") {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let mut byte = [0];
+        sent = !left.is_zero()
+            && socket.set_read_timeout(Some(left)).is_ok()
+            && matches!(socket.read(&mut byte), Ok(1));
+        if sent {
+            answer.push(byte[0]);
+        }
+    }
+    if answer == KEEP {
+        return Verdict::Keep;
+    }
+    match String::from_utf8_lossy(&answer)
+        .strip_suffix('\n')
+        .and_then(|line| line.strip_prefix(RESTORE))
+    {
+        Some(reason) => Verdict::Broken(reason.into()),
+        None => Verdict::Unknown,
+    }
+}
+
+#[derive(PartialEq, Debug)]
+pub(super) enum Verdict {
+    Keep,
+    /// Do not try this version again for a day. With the reason.
+    Broken(String),
+    /// The test did not finish, for example because the user signed out.
+    Unknown,
+}
+
+const FAILED: &str = "/var/lib/packmesh/update-failed";
+const PAUSE: Duration = Duration::from_secs(24 * 3600);
+
+/// Why this version is refused now. The cause can be temporary, so not forever.
+fn paused(file: &Path, version: &str) -> Option<String> {
+    let modified = fs::metadata(file).ok()?.modified().ok()?;
+    // A modification time in the future counts as recent.
+    if modified.elapsed().is_ok_and(|age| age >= PAUSE) {
+        return None;
+    }
+    let text = fs::read_to_string(file).ok()?;
+    let (failed, reason) = text.split_once('\n')?;
+    (failed == version).then(|| reason.into())
 }
 
 struct Candidate<'a> {
@@ -203,36 +316,71 @@ fn agent_keyring(etc: &Path) -> io::Result<std::path::PathBuf> {
     }
 }
 
-pub(super) fn install(version: &str) -> io::Result<()> {
+pub(super) fn install(
+    version: &str,
+    apt: bool,
+    confirm: impl FnOnce() -> Verdict,
+) -> io::Result<()> {
     // Socket activation can start the replacement binary for an older caller.
     stable(version)?;
+    let failed = Path::new(FAILED);
+    if let Some(reason) = paused(failed, version) {
+        return Err(Error::other(format!(
+            "this version did not work here; the next attempt is a day after the last one\n{reason}"
+        )));
+    }
     // Never use TMPDIR, user configuration, or the user's package cache.
     let work = private_dir(Path::new("/run"))?;
-    let system = System {
-        root: Path::new("/"),
-        home: &agent_keyring(Path::new("/etc"))?,
-        db: Path::new("/var/lib/pacman"),
-        pin: PIN,
+    let fetch = |version: &str, name: &str, dest: &Path, limit| {
+        checked(&mut download(version, name, dest, limit)).map(|_| ())
     };
-    system.install(version, work.path(), |name, dest, limit| {
-        checked(&mut download(version, name, dest, limit)).map(|_| ())
-    })
+    let confirm = |problem: Option<&Error>| {
+        let verdict = match problem {
+            Some(e) => Verdict::Broken(e.to_string()),
+            None => confirm(),
+        };
+        if let Verdict::Broken(reason) = &verdict {
+            // Before the restore: it can fail too, and must not start a loop.
+            let saved = fs::create_dir_all(failed.parent().expect("absolute path"))
+                .and_then(|()| fs::write(failed, format!("{version}\n{reason}")));
+            if let Err(e) = saved {
+                eprintln!("cannot remember the failed version: {e}");
+            }
+        }
+        verdict == Verdict::Keep
+    };
+    if apt {
+        upgrade_deb(version, work.path(), PIN, fetch, confirm)
+    } else {
+        let system = System {
+            root: Path::new("/"),
+            home: &agent_keyring(Path::new("/etc"))?,
+            db: Path::new("/var/lib/pacman"),
+            pin: PIN,
+        };
+        system.install(version, work.path(), fetch, confirm)
+    }
 }
 
-pub(super) fn install_deb(version: &str) -> io::Result<()> {
-    stable(version)?;
-    let work = private_dir(Path::new("/run"))?;
-    upgrade_deb(version, work.path(), PIN, |name, dest, limit| {
-        checked(&mut download(version, name, dest, limit)).map(|_| ())
-    })
+fn restored(installed: &str, problem: Option<Error>) -> Error {
+    let problem = problem.map_or(String::new(), |e| format!("{e}\n"));
+    Error::other(format!("{problem}{} was restored", installed.trim_end()))
 }
 
-/// Replace only packmesh-agent, with a newer release signed by the pinned key.
+/// Only this transaction may be undone, not a newer version from a system upgrade.
+fn replaced(current: &str) -> Error {
+    Error::other(format!("found another version: {}", current.trim_end()))
+}
+
+/// Replace only packmesh-agent, with a newer release signed by the pinned key. Unless
+/// `confirm` accepts it, put the old one back. It gets the error if the package was
+/// replaced but the transaction failed.
 fn upgrade_deb(
     version: &str,
     work: &Path,
     pin: &str,
-    fetch: impl Fn(&str, &Path, u64) -> io::Result<()>,
+    fetch: impl Fn(&str, &str, &Path, u64) -> io::Result<()>,
+    confirm: impl FnOnce(Option<&Error>) -> bool,
 ) -> io::Result<()> {
     use super::apt_install::apt_get;
     let query = || {
@@ -242,7 +390,8 @@ fn upgrade_deb(
             "packmesh-agent",
         ]))
     };
-    if upgrade(version, &query()?)?.is_none() {
+    let installed = query()?;
+    if upgrade(version, &installed)?.is_none() {
         return Ok(());
     }
     // APT hosts keep no PackMesh keyring. The pin decides which key counts,
@@ -253,39 +402,46 @@ fn upgrade_deb(
         fs::DirBuilder::new().mode(0o700).create(&home)?;
     }
     let key = work.join("packmesh-signing-key.asc");
-    fetch("packmesh-signing-key.asc", &key, 65536)?;
+    fetch(version, "packmesh-signing-key.asc", &key, 65536)?;
     checked(gpg(&home).arg("--import").arg(&key))?;
     let trust = work.join("trust");
     fs::write(&trust, format!("{pin}:6:\n"))?;
     checked(gpg(&home).arg("--import-ownertrust").arg(&trust))?;
-    let name = format!("packmesh-agent_{version}-1_amd64.deb");
-    let package = work.join(&name);
-    fetch(&name, &package, 64 << 20)?;
-    fetch(
-        &format!("{name}.sig"),
-        &package.with_added_extension("sig"),
-        65536,
-    )?;
-    verify(&home, pin, &package)?;
-    // The signature does not cover the file name, so an older release could pose as this one.
-    let metadata = checked(
-        command("/usr/bin/dpkg-deb")
-            .args([
-                "--show",
-                "--showformat=${Package} ${Version} ${Architecture}\\n",
-            ])
-            .arg(&package),
-    )?;
-    if metadata != format!("packmesh-agent {version}-1 amd64\n") {
-        return Err(Error::other("package does not match the requested release"));
-    }
-    let transaction = |simulate: bool| {
+    let release = |query: &str| -> io::Result<PathBuf> {
+        let (full, version) = package_version(query)?;
+        let name = format!("packmesh-agent_{full}_amd64.deb");
+        let version = version.to_string();
+        let package = work.join(&name);
+        fetch(&version, &name, &package, 64 << 20)?;
+        fetch(
+            &version,
+            &format!("{name}.sig"),
+            &package.with_added_extension("sig"),
+            65536,
+        )?;
+        verify(&home, pin, &package)?;
+        // The signature does not cover the file name, so an older release could pose as this one.
+        let metadata = checked(
+            command("/usr/bin/dpkg-deb")
+                .args([
+                    "--show",
+                    "--showformat=${Package} ${Version} ${Architecture}\\n",
+                ])
+                .arg(&package),
+        )?;
+        if metadata != format!("packmesh-agent {full} amd64\n") {
+            return Err(Error::other("package does not match the requested release"));
+        }
+        Ok(package)
+    };
+    let expected = format!("packmesh-agent {version}-1\n");
+    let package = release(&expected)?;
+    // Without the old package there is no way back, so do not start.
+    let previous = release(&installed)?;
+    let transaction = |package: &Path, options: &[&str]| {
         let mut cmd = apt_get(false);
         // On Ubuntu, needrestart would restart this very service: its binary was just replaced.
-        cmd.env("NEEDRESTART_SUSPEND", "1");
-        if simulate {
-            cmd.arg("--simulate");
-        }
+        cmd.env("NEEDRESTART_SUSPEND", "1").args(options);
         // Unattended upgrades can hold the lock for a while.
         cmd.args([
             "-o",
@@ -294,16 +450,32 @@ fn upgrade_deb(
             "install",
             "--",
         ])
-        .arg(&package);
+        .arg(package);
         checked(&mut cmd)
     };
     // This permission covers the agent only, never new dependencies.
-    only_agent(&transaction(true)?)?;
-    transaction(false)?;
-    if query()? != format!("packmesh-agent {version}-1\n") {
-        return Err(Error::other("agent upgrade not confirmed"));
+    only_agent(&transaction(&package, &["--simulate"])?)?;
+    // A maintainer script can fail after the files were replaced.
+    let problem = transaction(&package, &[]).err();
+    if query()? != expected {
+        return Err(problem.unwrap_or_else(|| Error::other("agent upgrade not confirmed")));
     }
-    Ok(())
+    if confirm(problem.as_ref()) {
+        return Ok(());
+    }
+    let current = query()?;
+    if current != expected {
+        return Err(replaced(&current));
+    }
+    only_agent(&transaction(
+        &previous,
+        &["--allow-downgrades", "--simulate"],
+    )?)?;
+    transaction(&previous, &["--allow-downgrades"])?;
+    if query()? != installed {
+        return Err(Error::other("could not restore the previous agent"));
+    }
+    Err(restored(&installed, problem))
 }
 
 fn only_agent(simulation: &str) -> io::Result<()> {
@@ -349,7 +521,8 @@ impl System<'_> {
         &self,
         version: &str,
         work: &Path,
-        fetch: impl Fn(&str, &Path, u64) -> io::Result<()>,
+        fetch: impl Fn(&str, &str, &Path, u64) -> io::Result<()>,
+        confirm: impl FnOnce(Option<&Error>) -> bool,
     ) -> io::Result<()> {
         use sha2::{Digest, Sha256};
         let config = work.join("local.conf");
@@ -376,17 +549,18 @@ impl System<'_> {
         let sync = db.join("sync");
         fs::create_dir_all(&sync)?;
         std::os::unix::fs::symlink(self.db.join("local"), db.join("local"))?;
-        let signed = |dir: &Path, name: &str, limit| {
+        let signed = |version: &str, dir: &Path, name: &str, limit| {
             let path = dir.join(name);
-            fetch(name, &path, limit)?;
+            fetch(version, name, &path, limit)?;
             fetch(
+                version,
                 &format!("{name}.sig"),
                 &path.with_added_extension("sig"),
                 65536,
             )?;
             verify(self.home, self.pin, &path)
         };
-        signed(&sync, "packmesh.db", 4 << 20)?;
+        signed(version, &sync, "packmesh.db", 4 << 20)?;
         let repo = work.join("sync.conf");
         fs::write(
             &repo,
@@ -400,7 +574,7 @@ impl System<'_> {
             "packmesh/packmesh-agent",
         ]))?;
         let target = candidate(version, &plan)?;
-        signed(work, target.file, 64 << 20)?;
+        signed(version, work, target.file, 64 << 20)?;
         let package = work.join(target.file);
         let mut digest = Sha256::new();
         io::copy(&mut fs::File::open(&package)?, &mut digest)?;
@@ -411,28 +585,71 @@ impl System<'_> {
             return Err(Error::other("package does not match signed repository"));
         }
 
+        // Without the old package there is no way back, so do not start.
+        let (_, current) = package_version(&installed)?;
+        let name = format!("packmesh-agent-{old}-x86_64.pkg.tar.zst");
+        signed(&current.to_string(), work, &name, 64 << 20)?;
+        let previous = work.join(name);
+        if checked(local().args(["-Qp", "--"]).arg(&previous))? != installed {
+            return Err(Error::other("previous package does not match its release"));
+        }
+
         // -U alone permits downgrades. Check the validated old version again
         // inside libalpm's transaction lock, including concurrent uninstall.
-        fs::write(
-            hooks.join("00-packmesh-version.hook"),
-            format!(
-                "[Trigger]
+        let only_from = |full: &str| {
+            fs::write(
+                hooks.join("00-packmesh-version.hook"),
+                format!(
+                    "[Trigger]
 Operation = Install
 Operation = Upgrade
 Type = Package
 Target = packmesh-agent
 [Action]
 When = PreTransaction
-Exec = /usr/bin/test -d /var/lib/pacman/local/packmesh-agent-{old}
+Exec = /usr/bin/test -d /var/lib/pacman/local/packmesh-agent-{full}
 AbortOnFail
 "
-            ),
-        )?;
-        checked(local().args(["-U", "--noconfirm", "--"]).arg(package))?;
+                ),
+            )
+        };
+        let replace =
+            |package: &Path| checked(local().args(["-U", "--noconfirm", "--"]).arg(package));
+        only_from(old)?;
+        let problem = replace(&package).err();
         if query()? != expected {
-            return Err(Error::other("agent upgrade not confirmed"));
+            return Err(problem.unwrap_or_else(|| Error::other("agent upgrade not confirmed")));
         }
-        Ok(())
+        if confirm(problem.as_ref()) {
+            return Ok(());
+        }
+        only_from(target.full)?;
+        // Pacman does not wait for its lock, and nobody else can restore the old version later.
+        let deadline = Instant::now() + Duration::from_secs(600);
+        let mut attempts = 0;
+        loop {
+            let current = query()?;
+            if current != expected {
+                return Err(replaced(&current));
+            }
+            let Err(e) = replace(&previous) else { break };
+            // It may have replaced the package before the error.
+            if query()? == installed {
+                break;
+            }
+            // The lock can disappear just before this check, so one failure without it proves
+            // nothing. Only consecutive ones count.
+            let locked = self.db.join("db.lck").exists();
+            attempts = if locked { 0 } else { attempts + 1 };
+            if attempts >= 5 || Instant::now() >= deadline {
+                return Err(e);
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        if query()? != installed {
+            return Err(Error::other("could not restore the previous agent"));
+        }
+        Err(restored(&installed, problem))
     }
 }
 

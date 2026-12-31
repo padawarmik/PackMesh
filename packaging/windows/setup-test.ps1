@@ -44,10 +44,18 @@ try {
         $script:calls++
         Check ($FilePath -ceq 'C:\Windows\System32\msiexec.exe' -and $Wait -and $PassThru) 'Unsafe MSI launch'
         Check ($ArgumentList -ceq ('/i "' + $work + '\packmesh-agent-x64.msi" /qn /norestart')) 'Wrong arguments'
+        if ($script:busy -gt 0) { $script:busy--; return [pscustomobject]@{ ExitCode = 1618 } }
         [pscustomobject]@{ ExitCode = $script:result }
     }
+    $script:busy = 0
     Install-Release $work $pin 'v1'
     Check ($script:calls -eq 1) 'Verified MSI not installed'
+    # Another installation is running: wait for it.
+    function Start-Sleep { }
+    $script:busy = 2
+    Install-Release $work $pin 'v1'
+    Check ($script:calls -eq 4) 'Busy Windows Installer not retried'
+    $script:calls = 1
     Reject { Install-Release $work $pin 'v2' }
     $script:result = 1603
     Reject { Install-Release $work $pin 'v1' }

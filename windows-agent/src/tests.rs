@@ -212,6 +212,7 @@ fn no_secrets_in_arguments_or_urls() {
     );
     assert!(action("pair", &["secret".into()]).is_err());
     assert!(action("poll", &["--apply".into()]).is_err());
+    assert!(action("check", &[]).is_ok() && action("check", &["--apply".into()]).is_err());
 }
 #[test]
 fn sync_rechecks_after_install_and_reports_remaining_gaps() {
@@ -647,4 +648,23 @@ fn a_failed_package_does_not_stop_the_others() {
     assert_eq!(requested, ["choco:broken\n", "winget:Git.Git\n"]);
     assert!(outcome.failed);
     assert_eq!(outcome.body["missing"], json!(["choco:broken"]));
+}
+
+#[test]
+fn a_failed_update_is_remembered_for_a_day() {
+    let path = std::env::temp_dir().join(format!("packmesh-update-failed-{}", std::process::id()));
+    let read = || failed_update(&path);
+    assert_eq!(read(), None);
+    std::fs::write(&path, "1.2.3\r\n").unwrap();
+    assert_eq!(read(), Some(("1.2.3".into(), "".into())));
+    std::fs::write(&path, "1.2.3\r\nThe service does not run: Stopped\r\n").unwrap();
+    let reason = "The service does not run: Stopped";
+    assert_eq!(read(), Some(("1.2.3".into(), reason.into())));
+    let yesterday = std::time::SystemTime::now() - std::time::Duration::from_secs(86401);
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(yesterday).unwrap();
+    drop(file);
+    let expired = read();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(expired, None);
 }

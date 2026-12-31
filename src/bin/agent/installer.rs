@@ -1,6 +1,6 @@
 use super::{Packages, Result, check_packages, env, inventory};
 use std::{
-    io::{self, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     net::Shutdown,
     os::{fd::AsFd, unix::net::UnixStream},
     process::{Command, Stdio},
@@ -21,6 +21,13 @@ const PACMAN: &str = "/usr/bin/pacman";
 const LIMIT: usize = 65536;
 
 pub(super) fn send(payload: &[u8], timeout: u64) -> Result<UnixStream> {
+    let socket = open(payload, timeout)?;
+    socket.shutdown(Shutdown::Write)?;
+    Ok(socket)
+}
+
+/// Leaves the connection open for another message. The payload must end with a line feed.
+fn open(payload: &[u8], timeout: u64) -> Result<UnixStream> {
     let path = env::var_os("PACKMESH_INSTALL_SOCKET")
         .unwrap_or_else(|| "/run/packmesh-install.sock".into());
     let mut socket =
@@ -28,7 +35,6 @@ pub(super) fn send(payload: &[u8], timeout: u64) -> Result<UnixStream> {
     socket.set_write_timeout(Some(Duration::from_secs(10)))?;
     socket.set_read_timeout(Some(Duration::from_secs(timeout)))?;
     socket.write_all(payload)?;
-    socket.shutdown(Shutdown::Write)?;
     Ok(socket)
 }
 
@@ -49,7 +55,18 @@ pub(super) fn transaction(payload: &[u8]) -> Result<()> {
     reply(send(payload, 900)?)
 }
 
-fn reply(mut socket: UnixStream) -> Result<()> {
+/// Whether the service of the installed version answers.
+pub fn check() -> Result<()> {
+    reply(send(&serde_json::to_vec(&Check { check: true })?, 30)?)
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Check {
+    check: bool,
+}
+
+fn reply(mut socket: impl Read) -> Result<()> {
     let mut start = [0; 3];
     // Never wait for a second time limit: the report must reach the server in time.
     socket
@@ -146,9 +163,8 @@ pub fn serve() -> Result<()> {
 fn handle(socket: &mut UnixStream) -> Result<()> {
     socket.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut data = Vec::new();
-    Read::by_ref(socket)
-        .take((LIMIT + 1) as u64)
-        .read_to_end(&mut data)?;
+    // Requests are one line of JSON. The end of the line or of the stream completes them.
+    BufReader::new(Read::by_ref(socket).take((LIMIT + 1) as u64)).read_until(b'\n', &mut data)?;
     let apt = packmesh::Platform::detect()?.is_apt();
     if data.first() == Some(&b'{') && data.len() <= LIMIT {
         if let Ok(request) = serde_json::from_slice::<super::removal::Request>(&data) {
@@ -157,11 +173,12 @@ fn handle(socket: &mut UnixStream) -> Result<()> {
             return Ok(());
         }
         if let Ok(request) = serde_json::from_slice::<agent_update::Request>(&data) {
-            if apt {
-                agent_update::install_deb(request.update_agent)?;
-            } else {
-                agent_update::install(request.update_agent)?;
-            }
+            agent_update::serve(socket, request.check, |confirm| {
+                agent_update::install(request.update_agent, apt, confirm)
+            })?;
+            return Ok(());
+        }
+        if serde_json::from_slice::<Check>(&data).is_ok() {
             socket.write_all(b"OK\n")?;
             return Ok(());
         }
