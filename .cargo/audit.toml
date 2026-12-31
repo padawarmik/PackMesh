@@ -1,6 +1,3 @@
 # Any vulnerability fails the audit, unless it is listed here with a reason.
 [advisories]
-ignore = [
-    "RUSTSEC-2023-0071", # rsa: needs private key operations, we only verify OIDC tokens with public keys
-    "RUSTSEC-2026-0459", # libsqlite3-sys: only in Cargo.lock through sqlx, never compiled
-]
+ignore = []
