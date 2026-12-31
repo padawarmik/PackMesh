@@ -35,7 +35,7 @@ export const sources = () => ({
   flatpak: t("inventory.userFlatpak"),
 });
 
-function useReport(name: string, load: Props["load"], revision: number, seen?: number | null) {
+export function useReport(name: string, load: Props["load"], revision: number, seen?: number | null) {
   const [result, setResult] = useState<{ name: string; report?: Report }>();
   useEffect(() => {
     if (!name) return;

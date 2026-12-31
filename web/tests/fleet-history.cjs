@@ -71,6 +71,7 @@ const path = require("node:path");
     await page.locator(".change", { hasText: "removed" }).getByText("Usunięto").waitFor();
     assert.equal(await page.getByRole("button", { name: "Pokaż starsze" }).count(), 0);
     await page.locator('nav [aria-label="Aktualizacje"]').click();
+    await page.getByRole("button", { name: "Wiele urządzeń" }).click();
     await page.getByText(/Okno grup:/).waitFor();
     await page.locator('nav [aria-label="Grupy"]').click();
     await page.getByRole("button", { name: "Edytuj" }).click();

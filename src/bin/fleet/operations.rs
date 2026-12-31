@@ -232,7 +232,7 @@ pub(super) async fn list(State(f): State<Fleet>, Query(q): Query<Filter>) -> Api
         Kind::Sync => &["sync", "scheduled", "cli"][..],
         Kind::Packages => &["remove"],
         Kind::Profiles => &["publish"],
-        Kind::Rollouts => &["rollout"],
+        Kind::Rollouts => &["rollout", "cancel rollout"],
         Kind::Access => &[
             "pair",
             "revoke",
@@ -354,14 +354,12 @@ pub(super) async fn claim(
         .transpose()
         .map_err(|e| stored(e))?;
     // A rollout must not wait for the full inventory interval. Wake once per
-    // eligible target; the actual claim still rechecks mode, window and wave.
+    // eligible target; the actual claim still rechecks mode and window.
     let mut wake: Option<i64> = if p.scheduled && id.is_none() && !due && !changed {
         sqlx::query_scalar(
             "SELECT rollout FROM rollout_targets t WHERE t.name=$1 AND t.enrollment=$2
             AND NOT t.wake_sent AND t.state='pending' AND t.starts<=extract(epoch FROM now())
-            AND t.ends>extract(epoch FROM now()) AND NOT EXISTS (
-              SELECT FROM rollout_targets other WHERE other.rollout=t.rollout AND
-              (other.state='failed' OR (other.wave<t.wave AND other.state<>'success')))",
+            AND t.ends>extract(epoch FROM now())",
         )
         .bind(&name)
         .bind(bearer(&h)?.as_slice())

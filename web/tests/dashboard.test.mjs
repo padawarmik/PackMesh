@@ -44,12 +44,17 @@ test("platform-specific profile previews, JSON help and rollout controls", async
   assert.deepEqual(groupWindow(open, ["a", "b", "free"]), { starts: 20, ends: 30 });
   assert.equal(groupWindow(open, ["a", "c"]), undefined);
   assert.equal(groupWindow(open, ["free"]), undefined);
-  const rollout = render(Rollouts, { fleet: { admin: true, devices: [report], profiles } });
+  const { byUpdates } = await server.ssrLoadModule("/src/Rollouts.tsx");
+  const pending = (name, pending_updates, paired = true) => ({ name, paired, system: { pending_updates } });
+  assert.deepEqual(byUpdates([pending("new", 9, false), pending("done", 0), pending("silent"), pending("few", 2), pending("most", 7)]).map(d => d.name),
+    ["most", "few", "silent", "done", "new"], "no data is not the same as no updates");
+  const many = { hash: "#updates/@many" };
+  const rollout = render(Rollouts, { ...many, fleet: { admin: true, devices: [report], profiles } });
   assert.match(rollout, /APT/);
   assert.doesNotMatch(rollout, /pacman/);
   assert.match(rollout, /<details open="">.*Niedostępne teraz.*\(1\)/s);
   const ready = { ...report, name: "ready", paired: true, maintenance: { starts: 1, ends: 9999999999 } };
-  const mixed = render(Rollouts, { fleet: { admin: true, devices: [report, ready],
+  const mixed = render(Rollouts, { ...many, fleet: { admin: true, devices: [report, ready],
     profiles: { ...profiles, devices: { ...profiles.devices, ready: { groups: [], mode: "auto" } } } } });
   assert.match(mixed, /<strong>ready<.*<details><summary>Niedostępne teraz.*<strong>box</s);
   const windows = { ...report, platform: "windows", paired: true, maintenance: { starts: 1, ends: 9999999999 } };
@@ -67,7 +72,7 @@ test("platform-specific profile previews, JSON help and rollout controls", async
     assert.match(manual, /<code>y<\/code>/);
     assert.doesNotMatch(editor, /name="auto_update"/);
     assert.doesNotMatch(editor, /Arch Linux|Flatpak/);
-    const disabled = render(Rollouts, { fleet: { admin: true, devices: [windows], profiles, rollout_key: "key" } });
+    const disabled = render(Rollouts, { ...many, fleet: { admin: true, devices: [{ ...windows, agent_version: "0.19.0" }], profiles, rollout_key: "key" } });
     assert.match(disabled, /checkbox[^>]*disabled/);
     assert.match(disabled, /Windows/);
     assert.doesNotMatch(disabled, /pacman|trust-rollouts/);

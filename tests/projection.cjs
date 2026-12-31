@@ -23,8 +23,9 @@ const assert = require("node:assert/strict");
       for (const name of ["Przegląd", "Grupy", "Aktualizacje"]) {
         await page.locator(`nav [aria-label="${name}"]`).click();
         if (name === "Aktualizacje") {
-          await page.getByLabel("Wybierz aktualizację").waitFor();
-          await page.locator(".rollout-page h3").filter({hasText: /^#/}).waitFor();
+          await page.locator("#updated-device").waitFor();
+          await page.getByRole("button", { name: "Historia", exact: true }).click();
+          await page.locator(".updates-job").first().waitFor();
         }
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} ${width}`);
       }

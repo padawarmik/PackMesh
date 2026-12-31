@@ -8,7 +8,7 @@ pub(super) struct Schedule {
     devices: Vec<String>,
 }
 
-/// Older Windows agents ignore scheduled upgrades and would block their wave.
+/// Older Windows agents ignore scheduled upgrades, so their job would only expire.
 fn supported(platform: Option<&str>, agent: Option<&str>) -> bool {
     platform != Some("windows")
         || agent
@@ -57,10 +57,15 @@ pub(super) async fn schedule(
     }) {
         return Err(Status::PRECONDITION_FAILED);
     }
-    let busy: bool = sqlx::query_scalar("SELECT EXISTS (
-        SELECT rollout FROM rollout_targets WHERE ends > extract(epoch FROM clock_timestamp())
-        GROUP BY rollout HAVING bool_or(state='running') OR (bool_or(state='pending') AND NOT bool_or(state='failed')))")
-        .fetch_one(&mut *tx).await.map_err(|e| db(e))?;
+    // One job at a time per device. Devices do not wait for each other.
+    let busy: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM rollout_targets WHERE name = ANY($1)
+         AND state IN ('pending','running') AND ends > extract(epoch FROM clock_timestamp()))",
+    )
+    .bind(&s.devices)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| db(e))?;
     if busy {
         return Err(Status::CONFLICT);
     }
@@ -76,69 +81,73 @@ pub(super) async fn schedule(
     {
         return Err(INVALID);
     }
-    let id: i64 = sqlx::query_scalar("SELECT nextval('rollout_id')")
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|e| db(e))?;
-    let rows = sqlx::query(
-        "INSERT INTO rollout_targets (rollout,starts,ends,wave,name,enrollment)
-        SELECT $1,$2,$3,CASE WHEN pos=1 THEN 1 WHEN pos<=4 THEN 2 ELSE 3 END,d.name,d.token_hash
-        FROM unnest($4::text[]) WITH ORDINALITY AS t(name,pos) JOIN device_access d USING(name)
-        WHERE token_hash IS NOT NULL",
+    let jobs: Vec<(i64, String)> = sqlx::query_as(
+        "INSERT INTO rollout_targets (rollout,starts,ends,name,enrollment)
+        SELECT nextval('rollout_id'),$1,$2,name,token_hash FROM device_access
+        WHERE name = ANY($3) AND token_hash IS NOT NULL RETURNING rollout,name",
     )
-    .bind(id)
     .bind(s.starts)
     .bind(s.ends)
     .bind(&s.devices)
-    .execute(&mut *tx)
+    .fetch_all(&mut *tx)
     .await
     .map_err(|e| db(e))?;
-    if rows.rows_affected() != s.devices.len() as u64 {
+    if jobs.len() != s.devices.len() {
         return Err(INVALID);
     }
-    operations::record(&mut tx, &user.subject, &format!("rollout #{id}"), None).await?;
+    for (id, name) in &jobs {
+        let action = format!("rollout #{id}");
+        operations::record(&mut tx, &user.subject, &action, Some(name)).await?;
+    }
     tx.commit().await.map_err(|e| db(e))?;
     f.changed();
-    Ok(Json(json!({"id":id})))
-}
-
-pub(super) async fn list(State(f): State<Fleet>) -> Api<Json<Value>> {
-    // As in report(), a failure skips pending targets but not already running ones.
-    let rows: Vec<(i64, i64, i64, i64, bool)> = sqlx::query_as(
-        "SELECT rollout, starts, ends, count(*),
-            ends <= extract(epoch FROM statement_timestamp()) OR NOT (
-                bool_or(state='running') OR (bool_or(state='pending') AND NOT bool_or(state='failed'))
-            )
-         FROM rollout_targets GROUP BY rollout, starts, ends ORDER BY rollout DESC LIMIT 20",
-    )
-    .fetch_all(&f.pool)
-    .await
-    .map_err(|e| db(e))?;
-    Ok(Json(Value::Array(
-        rows.into_iter()
-            .map(|(id, starts, ends, count, done)| {
-                json!({"id":id,"starts":starts,"ends":ends,"count":count,"final":done})
-            })
-            .collect(),
+    Ok(Json(json!(
+        jobs.iter()
+            .map(|(id, name)| json!({"id":id,"device":name}))
+            .collect::<Vec<_>>()
     )))
 }
 
-pub(super) async fn report(State(f): State<Fleet>, Path(id): Path<i64>) -> Api<Json<Value>> {
-    let text: String = sqlx::query_scalar(
-        "WITH results AS (
-        SELECT starts,ends,wave,name,snapshot, CASE
-        WHEN state='pending' AND bool_or(state='failed') OVER () THEN 'skipped'
-        WHEN state IN ('pending','running') AND ends<=extract(epoch FROM statement_timestamp()) THEN 'expired'
-        ELSE state END AS outcome FROM rollout_targets WHERE rollout=$1
-    ), waves AS (
-        SELECT starts,ends,wave,bool_and(outcome NOT IN ('pending','running')) AS final,
-        json_agg(json_build_object('device',name,'status',outcome,'snapshot',snapshot) ORDER BY name) AS devices
-        FROM results GROUP BY starts,ends,wave
-    ) SELECT json_build_object('id',$1,'starts',starts,'ends',ends,'final',bool_and(final),
-        'waves',json_agg(json_build_object('wave',wave,'final',final,'devices',devices) ORDER BY wave))::text
-        FROM waves GROUP BY starts,ends",
+/// Only before the agent takes the job: a running package manager is never interrupted.
+pub(super) async fn cancel(
+    State(f): State<Fleet>,
+    axum::Extension(user): axum::Extension<oidc::User>,
+    Path((id, name)): Path<(i64, String)>,
+) -> Api<Status> {
+    let mut tx = locked(&f).await?;
+    let rows = sqlx::query(
+        "UPDATE rollout_targets SET state='canceled' WHERE rollout=$1 AND name=$2
+         AND state='pending' AND ends > extract(epoch FROM statement_timestamp())",
     )
-        .bind(id).fetch_optional(&f.pool).await.map_err(|e| db(e))?.ok_or(Status::NOT_FOUND)?;
+    .bind(id)
+    .bind(&name)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| db(e))?;
+    if rows.rows_affected() != 1 {
+        return Err(Status::CONFLICT);
+    }
+    let action = format!("cancel rollout #{id}");
+    operations::record(&mut tx, &user.subject, &action, Some(&name)).await?;
+    tx.commit().await.map_err(|e| db(e))?;
+    f.changed();
+    Ok(Status::NO_CONTENT)
+}
+
+/// Active jobs, however old, and the latest finished ones.
+pub(super) async fn list(State(f): State<Fleet>) -> Api<Json<Value>> {
+    let text: String = sqlx::query_scalar(
+        "SELECT coalesce(json_agg(json_build_object('id',rollout,'device',name,'starts',starts,
+            'ends',ends,'snapshot',snapshot,'status',
+            CASE WHEN state IN ('pending','running') AND ends<=extract(epoch FROM statement_timestamp())
+                THEN 'expired' ELSE state END) ORDER BY rollout DESC,name),'[]')::text
+         FROM (SELECT * FROM rollout_targets ORDER BY
+            (state IN ('pending','running') AND ends>extract(epoch FROM statement_timestamp())) DESC,
+            rollout DESC,name LIMIT 500) jobs",
+    )
+    .fetch_one(&f.pool)
+    .await
+    .map_err(|e| db(e))?;
     Ok(Json(serde_json::from_str(&text).map_err(|e| stored(e))?))
 }
 
@@ -178,13 +187,14 @@ pub(super) async fn claim(
         "UPDATE rollout_targets t SET state='running'
         FROM device_access d WHERE d.name=$1 AND d.token_hash=$2 AND t.name=d.name AND t.enrollment=d.token_hash
         AND t.state='pending' AND t.starts<=extract(epoch FROM statement_timestamp())
-        AND t.ends>extract(epoch FROM statement_timestamp()) AND NOT EXISTS (
-          SELECT FROM rollout_targets other WHERE other.rollout=t.rollout AND
-          (other.state='failed' OR (other.wave<t.wave AND other.state<>'success')))
+        AND t.ends>extract(epoch FROM statement_timestamp())
         RETURNING t.rollout,t.starts,t.ends",
     )
         .bind(&name).bind(hash.as_slice()).fetch_optional(&mut *tx).await.map_err(|e| db(e))?;
     tx.commit().await.map_err(|e| db(e))?;
+    if job.is_some() {
+        f.changed();
+    }
     Ok(Json(
         job.map(|(id, starts, ends)| {
             // The installer enforces this deadline, so it must not outlive the group window.
@@ -229,6 +239,7 @@ pub(super) async fn finish(
         return Err(Status::CONFLICT);
     }
     tx.commit().await.map_err(|e| db(e))?;
+    f.changed();
     Ok(Status::NO_CONTENT)
 }
 

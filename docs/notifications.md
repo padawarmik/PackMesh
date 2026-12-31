@@ -27,7 +27,7 @@ The server can push messages to a topic of [ntfy](https://ntfy.sh), hosted or yo
 | Agent problems | The same problem, such as a failed agent update, occurred at least twice and is still current | yes |
 | Packages still missing | A device in Auto mode reports the same profile package missing for at least a day (0.22.0+). Failed installations count; time without reports or in another mode does not. AUR packages are included, because Auto never installs them | no |
 | Critical vulnerabilities | A new critical CVE on Arch, one with a published fix on Ubuntu, or a pending critical patch on Windows. Debian rates almost no vulnerabilities | no |
-| System upgrade failed | A device failed in a scheduled rollout | no |
+| System upgrade failed | An upgrade job failed on a device | no |
 
 Each condition is sent once, and new items of one device share a message. If ntfy
 is unavailable, the server tries again at the next check, a minute later. A crash
