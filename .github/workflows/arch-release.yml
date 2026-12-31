@@ -55,7 +55,7 @@ jobs:
           useradd -m builder
           chown -R builder: .
           su builder -c 'updpkgsums && makepkg --noconfirm --cleanbuild --clean'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: package
           path: packaging/arch/*.pkg.tar.zst
@@ -89,7 +89,7 @@ jobs:
           apt-get update -qq
           apt-get install -y -qq gnupg >/dev/null
           cargo test --locked --bin packmesh-agent deb_transaction -- --ignored
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: debian-package
           path: target/debian/*.deb
@@ -117,7 +117,7 @@ jobs:
       - run: cargo test --locked --manifest-path windows-agent/Cargo.toml
       - run: powershell.exe -NoProfile -File packaging/windows/setup-test.ps1
       - run: cargo build --locked --release --manifest-path windows-agent/Cargo.toml --bins
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-package
           path: windows-agent/target/release/packmesh-*.exe
@@ -125,7 +125,7 @@ jobs:
 
       - run: cargo test --locked --manifest-path windows-service/Cargo.toml
       - run: cargo build --locked --release --manifest-path windows-service/Cargo.toml --bin packmesh-installer
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-service-package
           path: windows-service/target/release/packmesh-installer.exe
@@ -134,13 +134,13 @@ jobs:
       - run: cargo test --locked --manifest-path agent-gui/Cargo.toml
       - run: cargo build --locked --release --manifest-path agent-gui/Cargo.toml
       - run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging/windows/gui-test.ps1 -Exe agent-gui/target/release/packmesh-gui.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: windows-gui-screenshot
           path: ${{ runner.temp }}/packmesh-gui.png
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-gui-package
           path: agent-gui/target/release/packmesh-gui.exe
@@ -150,18 +150,18 @@ jobs:
     needs: [windows, windows-installer-contract]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: windows-service-package
           path: binaries
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: windows-gui-package
           path: binaries
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: windows-package
           path: binaries
@@ -177,12 +177,12 @@ jobs:
           sed -i 's/Version="[0-9.]*" Language/Version="0.0.1" Language/' packaging/windows/packmesh.wxs
           bash packaging/windows/build-msi.sh binaries
           mkdir upgrade; mv binaries/packmesh-agent-x64.msi upgrade/old.msi; cp downloads/packmesh-agent-x64.msi upgrade/new.msi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-upgrade-test
           path: upgrade/
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: downloads
           path: downloads/
@@ -196,7 +196,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: windows-upgrade-test
           path: upgrade
@@ -211,15 +211,15 @@ jobs:
       contents: write
     steps:
       - run: pacman -Syu --noconfirm --needed gnupg github-cli openssl
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: package
           path: repo
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: debian-package
           path: repo
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: downloads
           path: repo
@@ -295,7 +295,7 @@ jobs:
           for p in ./*.pkg.tar.zst ./*.deb packmesh-agent-x64.msi install.sh install.ps1 packmesh.db; do gpg --batch --verify "$p.sig" "$p"; done
           sha256sum -c SHA256SUMS
           ls -l
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-repo
           path: linux-repo/
@@ -311,10 +311,10 @@ jobs:
     if: github.event_name == 'pull_request' || (github.ref_type == 'tag' && needs.build.outputs.latest == 'true' && vars.PACKMESH_PAGES == 'true')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: linux-repo
           path: repo
@@ -376,7 +376,7 @@ jobs:
             cmp repo/*.pkg.tar.zst "$t"/cache/*.pkg.tar.zst
             fakeroot pacman --config "$t/pacman.conf" -Fy
           fi
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
         if: github.ref_type == 'tag'
         with:
           path: site
@@ -396,4 +396,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$GITHUB_REF_NAME"
-      - uses: actions/deploy-pages@v4
+      - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
