@@ -24,6 +24,9 @@ A proxy that asks for its own sign-in must let `/mcp` through.
 
 ## Tools
 
+Every token can read. Everything else needs a scope, chosen when the token is
+created. An agent sees only the tools its token may use.
+
 | Tool | Access | Purpose |
 | --- | --- | --- |
 | `get_fleet` | read | Revision, profiles and the last state of every device |
@@ -33,21 +36,29 @@ A proxy that asks for its own sign-in must let `/mcp` through.
 | `list_package_changes` | read | Package history of a device |
 | `list_operations` | read | Operation history, with filters |
 | `search_catalog` | read | Search public package catalogs |
-| `list_problems` | write | What the agent of a device could not do, with the end of the installer output (0.22.0+) |
-| `update_profiles` | write | Publish a change to groups, devices or other profile settings |
-| `sync_device` | write | Ask a device to sync now |
+| `list_problems` | `diagnose` | What the agent of a device could not do, with the end of the installer output (0.22.0+) |
+| `sync_device` | `sync` | Ask a device to sync now |
+| `update_profiles` | `profiles`, `mode` or both | Publish a change to groups, devices or other profile settings |
 
 `update_profiles` takes the current revision and a JSON merge patch. A stale
 revision is rejected, so an agent cannot overwrite a change it has not seen.
+Changing a device's mode needs `mode`; every other change needs `profiles`. A
+patch that does both needs both, also when it adds a device that is not read
+only. A token without the right scope gets an error and nothing is published.
 
 ## Security
 
 - Read access covers the whole fleet, like the viewer role, but the contents of
-  managed files are hidden. Agent problems need a write token, because installer
-  output can contain local paths and account names.
-- **Write access can install software.** Devices in Auto mode install added
-  packages without asking, and a write token can also change a device's mode.
-  Give it only to agents you trust with that.
+  managed files are hidden.
+- `diagnose` changes nothing. It is separate because installer output can contain
+  local paths and account names.
+- `sync` cannot change a profile. A device in Auto mode still installs what is
+  already published for it, only sooner.
+- **`profiles` can install software** on devices that are already in Auto mode:
+  they install added packages without asking. It cannot turn Auto mode on.
+- **`mode` can turn Auto mode on**, and the device then installs what its profile
+  already contains. Together with `profiles` it can install packages on any
+  device. Give both only to agents you trust with that.
 - MCP cannot pair, remove or revoke devices, change managed files, uninstall
   packages, schedule system upgrades or manage tokens.
 - History shows changes as `mcp:<token name>`. Earlier revisions can be restored
@@ -59,3 +70,14 @@ revision is rejected, so an agent cannot overwrite a change it has not seen.
 Migration 0022 adds the `mcp_tokens` table. If runtime and migration roles
 differ, grant the runtime role SELECT, INSERT, UPDATE and DELETE on it and USAGE
 on its identity sequence.
+
+### Tokens from before scopes
+
+Migration 0027 replaces the old read and write access. No token gains rights and
+no agent needs a new token:
+
+- A read token stays read-only.
+- A write token gets all four scopes, which is what it could do before. To limit
+  it, create a token with fewer scopes, switch the agent over and revoke the old one.
+- After a rollback to an older server, a token with only some scopes is read-only.
+  A write token created on the older server is read-only after the next upgrade.

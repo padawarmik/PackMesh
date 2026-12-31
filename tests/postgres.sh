@@ -115,6 +115,21 @@ END $$;
 ROLLBACK;
 SQL
 } | docker exec -i "$db" psql -v ON_ERROR_STOP=1 -U postgres >/dev/null
+# Token scopes: a write token keeps all its rights, a read token gains none.
+{
+    echo 'BEGIN; ALTER TABLE mcp_tokens DROP COLUMN scopes; DELETE FROM mcp_tokens;'
+    echo "INSERT INTO mcp_tokens(name,token_hash,write,created_by,expires_at)
+        VALUES('r','r',false,'t',now()),('w','w',true,'t',now());"
+    cat migrations/0027_mcp_token_scopes.sql
+    cat <<'SQL'
+DO $$
+BEGIN
+    ASSERT (SELECT scopes FROM mcp_tokens WHERE name='r') = '{}';
+    ASSERT (SELECT scopes FROM mcp_tokens WHERE name='w') = '{diagnose,sync,profiles,mode}';
+END $$;
+ROLLBACK;
+SQL
+} | docker exec -i "$db" psql -v ON_ERROR_STOP=1 -U postgres >/dev/null
 # Simulate a missing migration after startup. Do not mistake storage failure for an empty fleet.
 docker exec "$db" psql -U postgres -c 'DROP TABLE device_access' >/dev/null
 [[ $(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' "http://$address/healthz") == 503 ]]

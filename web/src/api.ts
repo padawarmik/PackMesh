@@ -6,7 +6,8 @@ export type Rollout = {
   waves: {wave: number; final: boolean; devices: {device: string; status: string; snapshot: number | null}[]}[];
 };
 export type RolloutSummary = Omit<Rollout, "waves"> & { count: number };
-export type McpToken = { id: number; name: string; write: boolean; expires_at: number; last_used: number | null };
+export type McpScope = "diagnose" | "sync" | "profiles" | "mode";
+export type McpToken = { id: number; name: string; scopes: McpScope[]; expires_at: number; last_used: number | null };
 export type OperationFilter = { device?: string; kind?: string; status?: string; routine?: boolean };
 export type FoundPackage = {
   device: string; source: string; name: string; version: string; update: string | null; vulnerable: boolean; dependency: boolean;
@@ -70,7 +71,7 @@ export function api(onUnauthorized?: () => void) {
       return request<Operation[]>(`/v1/admin/operations?${query}`);
     },
     mcpTokens: () => request<McpToken[]>("/v1/admin/mcp-tokens"),
-    createMcpToken: (body: { name: string; write: boolean; days: number }) =>
+    createMcpToken: (body: { name: string; scopes: McpScope[]; days: number }) =>
       request<{ token: string }>("/v1/admin/mcp-tokens", "POST", body),
     revokeMcpToken: (id: number) => request<void>(`/v1/admin/mcp-tokens/${id}`, "DELETE"),
     testNotification: () => request<void>("/v1/admin/notifications/test", "POST"),
