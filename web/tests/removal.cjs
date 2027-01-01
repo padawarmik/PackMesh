@@ -93,7 +93,7 @@ const path = require("node:path");
     await page.reload();
     await page.getByText(/Uninstalling unavailable:/).waitFor();
     await page.goto("http://packmesh.test/#packages");
-    await page.getByLabel("Updates only").check();
+    assert.ok(await page.getByLabel("Updates only").isChecked());
     await page.getByRole("heading", { name: /writer/ }).waitFor();
     console.log("One-click removal: PL failure, EN queued, no duplicate action, agent failure after reload");
   } finally {

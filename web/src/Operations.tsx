@@ -26,7 +26,8 @@ function tone(result: Operation["result"]) {
   if (result === "ok" || result === "confirmed") return "mint";
   return ["queued", "running", "selected", "offered"].includes(result) ? "muted" : "danger";
 }
-const time = (value: string) => new Date(value).toLocaleString(locale(), { dateStyle: "short", timeStyle: "medium" });
+const format = () => new Intl.DateTimeFormat(locale(), { dateStyle: "short", timeStyle: "medium" });
+const time = (value: string) => format().format(new Date(value));
 
 const PAGE = 50;
 
@@ -38,23 +39,41 @@ export function mergePage(page: Operation[], loaded: Operation[]) {
   return [...page, ...loaded.filter(op => op.id < last.id)];
 }
 
+/** Join a device's repeated failures, newest first. Rows of other devices may lie in between. */
+export function joinFailures(operations: Operation[]) {
+  const key = (op: Operation) => JSON.stringify([op.action, op.actor, op.result, op.removal?.name]);
+  const groups: Operation[][] = [];
+  const latest = new Map<string | null, Operation[]>();
+  for (const op of operations) {
+    const group = latest.get(op.device);
+    if (group && tone(op.result) === "danger" && key(group[0]) === key(op)) group.push(op);
+    else {
+      groups.push([op]);
+      latest.set(op.device, groups.at(-1)!);
+    }
+  }
+  return groups;
+}
+
 export function OperationList({ operations, actor = id => id }: {
   operations: Operation[]; actor?: (id: string) => string;
 }) {
-  return operations.map(op => {
+  return joinFailures(operations).map(group => {
+    const op = group[0], first = group.at(-1)!;
     const color = tone(op.result);
     return (
       <div key={op.id} className="operation">
         <span className={`dot ${color}`} />
         <div>
           <strong>{action(op.action)}{op.removal && `: ${op.removal.name}`}{op.canary_version && ` ${op.canary_version}`}</strong>
-          <small>{op.device ?? t("operations.fleet")} · {actor(op.actor)} · #{op.id}</small>
+          <small>{op.device ?? t("operations.fleet")} · {actor(op.actor)} · {first !== op && `#${first.id}–`}#{op.id}</small>
         </div>
-        <span className={`pill ${color}`}>{results[op.result] ?? op.result}</span>
-        <time title={[
+        <span className={`pill ${color}`}>{results[op.result] ?? op.result}{first !== op && ` × ${group.length}`}</span>
+        <time className={first !== op ? "range" : undefined} title={[
           op.started_at && t("operations.startedAt", { time: time(op.started_at) }),
           op.finished_at && `${t("operations.end")}: ${time(op.finished_at)}`,
-        ].filter(Boolean).join(" · ")}>{time(op.requested_at)}</time>
+        ].filter(Boolean).join(" · ")}>{first === op ? time(op.requested_at)
+          : format().formatRange(new Date(first.requested_at), new Date(op.requested_at))}</time>
       </div>
     );
   });

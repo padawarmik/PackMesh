@@ -10,10 +10,10 @@ test("API and rollout errors follow language changes without translating device 
   const fleet = { devices: [{ name: "fala", paired: false }], profiles: { devices: {} } };
   const plan = () => rolloutPlan(fleet, ["fala"], 10);
   assert.throws(plan, { message: "fala: Urządzenie niesparowane" });
-  setLanguage("en");
+  await setLanguage("en");
   assert.throws(plan, { message: "fala: Device not paired" });
   await assert.rejects(client.rollouts(), { message: "Access denied." });
-  setLanguage("pl");
+  await setLanguage("pl");
   await assert.rejects(client.rollouts(), { message: "Brak uprawnień." });
 });
 

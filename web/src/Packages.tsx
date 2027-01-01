@@ -22,7 +22,9 @@ export function Packages({ find, initial, devices }: {
   const [found, setFound] = useState<Found>();
   const [error, setError] = useState("");
   const q = query.trim();
-  const ready = q.length >= 2 || (updates && !q);
+  // Without a name the list shows what can be updated.
+  const updatesOnly = updates || !q;
+  const ready = q.length !== 1;
   // The menu link and edits of the address change only the hash.
   useEffect(() => {
     const read = () => {
@@ -44,13 +46,13 @@ export function Packages({ find, initial, devices }: {
     if (!ready) return;
     let active = true;
     const timer = setTimeout(() => {
-      find(q, updates).then(
+      find(q, updatesOnly).then(
         result => { if (active) setFound(result); },
         e => { if (active) setError(e instanceof Error ? e.message : t("common.searchFailed")); },
       );
     }, 300);
     return () => { active = false; clearTimeout(timer); };
-  }, [q, updates, ready, find]);
+  }, [q, updatesOnly, ready, find]);
   const labels = sources();
   const reporting = devices.filter(d => d.last_seen !== null).length;
   return (
@@ -60,14 +62,14 @@ export function Packages({ find, initial, devices }: {
           placeholder={t("packages.packageNameForExampleOpenssl")}
           value={query} onChange={e => setQuery(e.target.value)} />
         <label>
-          <input type="checkbox" checked={updates} onChange={e => setUpdates(e.target.checked)} />{" "}
+          <input type="checkbox" checked={updatesOnly} disabled={!q} onChange={e => setUpdates(e.target.checked)} />{" "}
           {t("common.updatesOnly")}
         </label>
       </div>
       <p>{t("packages.searchesTheLatestDeviceReports", { count: reporting, total: devices.length })}</p>
       {error && <p role="alert">{error}</p>}
       {ready && !found && !error && <p role="status">{t("common.searching")}</p>}
-      {found && !found.packages.length && <p role="status">{updates ? t("packages.noPackagesToUpdateIn") : t("packages.noDeviceHasSuchA")}</p>}
+      {found && !found.packages.length && <p role="status">{updatesOnly ? t("packages.noPackagesToUpdateIn") : t("packages.noDeviceHasSuchA")}</p>}
       {found && byPackage(found.packages).map(items => (
         <div className="found" key={`${items[0].source}:${items[0].name}`}>
           <h3>{items[0].name} <small>{labels[items[0].source as keyof typeof labels] ?? items[0].source}</small></h3>

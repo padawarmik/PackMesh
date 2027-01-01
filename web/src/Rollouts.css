@@ -13,7 +13,7 @@
 .updates-filters { margin-top: 18px; }
 .updates-filters .search { flex: 1 1 200px; background: var(--bg); }
 .updates-filters label { font-size: 13px; }
-.updates-list { list-style: none; padding: 0; margin-top: 10px; max-height: max(300px, 52dvh); overflow: auto; }
+.updates-list { list-style: none; padding: 0; margin-top: 10px; }
 .updates-list li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .updates-list li > :last-child:not(:first-child) { text-align: right; }
 .updates-list small { display: block; }

@@ -31,6 +31,7 @@ export PACKMESH_WEB_DIR=$work/web
 mkdir -p "$PACKMESH_WEB_DIR/assets"
 echo '<!doctype html>' >"$PACKMESH_WEB_DIR/index.html"
 echo '//' >"$PACKMESH_WEB_DIR/assets/index-test.js"
+cp web/public/404.html web/public/favicon.svg "$PACKMESH_WEB_DIR/"
 if [[ ${BROWSER_TEST:-} == 1 ]]; then PACKMESH_WEB_DIR=web/dist; fi
 "$server" migrate
 "$server" migrate

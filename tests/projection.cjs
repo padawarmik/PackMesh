@@ -21,6 +21,7 @@ const assert = require("node:assert/strict");
     for (const width of [1280, 390, 320]) {
       await page.setViewportSize({width, height: 860});
       for (const name of ["Przegląd", "Grupy", "Aktualizacje"]) {
+        if (name === "Grupy" && width <= 1100) await page.locator("nav summary").click();
         await page.locator(`nav [aria-label="${name}"]`).click();
         if (name === "Aktualizacje") {
           await page.locator("#updated-device").waitFor();

@@ -93,7 +93,10 @@ roles differ, grant the runtime role SELECT, INSERT and UPDATE on `operations`
 and USAGE on its identity sequence. History loads 50
 operations at a time and leaves out successful scheduled syncs by default.
 The server keeps operation rows for audit and failure counts. Use one replica
-for session storage and SSE. Disable proxy buffering on `/v1/admin/events`.
+for session storage and SSE. Disable proxy buffering and the response time limit on
+`/v1/admin/events`. The stream sends a comment every 10 seconds, which only helps
+against idle timeouts. Envoy, for example, ends any response after 15 seconds unless
+the route sets `timeout: 0s` (`timeouts.request: 0s` in an HTTPRoute).
 
 Only scrape `http://packmesh:9090/metrics` inside the cluster (Service port
 `metrics`; standalone override `PACKMESH_METRICS_PORT`). There is no ingress

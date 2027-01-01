@@ -17,7 +17,7 @@ test("group and device editors offer localized, platform-specific catalog choice
   const { ProfileForm } = await server.ssrLoadModule("/src/ProfileForm.tsx");
   const { setLanguage } = await server.ssrLoadModule("/src/i18n.ts");
   for (const [language, label] of [["pl", "Źródło pakietów"], ["en", "Package source"]]) {
-    setLanguage(language);
+    await setLanguage(language);
     for (const [platform, expected] of [
       ["group", ["", ...sources]], [null, ["", ...sources]],
       ["arch", ["", "arch", "flathub", "aur"]],

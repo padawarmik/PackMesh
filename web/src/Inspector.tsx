@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowUpRight, Check, CircleHelp, Minus, Package, Pencil } from "lucide-react";
-import { Card, DeviceIcon, seen, status } from "./Devices";
+import { Card, DeviceIcon, reveal, seen, status } from "./Devices";
 import { agentStatus } from "./agent-status";
 import { t } from "./i18n";
 import { devicePackages } from "./matrix";
@@ -15,6 +15,7 @@ export function Inspector({ fleet, devices, busy, search, edit }: {
   edit?: (name: string) => void;
 }) {
   const [name, select] = useState<string>();
+  const details = useRef<HTMLElement>(null);
   const device = devices.find(d => d.name === name) ?? devices[0];
   const profile = fleet.profiles.devices[device.name];
   const agent = agentStatus(device, fleet.revision);
@@ -30,9 +31,9 @@ export function Inspector({ fleet, devices, busy, search, edit }: {
     <div className="inspector">
       <div className="inspector-list">
         {devices.map(d => <Card key={d.name} device={d} fleet={fleet} busy={busy}
-          selected={d.name === device.name} select={() => select(d.name)} />)}
+          selected={d.name === device.name} select={() => { select(d.name); reveal(details.current); }} />)}
       </div>
-      <section className="box inspector-detail" aria-labelledby="inspected-device">
+      <section ref={details} className="box inspector-detail" aria-labelledby="inspected-device">
         <div className="spread">
           <a className="device" href={`#device/${encodeURIComponent(device.name)}`} aria-disabled={busy}
             onClick={e => { if (busy) e.preventDefault(); }} title={t("devices.viewDetails")}>

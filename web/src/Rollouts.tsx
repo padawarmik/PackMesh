@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import {
   Conflict, rolloutBlock, rolloutPlan, type api, type Rollout,
 } from "./api";
-import { DeviceIcon } from "./Devices";
+import { DeviceIcon, reveal } from "./Devices";
 import { sources, useReport } from "./Inventory";
 import { connectionLabels, upgradeLabel, modeLabels, type Device, type Fleet } from "./profiles";
 import { t, locale } from "./i18n.ts";
@@ -212,6 +212,7 @@ function ByDevice({ fleet, now, busy, block, submit, cancel, client, latest, has
   const devices = byUpdates(fleet.devices);
   // The order changes with every report. The device shown first must not change with it.
   const [first] = useState(devices[0].name);
+  const details = useRef<HTMLElement>(null);
   const device = devices.find(d => `#updates/${d.name}` === hash) ?? devices.find(d => d.name === first) ?? devices[0];
   const policy = device.maintenance;
   const trusted = !!policy && "public_key" in policy && policy.public_key.toLowerCase() === fleet.rollout_key?.toLowerCase();
@@ -229,7 +230,7 @@ function ByDevice({ fleet, now, busy, block, submit, cancel, client, latest, has
         <div className="inspector-list">
           {devices.filter(d => d.name.toLowerCase().includes(needle)).map(d => (
             <div className="inspector-row updates-row" key={d.name}>
-              <button className="device" aria-pressed={d === device} onClick={() => go(`#updates/${d.name}`)}>
+              <button className="device" aria-pressed={d === device} onClick={() => { go(`#updates/${d.name}`); reveal(details.current); }}>
                 <span className="glyph"><DeviceIcon device={d} />
                   <span className={"dot " + (d.connection === "online" ? "mint" : "muted")} /></span>
                 <span className="grow"><strong>{d.name}</strong><small>{d.system?.os || connectionLabels[d.connection]}</small></span>
@@ -239,7 +240,7 @@ function ByDevice({ fleet, now, busy, block, submit, cancel, client, latest, has
           ))}
         </div>
       </div>
-      <section className="box inspector-detail" aria-labelledby="updated-device">
+      <section ref={details} className="box inspector-detail" aria-labelledby="updated-device">
         <div className="spread">
           <div>
             <h2 id="updated-device">{device.name}</h2>

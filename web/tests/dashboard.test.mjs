@@ -61,7 +61,7 @@ test("platform-specific profile previews, JSON help and rollout controls", async
   const mapped = { ...profiles, mappings: { firefox: { windows: "winget:Mozilla.Firefox" } } };
   const { setLanguage } = await server.ssrLoadModule("/src/i18n.ts");
   for (const language of ["pl", "en"]) {
-    setLanguage(language);
+    await setLanguage(language);
     const editor = render(ProfileForm, { panel, profiles: mapped, report: windows });
     assert.match(editor, /winget:Mozilla.Firefox/);
     assert.match(editor, /choco:id/);

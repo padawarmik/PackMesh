@@ -65,6 +65,11 @@ export function ago(seconds: number) {
     ? t("devices.minAgo", { count: minutes })
     : t("devices.hrAgo", { count: Math.floor(minutes / 60) });
 }
+/** On a phone the details are below the device list, and next to a long list they may end up above the screen. */
+export function reveal(details: HTMLElement | null) {
+  const top = details?.getBoundingClientRect().top ?? 0;
+  if (top < 0 || top > window.innerHeight * 0.6) details?.scrollIntoView();
+}
 export function DeviceIcon({ device }: { device: Device }) {
   const Icon =
     device.system?.kind === "laptop"
@@ -393,7 +398,7 @@ function Cell({ state }: { state: PackageState }) {
   const states = {
     present: [t("devices.present"), "mint", Check],
     missing: [t("common.missing"), "amber", CircleAlert],
-    outside: [t("devices.outsideProfile"), "muted", Minus],
+    outside: [t("common.notApplicable"), "muted", Minus],
     unknown: [t("common.unknown"), "muted", CircleHelp],
   } as const;
   const [label, color, Icon] = states[state];

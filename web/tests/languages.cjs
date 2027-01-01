@@ -46,6 +46,7 @@ const path = require("node:path");
     const menus = new Set();
     for (const id of options) {
       await picker.selectOption(id);
+      await page.locator(`html[lang=${id}]`).waitFor();
       await page.reload();
       await picker.waitFor();
       assert.equal(await picker.inputValue(), id);

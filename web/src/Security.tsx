@@ -96,6 +96,9 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
     ? t("security.availableInWindowsUpdate")
     : r.cves.length ? t("security.noFixInTheTracker") : t("security.unknown")}</span>;
   const pill = (name: string) => <span className="pill" data-level={name}>{labels[levels.indexOf(name)]}</span>;
+  const cve = (r: Row) => !r.cves.length ? "—" : r.tracked
+    ? <a href={tracker(r.device)[1] + encodeURIComponent(r.cves[0])} target="_blank" rel="noreferrer">{r.cves[0]}</a>
+    : r.cves.join(", ");
   const columns = [t("security.severity"), "CVE", t("security.packagePatch"), t("common.device"), t("security.fixedVersion")];
   const search = t("security.searchCveKbPackageOr");
   const severity = t("security.severity");
@@ -139,7 +142,7 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
           return <Fragment key={g.key}>
             {!single && <tr className="security-group">
               <td data-label={columns[0]}>{pill(g.severity)}</td>
-              <td data-label={columns[1]}>{g.cves} CVE</td>
+              <td data-label={columns[1]}><span>{g.cves === 1 ? cve(g.rows.find(r => r.cves.length)!) : `${g.cves} CVE`}</span></td>
               <td data-label={columns[2]}><span>
                 <button className="link" aria-expanded={open}
                   onClick={() => setToggled(toggled.includes(g.key) ? toggled.filter(k => k !== g.key) : [...toggled, g.key])}>
@@ -154,9 +157,7 @@ export function Security({ fleet, client, device = "" }: { fleet: Fleet; client:
             </tr>}
             {(single || open) && g.rows.slice(0, 500).map((r, i) => <tr key={i} className={single ? undefined : "security-detail"}>
               <td data-label={columns[0]}>{pill(r.severity)}</td>
-              <td data-label={columns[1]}><span>{!r.cves.length ? "—" : r.tracked
-                ? <a href={tracker(r.device)[1] + encodeURIComponent(r.cves[0])} target="_blank" rel="noreferrer">{r.cves[0]}</a>
-                : r.cves.join(", ")}</span></td>
+              <td data-label={columns[1]}><span>{cve(r)}</span></td>
               <td data-label={columns[2]}><span><strong>{r.name}</strong><small>{[r.source, r.version].filter(Boolean).join(" · ")}</small></span></td>
               <td data-label={columns[3]}>{deviceLink(r.device)}</td>
               <td data-label={columns[4]}>{fix(r)}</td>
