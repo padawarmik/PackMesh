@@ -7,10 +7,10 @@ import * as policy from "../src/profiles.ts";
 import { validate } from "../src/profiles.ts";
 import { setLanguage } from "../src/i18n.ts";
 
-test("profile labels, reports, validation and warnings switch language without changing IDs", (ctx) => {
+test("profile labels, reports, validation and warnings switch language without changing IDs", async (ctx) => {
   assert.equal(policy.modeLabels.manual, "Ręczny");
   ctx.after(() => setLanguage("pl"));
-  setLanguage("en");
+  await setLanguage("en");
   assert.equal(policy.modeLabels.manual, "Manual");
   assert.equal(policy.results.running, "In progress");
   assert.equal(policy.connectionLabels.never, "No report");
@@ -240,7 +240,7 @@ test("profile forms localize on render and explain agent updates", async ctx => 
     renderToStaticMarkup(createElement(component, { profiles, panel, report }));
   const panel = { kind: "device" };
   assert.match(render(panel), /Dodaj urządzenie/);
-  i18n.setLanguage("en");
+  await i18n.setLanguage("en");
   const form = render(panel);
   assert.match(form, /Add device/);
   assert.match(form, /always updates itself/);

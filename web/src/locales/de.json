@@ -41,6 +41,7 @@
   "common.noData": "Keine Daten",
   "common.noDevices": "Keine Geräte.",
   "common.noResults": "Keine Ergebnisse.",
+  "common.notApplicable": "Nicht zutreffend",
   "common.notificationsNtfy": "Benachrichtigungen (ntfy)",
   "common.package": "Paket",
   "common.packageName": "Paketname",

@@ -23,7 +23,7 @@ test("device comparison, inventory and catalog follow language changes without t
   const preview = stage(profiles, { kind: "device", name: device.name },
     [{ name: "local", source: "foreign" }], true, [{ name: device.name, platform: "debian" }]);
   for (const en of [true, false]) {
-    setLanguage(en ? "en" : "pl");
+    await setLanguage(en ? "en" : "pl");
     assert.deepEqual(preview.changes, [`Pakiet: aur:local → ${en ? "skipped" : "pominięto"}`]);
     const comparison = render(Comparison, { fleet, device });
     assert.match(comparison, en ? /Differences/ : /Różnice/);

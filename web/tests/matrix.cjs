@@ -93,7 +93,10 @@ const path = require("node:path");
       const last = cards.last().locator("button");
       const name = await last.locator("strong").innerText();
       await last.click();
-      assert.ok(await list.evaluate(el => el.scrollTop > 0));
+      assert.ok(await page.locator("#inspected-device").evaluate(el => {
+        const { top, bottom } = el.getBoundingClientRect();
+        return top >= 0 && bottom <= innerHeight;
+      }), `details out of view at ${width}px`);
       assert.equal((await page.locator("#inspected-device").innerText()).trim(), name);
     }
     assert.deepEqual(errors, []);

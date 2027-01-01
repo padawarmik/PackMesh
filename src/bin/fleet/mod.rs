@@ -27,7 +27,7 @@ use std::{
     net::{IpAddr, Ipv4Addr},
 };
 use tower_http::{
-    services::ServeDir,
+    services::{ServeDir, ServeFile},
     set_header::{SetResponseHeader, SetResponseHeaderLayer},
 };
 
@@ -206,7 +206,7 @@ async fn events(
     rx.mark_changed();
     let stream = futures_util::stream::unfold((rx, f.auth), move |(mut rx, auth)| async move {
         let event =
-            match tokio::time::timeout(std::time::Duration::from_secs(15), rx.changed()).await {
+            match tokio::time::timeout(std::time::Duration::from_secs(10), rx.changed()).await {
                 Ok(Ok(())) => {
                     let change = *rx.borrow_and_update();
                     Event::default().data("changed").id(change.to_string())
@@ -978,19 +978,30 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         if !std::path::Path::new(&root).join("index.html").is_file() {
             return Err("invalid PACKMESH_WEB_DIR".into());
         }
+        let root = std::path::Path::new(&root);
+        let cached = |value| {
+            move |res: &axum::http::Response<_>| {
+                (res.status().is_success() || res.status() == Status::NOT_MODIFIED)
+                    .then_some(header::HeaderValue::from_static(value))
+            }
+        };
         // Vite puts a content hash in these names, so a changed file gets a new URL.
         let assets = SetResponseHeader::overriding(
-            ServeDir::new(std::path::Path::new(&root).join("assets")),
+            ServeDir::new(root.join("assets")),
             header::CACHE_CONTROL,
-            |res: &axum::http::Response<_>| {
-                (res.status().is_success() || res.status() == Status::NOT_MODIFIED).then_some(
-                    header::HeaderValue::from_static("public, max-age=31536000, immutable"),
-                )
-            },
+            cached("public, max-age=31536000, immutable"),
+        );
+        let icon = SetResponseHeader::overriding(
+            ServeFile::new(root.join("favicon.svg")),
+            header::CACHE_CONTROL,
+            cached("public, max-age=86400"),
         );
         app = app
             .nest_service("/assets", assets)
-            .fallback_service(ServeDir::new(root));
+            .route_service("/favicon.svg", icon)
+            .fallback_service(
+                ServeDir::new(root).not_found_service(ServeFile::new(root.join("404.html"))),
+            );
     }
     app = app.layer(SetResponseHeaderLayer::if_not_present(
         header::CACHE_CONTROL,

@@ -40,7 +40,7 @@ export default function FleetMatrix({ fleet, filters, setFilters, comparing, swi
   const affected = devices.filter((_, i) => states?.[i] === "missing");
   const labels = {
     present: t("matrix.present"), missing: t("matrix.missing"),
-    unknown: t("security.unknown"), outside: t("devices.outsideProfile"),
+    unknown: t("security.unknown"), outside: t("common.notApplicable"),
   };
   const icons = { present: <Check />, missing: <Minus />, unknown: "?", outside: "—" };
   const choose = (selected: string[]) => {

@@ -73,6 +73,7 @@ const path = require("node:path");
     await page.locator('nav [aria-label="Aktualizacje"]').click();
     await page.getByRole("button", { name: "Wiele urządzeń" }).click();
     await page.getByText(/Okno grup:/).waitFor();
+    await page.locator("nav summary").click();
     await page.locator('nav [aria-label="Grupy"]').click();
     await page.getByRole("button", { name: "Edytuj" }).click();
     assert.equal(await page.locator("[name=timezone]").inputValue(), "Europe/Warsaw");

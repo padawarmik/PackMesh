@@ -80,6 +80,12 @@ def served(path, status=200):
 asset = next(Path(os.environ["PACKMESH_WEB_DIR"], "assets").glob("*.js")).name
 assert served("/assets/" + asset) == ["public, max-age=31536000, immutable"]
 assert served("/assets/missing.js", 404) == ["no-store"]
+assert served("/favicon.svg") == ["public, max-age=86400"]
+assert served("/missing", 404) == ["no-store"]
+try:
+    http.open(origin + "/missing", timeout=10)
+except HTTPError as error:
+    assert error.headers.get_content_type() == "text/html" and b'href="/"' in error.read()
 assert served("/") == served("/healthz") == served("/v1/admin/state", 401) == ["no-store"]
 events = "/v1/admin/events"
 api(events, status=401)
@@ -276,6 +282,12 @@ api(device + "/report", token, failure | {"operation_id": op, "apply_failed": Fa
 api(device + "/failure", token, {"operation_id": op, "reason": "apply_failed"}, 409)
 assert api(device + "/claim", token, {"scheduled": True}) is None
 assert laptop_state()["operation"] | {"id": op, "result": "timeout"} == laptop_state()["operation"]
+# Proxies close quiet streams, so an idle one must still send something.
+with subscribe() as stream:
+    started = time.monotonic()
+    while (line := stream.readline()) and not line.startswith(b":"):
+        pass
+    assert line.startswith(b":") and time.monotonic() - started < 14
 print("Operations: roles, SSE, claims, expiry, history, isolated metrics and idempotent retry passed")
 
 

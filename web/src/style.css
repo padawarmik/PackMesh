@@ -175,11 +175,11 @@ input:is([type="checkbox"], [type="radio"]) { accent-color: var(--brand); width:
 .brand { font-size: 18px; font-weight: 760; letter-spacing: -0.6px; padding-inline: 8px; }
 .brand img { width: 32px; height: 32px; }
 nav { display: flex; flex-wrap: wrap; gap: 3px; }
-nav a { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 8px 12px; border-radius: 9px; color: var(--muted); font-size: 14px; font-weight: 620; text-decoration: none; transition: background 0.15s, color 0.15s; }
-nav a:hover { background: #ffffff0d; color: var(--fg); }
+nav :is(a, summary) { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 8px 12px; border-radius: 9px; color: var(--muted); font-size: 14px; font-weight: 620; text-decoration: none; transition: background 0.15s, color 0.15s; }
+nav :is(a, summary):hover { background: #ffffff0d; color: var(--fg); }
 :is(nav a, .card)[aria-disabled="true"] { opacity: 0.5; cursor: wait; }
-nav a.active { background: var(--soft); color: var(--accent); }
-nav a.active svg { color: var(--accent); }
+nav .active { background: var(--soft); color: var(--accent); }
+nav .active svg { color: var(--accent); }
 nav b { margin-left: auto; font: 12px var(--mono); color: var(--muted); }
 .side-foot { display: contents; }
 .account { display: flex; align-items: center; gap: 8px; }
@@ -195,7 +195,7 @@ nav b { margin-left: auto; font: 12px var(--mono); color: var(--muted); }
 @media (min-width: 861px) {
   .side .brand { padding: 0; font-size: 21px; }
   .side nav { flex: 1; justify-content: center; }
-  nav a { gap: 7px; padding-inline: 9px; }
+  nav :is(a, summary) { gap: 7px; padding-inline: 9px; }
   .side .identity { max-width: 10em; }
   .side .identity strong { display: block; overflow: hidden; text-overflow: ellipsis; }
   .side .server-version, .side .updated, .actionsBar { order: -1; margin: 0; }
@@ -210,6 +210,15 @@ nav b { margin-left: auto; font: 12px var(--mono); color: var(--muted); }
   .side .brand { grid-area: 2 / 1; }
   .side .account button { margin: 0; }
   h1 { font-size: clamp(28px, 3vw, 40px); letter-spacing: -1.5px; }
+}
+@media (min-width: 861px) and (max-width: 1320px) {
+  nav > a svg { display: none; }
+}
+@media (min-width: 861px) and (max-width: 1100px) {
+  .side { padding-inline: 20px; }
+  .side nav { margin-right: 11em; }
+  .side .identity { max-width: 7em; }
+  nav > a, nav summary { padding-inline: 6px; }
 }
 .controls .tabs { background: none; border: 0; padding: 0; }
 .controls .tabs button { min-height: 38px; }
@@ -266,16 +275,17 @@ progress::-moz-progress-bar { background: currentColor; }
 .device-actions { gap: 8px; }
 .device-actions [aria-pressed="true"] { border-color: var(--accent); }
 .menu { position: relative; margin: 0; }
-.menu summary { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 9px; background: var(--raised); color: var(--fg); font-weight: 620; list-style: none; white-space: nowrap; }
+.menu summary { list-style: none; white-space: nowrap; }
+.device-actions summary { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 9px; background: var(--raised); color: var(--fg); font-weight: 620; }
 .menu summary::-webkit-details-marker { display: none; }
-.menu summary:hover { background: #2a2a33; }
+.device-actions summary:hover { background: #2a2a33; }
 .menu > div { position: absolute; z-index: 4; right: 0; top: calc(100% + 6px); min-width: 190px; display: grid; padding: 5px; border: 1px solid var(--border); border-radius: 11px; background: var(--raised); box-shadow: 0 12px 36px #0008; }
 .menu > div button { justify-content: flex-start; }
 .device-summary h2 { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .device-summary p { margin-top: 10px; }
 .device-summary .tags { margin-top: 12px; }
-.device-summary a { display: inline-flex; align-items: center; gap: 6px; margin-top: 14px; font-size: 13px; }
-.device-summary a svg { width: 14px; }
+.device-summary section > a { display: inline-flex; align-items: center; gap: 6px; margin-top: 14px; font-size: 13px; }
+.device-summary section > a svg { width: 14px; }
 .agent-status > div { margin-top: 10px; font-size: 13px; color: var(--muted); }
 dl { margin-top: 14px; font-size: 13px; }
 dl > div { display: flex; justify-content: space-between; gap: 14px; padding: 8px 0; border-top: 1px solid var(--line); }
@@ -362,6 +372,7 @@ section > .operation ~ .link { margin: 12px 20px; }
 .operation { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 13px 20px; border-top: 1px solid var(--line); font-size: 13px; }
 .operation small { display: block; margin-top: 2px; }
 .operation time { white-space: nowrap; }
+.operation time.range { white-space: normal; text-align: right; max-width: 150px; }
 .events { padding: 0 20px 12px; }
 .event { gap: 12px; padding-block: 11px; font-size: 13px; border-top: 1px solid var(--line); }
 .event > div { min-width: 0; color: var(--muted); }
@@ -410,11 +421,10 @@ section > .operation ~ .link { margin: 12px 20px; }
   .side .identity, .side .server-version, .side .updated { display: none; }
   .actionsBar { flex-wrap: nowrap; gap: 0; margin: 0; }
   .actionsBar button { flex: none; }
-  .actionsBar .language { flex: none; width: 76px; text-overflow: ellipsis; }
+  .actionsBar .language { flex: none; }
   :is(.actionsBar, .account) button { min-height: 44px; }
   nav {
     flex-wrap: nowrap;
-    overflow-x: auto;
     position: fixed;
     z-index: 5;
     inset: auto 0 0;
@@ -424,8 +434,10 @@ section > .operation ~ .link { margin: 12px 20px; }
     background: var(--side);
     border-top: 1px solid var(--line);
   }
-  nav a { flex: 1 0 auto; min-width: 48px; min-height: 50px; flex-direction: column; justify-content: center; gap: 3px; padding: 4px 2px; font-size: 10.5px; letter-spacing: -0.2px; white-space: nowrap; }
-  nav a svg { width: 20px; height: 20px; }
+  nav > a, nav summary { flex: 1 0 auto; min-width: 48px; min-height: 50px; flex-direction: column; justify-content: center; gap: 3px; padding: 4px 2px; font-size: 10.5px; letter-spacing: -0.2px; white-space: nowrap; }
+  nav .menu { flex: 1 0 auto; }
+  nav > a svg, nav summary svg { width: 20px; height: 20px; }
+  nav .menu > div { top: auto; bottom: calc(100% + 10px); }
   nav b { display: none; }
   main { padding-top: 24px; padding-bottom: 32px; }
   h1 { font-size: 25px; }
@@ -440,8 +452,8 @@ section > .operation ~ .link { margin: 12px 20px; }
   .title .row { width: 100%; }
   .title .row > button { flex: auto; }
   .title .device-actions .primary { order: -1; flex: 1 1 100%; }
-  .menu { flex: 1; }
-  .menu summary { justify-content: center; min-height: 42px; }
+  .device-actions .menu { flex: 1; }
+  .device-actions summary { justify-content: center; min-height: 42px; }
   .attention li { grid-template-columns: minmax(0, 1fr); padding-inline: 16px; }
   .tabs { width: 100%; }
   .tabs button { flex: auto; min-height: 40px; padding-inline: 6px; font-size: 12px; }
@@ -456,6 +468,7 @@ section > .operation ~ .link { margin: 12px 20px; }
   .change { padding-inline: 0; }
   .operation { grid-template-columns: auto minmax(0, 1fr) auto; padding-inline: 16px; }
   .operation time { grid-column: 2 / -1; }
+  .operation time.range { max-width: none; text-align: left; }
   .installed-row { padding-inline: 10px; }
 }
 @media (max-width: 480px) {

@@ -41,6 +41,7 @@
   "common.noData": "Aucune donnée",
   "common.noDevices": "Aucun appareil.",
   "common.noResults": "Aucun résultat.",
+  "common.notApplicable": "Sans objet",
   "common.notificationsNtfy": "Notifications (ntfy)",
   "common.package": "Paquet",
   "common.packageName": "Nom du paquet",

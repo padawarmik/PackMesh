@@ -33,13 +33,16 @@ test("refreshing keeps loaded pages and revision gaps are named", async t => {
     optimizeDeps: { noDiscovery: true },
   });
   t.after(() => server.close());
-  const { mergePage } = await server.ssrLoadModule("/src/Operations.tsx");
+  const { joinFailures, mergePage } = await server.ssrLoadModule("/src/Operations.tsx");
   const { revisionRows } = await server.ssrLoadModule("/src/Revisions.tsx");
   const range = (from, to) => Array.from({ length: from - to + 1 }, (_, i) => ({ id: from - i }));
   const ids = rows => rows.map(op => op.id);
   assert.deepEqual(ids(mergePage(range(102, 53), range(100, 1))), ids(range(102, 1)));
   assert.deepEqual(ids(mergePage(range(200, 151), range(100, 1))), ids(range(200, 151)), "no overlap starts over");
   assert.deepEqual(ids(mergePage(range(3, 1), range(100, 1))), [3, 2, 1]);
+  const op = (id, device, result = "apply_failed", action = "scheduled") => ({ id, device, result, action, actor: "agent" });
+  assert.deepEqual(joinFailures([op(9, "a"), op(8, "b"), op(7, "a"), op(6, "a", "ok"), op(5, "a"), op(4, "a", "apply_failed", "cli"),
+    op(3, "b", "ok"), op(2, "b", "ok")]).map(ids), [[9, 7], [8], [6], [5], [4], [3], [2]], "only an unbroken run of one failure is joined");
   assert.deepEqual(revisionRows([39, 6, 5, 40, 39]), [
     { id: 40, skipped: undefined }, { id: 39, skipped: [7, 38] }, { id: 6, skipped: undefined }, { id: 5, skipped: undefined },
   ]);

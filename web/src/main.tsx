@@ -1,6 +1,6 @@
 import { windowsInstall } from "./windows-install.ts";
-import { language, languages, locale, setLanguage, t, type Language } from "./i18n.ts";
-import { lazy, useEffect, useRef, useState, type ReactNode } from "react";
+import { language, languages, locale, restoreLanguage, setLanguage, t, type Language } from "./i18n.ts";
+import { lazy, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { api, Conflict } from "./api";
 import {
@@ -77,7 +77,16 @@ function message(e: unknown) {
     : t("main.requestFailed");
 }
 
+function useMedia(query: string) {
+  const [list] = useState(() => window.matchMedia(query));
+  return useSyncExternalStore(changed => {
+    list.addEventListener("change", changed);
+    return () => list.removeEventListener("change", changed);
+  }, () => list.matches);
+}
+
 function App() {
+  const phone = useMedia("(max-width: 860px)");
   const [lang, change] = useState(language);
   useEffect(() => {
     document.documentElement.lang = locale().slice(0, 2);
@@ -89,12 +98,17 @@ function App() {
       className="language"
       aria-label={t("main.language")}
       value={lang}
-      onChange={(e) => {
-        setLanguage(e.target.value as Language);
-        change(language());
+      onChange={async (e) => {
+        try {
+          await setLanguage(e.target.value as Language);
+          change(language());
+        } catch {
+          // Files of the previous build disappear after a deployment.
+          if (await ask(t("lazy.thisViewCouldNotBe"), t("lazy.reloadThePage"))) location.reload();
+        }
       }}
     >
-      {Object.entries(languages).map(([id, { name }]) => <option key={id} value={id}>{name}</option>)}
+      {Object.entries(languages).map(([id, { name }]) => <option key={id} value={id}>{phone ? id.toUpperCase() : name}</option>)}
     </select>
   );
   const [view, setView] = useState<Fleet | "pending" | "login" | "error">(
@@ -222,7 +236,7 @@ function Modal({
   );
 }
 /** Close on an outside click, on Escape, or once an item is chosen. */
-function Menu({ label, children }: { label: string; children: ReactNode }) {
+function Menu({ label, active, children }: { label: string; active?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     function close(event: Event) {
@@ -243,7 +257,7 @@ function Menu({ label, children }: { label: string; children: ReactNode }) {
   }, []);
   return (
     <details className="menu" ref={ref}>
-      <summary><Ellipsis /> {label}</summary>
+      <summary className={active ? "active" : undefined}><Ellipsis /> <span>{label}</span></summary>
       <div>{children}</div>
     </details>
   );
@@ -522,7 +536,9 @@ function Dashboard({
   // Devices are opened from the overview, so it stays marked on their pages.
   const section = page === "device" ? "overview" : page;
   const outdated = devices.filter(d => d.paired && d.system?.pending_updates).length;
-  const nav = pages.map(([id, name, Icon]) => (
+  const narrow = useMedia("(max-width: 1100px)");
+  const extra = (id: string) => narrow && ["matrix", "groups", "history"].includes(id);
+  const links = (shown: readonly (typeof pages)[number][]) => shown.map(([id, name, Icon]) => (
     <a
       key={name}
       href={`#${id}`}
@@ -543,7 +559,10 @@ function Dashboard({
     <div className="shell">
       <header className="side">
         {brand}
-        <nav aria-label={t("main.views")}>{nav}</nav>
+        <nav aria-label={t("main.views")}>
+          {links(pages.filter(([id]) => !extra(id)))}
+          {narrow && <Menu label={t("main.more")} active={extra(section)}>{links(pages.filter(([id]) => extra(id)))}</Menu>}
+        </nav>
         <div className="side-foot">
           <div className="account">
             <div className="identity" title={fleet.user}>
@@ -1033,4 +1052,5 @@ function Dashboard({
     </div>
   );
 }
+await restoreLanguage();
 createRoot(document.getElementById("root")!).render(<><App /><ConfirmHost /></>);
