@@ -129,6 +129,8 @@ pub(super) async fn handled(
 
 #[derive(Deserialize)]
 pub(super) struct Proposal {
+    /// Absent before agent 0.27.0.
+    revision: Option<i64>,
     files: ConfigFiles,
     /// Files the agent left out, with the reason.
     #[serde(default)]
@@ -144,11 +146,18 @@ pub(super) async fn propose(
 ) -> Api<Status> {
     check_config(&app, &p.files).map_err(|_| INVALID)?;
     let skipped: Vec<_> = p.skipped.iter().take(50).map(|s| short(s)).collect();
+    let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
+    // Files read before a publication would bring back older contents. The agent tries again.
+    sqlx::query("SELECT pg_advisory_xact_lock_shared('profile_revisions'::regclass::bigint)")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| db(e))?;
     let result = sqlx::query(
         "UPDATE device_access SET config_drafts = config_drafts || jsonb_build_object($3::text,
             jsonb_build_object('files', $4::jsonb, 'skipped', $5::jsonb, 'at', extract(epoch FROM now())))
          WHERE name=$1 AND token_hash=$2 AND config_requests->$3->>'action'='fetch'
-         AND (SELECT count(*) FROM jsonb_object_keys(config_drafts - $3::text)) < $6",
+         AND (SELECT count(*) FROM jsonb_object_keys(config_drafts - $3::text)) < $6
+         AND coalesce($7 = (SELECT max(revision) FROM profile_revisions), true)",
     )
     .bind(&name)
     .bind(bearer(&h)?.as_slice())
@@ -156,9 +165,11 @@ pub(super) async fn propose(
     .bind(json!(p.files).to_string())
     .bind(json!(skipped).to_string())
     .bind(PER_DEVICE)
-    .execute(&f.pool)
+    .bind(p.revision)
+    .execute(&mut *tx)
     .await
     .map_err(|e| db(e))?;
+    tx.commit().await.map_err(|e| db(e))?;
     if result.rows_affected() == 0 {
         // Say nothing about the device to an unknown token.
         authorized(&f, &h, &name).await?;

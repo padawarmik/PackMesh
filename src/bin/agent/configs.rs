@@ -182,6 +182,7 @@ fn sync_app(
         }
         dir.replace_with_mode(name, text.as_bytes(), mode)?;
         seen.remove(&format!("!{key}"));
+        state.remove(&format!("?{key}"));
         state.insert(key, hash(text));
     }
     if skipped {
@@ -285,7 +286,16 @@ async fn publish_app(
             return Ok(false);
         }
     }
+    let old = format!(":{revision}");
     *revision = response(answer).await?;
+    // The server was still at the old revision, so nothing else sent at it was published.
+    for (key, sent) in &mut state {
+        if key.starts_with('?')
+            && let Some(hash) = sent.strip_suffix(&old)
+        {
+            *sent = format!("{hash}:{revision}");
+        }
+    }
     eprintln!("Config {app}: published local changes");
     for (path, text) in changes {
         state.remove(&format!("?{app}/{path}"));
@@ -408,7 +418,7 @@ async fn propose(
     token: &str,
     own: &Dir,
     app: &str,
-    published: Option<&ConfigFiles>,
+    (revision, published): (i64, Option<&ConfigFiles>),
 ) -> Result<()> {
     let (mut files, mut skipped) = (ConfigFiles::new(), Vec::new());
     let dir = (own.child("..", false)?.child(app, false))
@@ -438,7 +448,7 @@ async fn propose(
     let status = client
         .post(format!("{endpoint}/configs/{app}"))
         .bearer_auth(token)
-        .json(&json!({"files":files,"skipped":skipped}))
+        .json(&json!({"revision":revision,"files":files,"skipped":skipped}))
         .send()
         .await?
         .status();
@@ -464,7 +474,7 @@ pub async fn requests(
     token: &str,
     own: &Dir,
     requests: &BTreeMap<String, String>,
-    published: Option<&BTreeMap<String, ConfigFiles>>,
+    (revision, published): (i64, Option<&BTreeMap<String, ConfigFiles>>),
 ) -> BTreeMap<String, String> {
     let mut report = BTreeMap::new();
     for (app, action) in requests {
@@ -472,7 +482,7 @@ pub async fn requests(
             _ if !valid_device(app) || app == "packmesh" => Err("invalid config name".into()),
             "fetch" => {
                 let published = published.and_then(|configs| configs.get(app));
-                propose(client, endpoint, token, own, app, published).await
+                propose(client, endpoint, token, own, app, (revision, published)).await
             }
             "replace" => accept(own, app),
             _ => Err("not supported by this agent version".into()),

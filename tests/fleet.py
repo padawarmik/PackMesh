@@ -1443,6 +1443,41 @@ with tempfile.TemporaryDirectory() as home:
     revision, files, status = edit('font_size 21')
     assert (revision, files['kitty.conf'], status) == (before + 1, 'font_size 21', 'ok')
     assert (app / 'themes/dark.conf').read_text() == 'background #222'
+
+    def sent(text, revision):
+        saved = json.loads((own / 'configs.json').read_text())
+        saved['?kitty/kitty.conf'] = f'{digest(text)}:{revision}'
+        (own / 'configs.json').write_text(json.dumps(saved))
+
+    # Files read before the last publication are refused.
+    ask()
+    api(propose, key, proposal(files, revision=revision - 1), 409)
+    api(propose, key, proposal(files, revision=revision), 204)
+    api(drafts + '/kitty', admin, status=204, method='DELETE')
+    api(requests + '/kitty', admin, status=204, method='DELETE')
+    # An unanswered change was restored and given up. When it is published again, it stays.
+    shown()
+    sent('font_size 30', revision - 1)
+    assert edit('font_size 30')[2] == 'conflict'
+    ask('replace')
+    poll()
+    assert (app / 'kitty.conf').read_text() == 'font_size 21'
+    policy['configs']['kitty']['files'] = files = files | {'kitty.conf': 'font_size 30'}
+    before = publish_policy()
+    assert edit('font_size 21') == (before, files, 'ok')
+    assert (app / 'kitty.conf').read_text() == 'font_size 30'
+    # Publishing one config does not turn an unanswered change of another into a conflict.
+    (broken / 'a.toml').unlink()
+    policy['configs']['alacritty'] = {'files': {'a.toml': 'a'}, 'groups': ['prod'], 'auto_publish': True}
+    before = publish_policy()
+    edit('font_size 30')
+    shown()
+    (broken / 'a.toml').write_text('b')
+    sent('font_size 31', before)
+    files = files | {'kitty.conf': 'font_size 31'}
+    assert edit('font_size 31') == (before + 2, files, 'ok') and not shown()
+    del policy['configs']['alacritty']
+    policy['configs']['kitty']['files'] = files
     policy['devices']['laptop']['mode'] = 'manual'
     publish_policy()
     assert api(device + '/plan', key)['config_sources'] == []

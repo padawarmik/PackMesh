@@ -480,7 +480,7 @@ async fn sync(
             token,
             dir,
             &plan.config_requests,
-            plan.configs.as_ref(),
+            (plan.revision, plan.configs.as_ref()),
         )
         .await
     } else {
