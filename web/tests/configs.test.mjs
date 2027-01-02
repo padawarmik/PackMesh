@@ -26,10 +26,17 @@ test("a changed config is listed for every device that gets it", () => {
   assert.deepEqual(devices.map(d => [d.name, d.notes]), [["a", ["konfiguracje: kitty"]], ["b", ["konfiguracje: kitty"]]]);
 });
 
+test("the source of automatic changes is listed and removed with its device", () => {
+  const next = base();
+  next.configs.kitty.source = "b";
+  assert.deepEqual(draftChanges(base(), validate(next), []).devices.map(d => [d.name, d.notes]), [["b", ["publikuje zmiany konfiguracji: kitty"]]]);
+  assert.ok(!("source" in validate(removeDevice(next, "b")).configs.kitty));
+});
+
 test("unsafe or unknown config fields are refused", () => {
   const config = (app, change) => ({ ...base(), configs: { [app]: { files: { a: "x" }, ...change } } });
   validate(config("kitty", {}));
-  for (const [app, change] of [["packmesh", {}], ["../x", {}], ["kitty", { typo: 1 }], ["kitty", { groups: ["no"] }], ["kitty", { devices: ["no"] }],
+  for (const [app, change] of [["packmesh", {}], ["../x", {}], ["kitty", { typo: 1 }], ["kitty", { groups: ["no"] }], ["kitty", { devices: ["no"] }], ["kitty", { source: "no" }],
     ...["../a", "/a", "a//b", "a\\b", "a\nb", "themes/local.conf"].map(path => ["kitty", { files: { [path]: "x" } }]),
     ["kitty", { files: { a: "x", "a/b": "x" } }], ["kitty", { files: {} }], ["kitty", { files: { a: "ż".repeat(40000) } }]])
     assert.throws(() => validate(config(app, change)), `${app} ${JSON.stringify(change).slice(0, 60)}`);

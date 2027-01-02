@@ -1,4 +1,4 @@
-import { FileCog, Layers, MonitorSmartphone } from "lucide-react";
+import { FileCog, Layers, MonitorSmartphone, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import type { ConfigDraft } from "./api";
 import { ask } from "./Confirm";
@@ -129,6 +129,7 @@ export function Configs({ fleet, busy, edit, review, reject, request, cancel }: 
               <footer>
                 {!!config.groups?.length && <span><Layers /> {config.groups.join(", ")}</span>}
                 {!!config.devices?.length && <span><MonitorSmartphone /> {config.devices.join(", ")}</span>}
+                {config.source && <span><Upload /> {t("configs.publishedBy", { device: config.source })}</span>}
                 {!assigned.length && <span>{t("groups.notAssignedToAnyDevice")}</span>}
               </footer>
               {!!assigned.length && <dl>{assigned.map(d =>
@@ -181,12 +182,17 @@ export function ConfigForm({ panel, profiles, reports, publish }: {
   const [files, setFiles] = useState(proposal?.files ?? published);
   const [groups, setGroups] = useState(saved?.groups ?? []);
   const [devices, setDevices] = useState(saved ? saved.devices ?? [] : proposal ? [proposal.device] : []);
+  const [chosenSource, setSource] = useState(saved?.source ?? "");
+  const sources = Object.entries(profiles.devices).filter(([name, d]) => d.mode === "auto" &&
+    (devices.includes(name) || d.groups.some(group => groups.includes(group))) &&
+    reports.find(r => r.name === name)?.platform !== "windows").map(([name]) => name);
+  const source = sources.includes(chosenSource) ? chosenSource : "";
   const [path, setPath] = useState("");
   const form = useRef<HTMLFormElement>(null);
   useUnsaved(form);
   const draft = () => {
     if (!panel.app && Object.hasOwn(profiles.configs ?? {}, app)) throw Error(t("profileForm.alreadyExists", { id: app }));
-    return setConfig(profiles, app, { files, groups, devices });
+    return setConfig(profiles, app, { files, groups, devices, ...(source && { source }) });
   };
   let preview: Profiles | undefined;
   try {
@@ -247,6 +253,14 @@ export function ConfigForm({ panel, profiles, reports, publish }: {
       <p>{t("configs.localConf")}</p>
       <Targets label={t("common.groups")} names={Object.keys(profiles.groups)} chosen={groups} change={setGroups} />
       <Targets label={t("main.devices")} names={Object.keys(profiles.devices)} chosen={devices} change={setDevices} />
+      <label>
+        {t("configs.source")}
+        <select name="source" value={source} onChange={e => setSource(e.target.value)}>
+          <option value="">{t("configs.sourceOff")}</option>
+          {sources.map(name => <option key={name}>{name}</option>)}
+        </select>
+      </label>
+      <p className={source ? "amber" : ""}>{source ? t("configs.sourceWarning", { device: source }) : t("configs.sourceHelp")}</p>
       <ChangeSummary title={t("profileForm.afterPublishing")} before={profiles} after={preview} reports={reports} />
       <div className="row actions">
         {saved && panel.app && (

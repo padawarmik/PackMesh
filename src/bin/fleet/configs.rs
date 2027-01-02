@@ -168,6 +168,38 @@ pub(super) async fn propose(
     Ok(Status::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+pub(super) struct Changes {
+    revision: i64,
+    files: ConfigFiles,
+}
+
+/// Publish local changes of the device chosen as the source of a config. Only files that an
+/// administrator has already published: a new one can hold a secret.
+pub(super) async fn publish_changes(
+    State(f): State<Fleet>,
+    h: HeaderMap,
+    Path((name, app)): Path<(String, String)>,
+    Json(change): Json<Changes>,
+) -> Api<Json<i64>> {
+    let (revision, profiles, _) = authorized(&f, &h, &name).await?;
+    if change.revision != revision || !profiles.config_sources(&name).contains(&app.as_str()) {
+        return Err(Status::CONFLICT);
+    }
+    let published = profiles.config(&app).ok_or(Status::CONFLICT)?;
+    if change.files.is_empty() || !change.files.keys().all(|path| published.contains_key(path)) {
+        return Err(INVALID);
+    }
+    let Json(mut value) = super::revision(State(f.clone()), Path(revision)).await?;
+    for (path, text) in change.files {
+        value["configs"][&app]["files"][path] = json!(text);
+    }
+    // Refused if anything was published since, including another source or mode.
+    let revision = publish(&f.pool, Some(revision), &format!("agent {name}"), value).await?;
+    f.changed();
+    Ok(Json(revision))
+}
+
 /// Unpublished files can hold anything a device sent, so viewers do not get them.
 pub(super) async fn drafts(
     State(f): State<Fleet>,

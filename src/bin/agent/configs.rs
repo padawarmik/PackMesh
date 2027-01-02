@@ -2,12 +2,17 @@
 use super::{
     Client, Result, StatusCode, approve,
     files::{Dir, checked_open, private_file},
-    valid_device,
+    response, valid_device,
 };
 use packmesh::{ConfigFiles, LOCAL_CONFIG, MAX_CONFIG_FILE, check_config};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fs, io::Write as _, os::unix::fs::MetadataExt};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::Write as _,
+    os::unix::fs::MetadataExt,
+};
 
 /// Hash of each file as last synced, by `APP/PATH`. A file with another hash was changed
 /// here. `!APP/PATH` is the changed content of the last reported conflict, which an
@@ -138,6 +143,74 @@ fn sync_app(
         return Ok(unfinished);
     }
     Ok("ok")
+}
+
+/// Files changed here since the last sync. None if the published ones changed too, or a file is
+/// missing: an administrator has to decide.
+fn local_changes(
+    root: &Dir,
+    state: &State,
+    app: &str,
+    files: &ConfigFiles,
+) -> Result<Option<ConfigFiles>> {
+    check_config(app, files)?;
+    let mut changes = ConfigFiles::new();
+    for (path, text) in files {
+        let key = format!("{app}/{path}");
+        let local = match locate(root, &key, false)? {
+            Some((dir, name)) => read(&dir, name)?,
+            None => None,
+        };
+        match local {
+            Some(local) if local == *text => {}
+            // An editor can leave a file empty for a moment.
+            Some(local) if !local.trim().is_empty() && state.get(&key) == Some(&hash(text)) => {
+                changes.insert(path.clone(), local);
+            }
+            _ => return Ok(None),
+        }
+    }
+    Ok(Some(changes))
+}
+
+/// Publish local changes of configs that have this device as their source, and continue the
+/// sync with the new revision.
+pub async fn publish(
+    client: &Client,
+    endpoint: &str,
+    token: &str,
+    own: &Dir,
+    sources: &BTreeSet<String>,
+    (revision, configs): (&mut i64, &mut BTreeMap<String, ConfigFiles>),
+) -> Result<()> {
+    for app in sources {
+        let Some(files) = configs.get_mut(app) else {
+            continue;
+        };
+        let mut state: State = own.mapping(STATE)?;
+        let changes = match local_changes(&own.child("..", false)?, &state, app, files)? {
+            Some(changes) if !changes.is_empty() => changes,
+            _ => continue,
+        };
+        *revision = response(
+            client
+                .post(format!("{endpoint}/configs/{app}/publish"))
+                .header("X-PackMesh-Platform", super::platform()?.as_str())
+                .bearer_auth(token)
+                .json(&json!({"revision":*revision,"files":changes}))
+                .send()
+                .await?,
+        )
+        .await
+        .map_err(|e| format!("{app}: {e}"))?;
+        eprintln!("Config {app}: published local changes");
+        for (path, text) in changes {
+            state.insert(format!("{app}/{path}"), hash(&text));
+            files.insert(path, text);
+        }
+        own.replace(STATE, &serde_json::to_vec(&state)?)?;
+    }
+    Ok(())
 }
 
 /// Returns the state of each config for the report, and the conflicts to `remember` once the

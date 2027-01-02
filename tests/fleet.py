@@ -1328,6 +1328,51 @@ with tempfile.TemporaryDirectory() as home:
     poll()
     assert laptop_state()['configs'] == {'kitty': 'ok'} and laptop_state()['config_requests'] == {}
     assert (app / 'kitty.conf').read_text() == 'font_size 11' and (app / 'themes/dark.conf').exists()
+
+    # Local changes are published only from a device chosen as the source.
+    def edit(text):
+        (app / 'kitty.conf').write_text(text)
+        api('/v1/admin/devices/laptop/sync', admin, method='POST')
+        poll()
+        current = api(state, admin)
+        return current['revision'], current['profiles']['configs']['kitty']['files'], laptop_state()['configs']['kitty']
+
+    def publish_changes(files, status, token=key, **extra):
+        body = {'revision': api(state, admin)['revision'], 'files': files} | extra
+        return api(propose + '/publish', token, body, status)
+
+    assert api(device + '/plan', key)['config_sources'] == []
+    publish_changes({'kitty.conf': 'x'}, 409)
+    before = api(state, admin)['revision']
+    assert edit('font_size 13') == (before, kitty, 'conflict'), 'off by default'
+    (app / 'kitty.conf').write_text('font_size 11')
+    policy['configs']['kitty']['source'] = 'laptop'
+    before = publish_policy()
+    assert api(device + '/plan', key)['config_sources'] == ['kitty']
+    (app / 'new.conf').write_text('token')
+    published = kitty | {'kitty.conf': 'font_size 13'}
+    assert edit('font_size 13') == (before + 1, published, 'ok')
+    assert any(op['actor'] == 'agent laptop' and op['action'] == f'publish #{before + 1}' for op in api(state, admin)['operations'])
+    assert edit('font_size 13')[0] == before + 1, 'nothing new to publish'
+    assert edit('') == (before + 1, published, 'conflict'), 'an empty file is not published'
+    (app / 'kitty.conf').write_text('font_size 13')
+    for bad in ({}, {'new.conf': 'token'}, {'kitty.conf': 'x\0'}):
+        publish_changes(bad, 400)
+    publish_changes({'kitty.conf': 'x'}, 401, token='invalid')
+    publish_changes({'kitty.conf': 'x'}, 409, revision=before)
+    # Both sides changed: the administrator decides.
+    policy['configs']['kitty']['files'] = kitty | {'kitty.conf': 'font_size 20'}
+    before = publish_policy()
+    assert edit('font_size 14') == (before, policy['configs']['kitty']['files'], 'conflict')
+    policy['devices']['laptop']['mode'] = 'manual'
+    publish_policy()
+    assert api(device + '/plan', key)['config_sources'] == []
+    publish_changes({'kitty.conf': 'x'}, 409)
+    policy['devices']['laptop']['mode'] = 'auto'
+    policy['configs']['kitty']['source'] = 'missing'
+    api(profiles, admin, {'revision': api(state, admin)['revision'], 'profiles': policy}, 400, 'PUT')
+    del policy['configs']['kitty']['source']
+    publish_policy()
 send(installed('git'), configs={'kitty': 'conflict'})
 assert laptop_state()['configs'] == {'kitty': 'conflict'}
 at_revision = {'revision': api(state, admin)['revision'], 'missing': []}

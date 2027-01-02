@@ -30,7 +30,7 @@ export const dayLabels = {
 };
 export type GroupWindow = { timezone: string; days: string[]; start: string; end: string };
 /** Files of ~/.config/APP by relative path, for its groups and devices. */
-export type AppConfig = { files: Record<string, string>; groups?: string[]; devices?: string[] };
+export type AppConfig = { files: Record<string, string>; groups?: string[]; devices?: string[]; source?: string };
 export type ConfigAction = "fetch" | "replace";
 export type Profiles = {
   configs?: Record<string, AppConfig>;
@@ -291,7 +291,8 @@ function validConfig(app: string, config: unknown, groups: object, devices: obje
   const files = Object.entries(config.files);
   const targets = (value: unknown, known: object) =>
     value === undefined || (strings(value) && value.every(id => Object.hasOwn(known, id)));
-  return Object.keys(config).every(key => ["files", "groups", "devices"].includes(key)) &&
+  return Object.keys(config).every(key => ["files", "groups", "devices", "source"].includes(key)) &&
+    (config.source === undefined || (typeof config.source === "string" && Object.hasOwn(devices, config.source))) &&
     targets(config.groups, groups) && targets(config.devices, devices) &&
     files.length > 0 && files.length <= 64 &&
     files.every(([path, text]) => typeof text === "string" && !text.includes("\0") && size(text) <= 65536 &&
@@ -310,8 +311,10 @@ export function setConfig(profiles: Profiles, app: string, config?: AppConfig): 
 }
 /** Configs must not name a deleted group or device. */
 function dropTarget(profiles: Profiles, kind: "groups" | "devices", id: string) {
-  for (const config of Object.values(profiles.configs ?? {}))
+  for (const config of Object.values(profiles.configs ?? {})) {
     if (config[kind]) config[kind] = config[kind].filter(name => name !== id);
+    if (kind === "devices" && config.source === id) delete config.source;
+  }
 }
 export function removeDevice(profiles: Profiles, id: string): Profiles {
   const next = structuredClone(profiles);

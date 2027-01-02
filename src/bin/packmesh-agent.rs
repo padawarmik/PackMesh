@@ -478,6 +478,21 @@ async fn sync(
     } else {
         Default::default()
     };
+    if write == configs::Write::Always
+        && let Some(list) = &mut plan.configs
+        && let Err(e) = configs::publish(
+            client,
+            endpoint,
+            token,
+            dir,
+            &plan.config_sources,
+            (&mut plan.revision, list),
+        )
+        .await
+    {
+        run.problems
+            .push(format!("Local config changes were not published: {e}"));
+    }
     let synced = match &plan.configs {
         Some(list) if !list.is_empty() => Some(
             // Packages and the report do not depend on configs.
@@ -772,6 +787,8 @@ struct Plan {
     files: std::collections::BTreeMap<String, String>,
     /// Absent before server 0.26.0.
     configs: Option<std::collections::BTreeMap<String, packmesh::ConfigFiles>>,
+    #[serde(default)]
+    config_sources: std::collections::BTreeSet<String>,
     #[serde(default)]
     config_requests: std::collections::BTreeMap<String, String>,
 }

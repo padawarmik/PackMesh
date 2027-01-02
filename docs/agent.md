@@ -394,6 +394,17 @@ dashboard shows **Changed locally**. Then choose one:
 - **Replace with published** to give up the contents of the last reported conflict. If they
   changed since, it stays a conflict.
 
+**Automatic publishing (0.27.0+), off by default.** In the form of a config, choose one
+assigned device in Auto as the source. Its next sync, at most about 15 minutes later,
+publishes changes saved in the published files, and other devices in Auto then write them.
+
+- New files still have to be fetched and reviewed, because they can hold secrets.
+- Empty files are not published.
+- If the published version changed too, it stays a conflict for an administrator.
+- History lists these publications as `agent DEVICE`.
+- Whoever controls the source device can run code on the other devices in Auto that
+  have the config.
+
 Replaced files are kept in `~/.config/packmesh/backups`. Removing a file or a config in
 the dashboard leaves it on the devices. New files have mode 0600, replaced ones
 keep their permissions. Files and
