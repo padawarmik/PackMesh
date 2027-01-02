@@ -85,6 +85,13 @@ const languages = ["pl", "en", "de", "it", "fr"];
       await shot(`overview-${width}`, false);
     }
 
+    // A phone held sideways keeps only the bottom menu on the screen.
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.evaluate(() => window.scrollTo(0, 300));
+    assert.ok(await page.locator(".side").evaluate(e => scrollY > 0 && e.getBoundingClientRect().bottom <= 0), "the top bar scrolls away");
+    assert.equal(await nav.evaluate(e => Math.round(e.getBoundingClientRect().bottom)), 390);
+    await page.evaluate(() => window.scrollTo(0, 0));
+
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await picker.evaluate(e => e.selectedOptions[0].text), "PL");
     assert.ok(await picker.evaluate(e => e.scrollWidth <= e.clientWidth));

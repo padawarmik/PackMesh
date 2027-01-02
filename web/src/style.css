@@ -475,6 +475,11 @@ section > .operation ~ .link { margin: 12px 20px; }
   dialog .actions { bottom: -16px; margin: 20px -16px -16px; padding-inline: 16px; }
   dialog { padding: 16px; max-height: 96dvh; }
 }
+/* A phone held sideways has no height to spare. */
+@media (max-height: 30em) {
+  :root { --header: 0px; }
+  .side { position: static; }
+}
 @media (max-width: 40.625em) {
   button { min-height: 42px; }
   .pad { padding: 16px; }
