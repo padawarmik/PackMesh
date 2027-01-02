@@ -153,7 +153,7 @@ pub async fn publish(pool: &PgPool, expected: Option<i64>, actor: &str, value: V
     {
         return Err(Status::CONFLICT);
     }
-    configs::drop_published(&mut tx, &text).await?;
+    configs::published(&mut tx, &text, &profiles).await?;
     let revision = sqlx::query_scalar(
         "INSERT INTO profile_revisions (profiles) VALUES ($1::jsonb) RETURNING revision",
     )
@@ -275,6 +275,10 @@ async fn state(
     for (row, inventory, explicit) in devices {
         let mut device: Value = serde_json::from_str(&row).map_err(|e| stored(e))?;
         let name = device["name"].as_str().ok_or(DB)?.to_owned();
+        // Error texts can name local files, like the problems of an agent.
+        if !user.admin {
+            device["config_requests"] = json!({});
+        }
         let packages = desired
             .desired_for(
                 &name,
@@ -968,7 +972,11 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .route("/v1/admin/devices/{name}/configs", get(configs::drafts))
         .route(
             "/v1/admin/devices/{name}/configs/{app}",
-            post(configs::request).delete(configs::reject),
+            delete(configs::reject),
+        )
+        .route(
+            "/v1/admin/devices/{name}/config-requests/{app}",
+            post(configs::request).delete(configs::cancel),
         )
         .route("/v1/admin/devices/{name}/pair", post(issue))
         .route("/v1/admin/devices/{name}", delete(revoke))

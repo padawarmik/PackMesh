@@ -37,6 +37,11 @@ pub(super) async fn request(
         return Err(INVALID);
     }
     let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
+    // The mode must not change before the request is stored.
+    sqlx::query("SELECT pg_advisory_xact_lock_shared('profile_revisions'::regclass::bigint)")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| db(e))?;
     let profiles =
         Profiles::parse(&current(&mut tx).await?.1.to_string()).map_err(|e| stored(e))?;
     if profiles.mode(&name) != Some(Mode::Auto)
@@ -70,6 +75,17 @@ pub(super) async fn request(
     if result.rows_affected() == 0 || queued.rows_affected() == 0 {
         return Err(Status::CONFLICT);
     }
+    let action = match r.action {
+        Action::Fetch => "fetch config",
+        Action::Replace => "replace config",
+    };
+    operations::record(
+        &mut tx,
+        &user.subject,
+        &format!("{action} #{app}"),
+        Some(&name),
+    )
+    .await?;
     tx.commit().await.map_err(|e| db(e))?;
     f.changed();
     Ok(Status::NO_CONTENT)
@@ -171,14 +187,28 @@ pub(super) async fn drafts(
     Ok(Json(serde_json::from_str(&text).map_err(|e| stored(e))?))
 }
 
-/// Drop a request or the fetched files.
+/// Drop the fetched files.
 pub(super) async fn reject(
     State(f): State<Fleet>,
     Path((name, app)): Path<(String, String)>,
 ) -> Api<Status> {
+    sqlx::query("UPDATE device_access SET config_drafts = config_drafts - $2::text WHERE name=$1")
+        .bind(name)
+        .bind(app)
+        .execute(&f.pool)
+        .await
+        .map_err(|e| db(e))?;
+    f.changed();
+    Ok(Status::NO_CONTENT)
+}
+
+/// Drop a waiting or failed request.
+pub(super) async fn cancel(
+    State(f): State<Fleet>,
+    Path((name, app)): Path<(String, String)>,
+) -> Api<Status> {
     sqlx::query(
-        "UPDATE device_access SET config_drafts = config_drafts - $2::text,
-            config_requests = config_requests - $2::text WHERE name=$1",
+        "UPDATE device_access SET config_requests = config_requests - $2::text WHERE name=$1",
     )
     .bind(name)
     .bind(app)
@@ -189,15 +219,27 @@ pub(super) async fn reject(
     Ok(Status::NO_CONTENT)
 }
 
-/// Call in the transaction that publishes the profiles.
-pub(super) async fn drop_published(conn: &mut PgConnection, profiles: &str) -> Api<()> {
+/// Call in the transaction that publishes the profiles. Drops published drafts, and requests
+/// that the new profiles no longer allow: they must not run if the old setting returns.
+pub(super) async fn published(conn: &mut PgConnection, text: &str, new: &Profiles) -> Api<()> {
+    let auto: Vec<_> = (new.devices())
+        .filter(|name| new.mode(name) == Some(Mode::Auto))
+        .collect();
+    let assigned: Vec<_> = (auto.iter())
+        .flat_map(|name| (new.configs(name).into_keys()).map(move |app| format!("{name}/{app}")))
+        .collect();
     sqlx::query(
         "UPDATE device_access SET config_drafts = (
             SELECT coalesce(jsonb_object_agg(app, draft), '{}') FROM jsonb_each(config_drafts) d(app, draft)
-            WHERE draft->'files' IS DISTINCT FROM $1::jsonb->'configs'->app->'files')
-         WHERE config_drafts <> '{}'",
+            WHERE draft->'files' IS DISTINCT FROM $1::jsonb->'configs'->app->'files'),
+         config_requests = (
+            SELECT coalesce(jsonb_object_agg(app, request), '{}') FROM jsonb_each(config_requests) r(app, request)
+            WHERE name = ANY($2) AND (request->>'action' = 'fetch' OR name || '/' || app = ANY($3)))
+         WHERE config_drafts <> '{}' OR config_requests <> '{}'",
     )
-    .bind(profiles)
+    .bind(text)
+    .bind(auto)
+    .bind(assigned)
     .execute(conn)
     .await
     .map_err(|e| db(e))?;

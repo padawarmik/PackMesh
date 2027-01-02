@@ -802,7 +802,16 @@ function Dashboard({
               else await refresh();
             })}
             request={(device, app, action) => run(async () => {
-              await client.requestConfig(device, app, action);
+              try {
+                await client.requestConfig(device, app, action);
+              } catch (e) {
+                throw e instanceof Conflict ? Error(t("configs.busy")) : e;
+              } finally {
+                await refresh();
+              }
+            })}
+            cancel={(device, app) => run(async () => {
+              await client.cancelConfigRequest(device, app);
               await refresh();
             })}
             reject={(device, app) => run(async () => {

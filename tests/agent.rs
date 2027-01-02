@@ -1193,6 +1193,8 @@ async fn auto_syncs_configs_but_never_overwrites_local_changes() {
     use std::sync::{Arc, Mutex};
     let plan = Arc::new(Mutex::new(Value::Null));
     let served = plan.clone();
+    let refuse = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let refused = refuse.clone();
     let (send, recv) = std::sync::mpsc::channel();
     let (push, pushed) = std::sync::mpsc::channel();
     let app = router()
@@ -1203,6 +1205,9 @@ async fn auto_syncs_configs_but_never_overwrites_local_changes() {
         .route(
             "/v1/devices/pc/report",
             post(move |Json(body): Json<Value>| async move {
+                if refused.load(std::sync::atomic::Ordering::SeqCst) {
+                    return StatusCode::CONFLICT;
+                }
                 send.send(body).unwrap();
                 StatusCode::NO_CONTENT
             }),
@@ -1254,8 +1259,13 @@ async fn auto_syncs_configs_but_never_overwrites_local_changes() {
         assert!(report["problems"][0].as_str().unwrap().contains("kitty.conf"));
         assert_eq!((text(&kitty), text(&theme)), ("mine".into(), "t1".into()));
 
-        // Agreeing covers only the contents of the reported conflict.
+        // Agreeing covers only the contents of the reported conflict, even if the report
+        // about newer ones is lost and the request repeated.
         fs::write(&kitty, "newer").unwrap();
+        refuse.store(true, std::sync::atomic::Ordering::SeqCst);
+        plan.lock().unwrap()["config_requests"] = replace.clone();
+        assert!(!home.agent(&["sync", &url, "pc"]).status.success());
+        refuse.store(false, std::sync::atomic::Ordering::SeqCst);
         let report = request("auto", configs("three", "t3"), replace.clone());
         assert_eq!(report["configs"]["kitty"], "conflict");
         assert_eq!(text(&kitty), "newer");

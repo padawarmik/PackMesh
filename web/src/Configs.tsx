@@ -55,19 +55,21 @@ function Fetch({ fleet, busy, request }: { fleet: Fleet; busy: boolean; request:
   const sources = fleet.devices.filter(d => controllable(d, fleet.profiles));
   const [chosen, setChosen] = useState("");
   const [app, setApp] = useState("");
-  const device = sources.find(d => d.name === chosen) ?? sources[0];
+  // Never switch to another device on its own.
+  const device = chosen ? sources.find(d => d.name === chosen) : undefined;
   return (
     <section className="box pad config-fetch">
       <h2>{t("configs.fetchTitle")}</h2>
       <p>{t("configs.fetchHelp")}</p>
-      {device ? (
-        <form className="row" autoComplete="off" onSubmit={e => { e.preventDefault(); request(device.name, app, "fetch"); setApp(""); }}>
-          <select aria-label={t("common.device")} value={device.name} onChange={e => setChosen(e.target.value)}>
+      {sources.length ? (
+        <form className="row" autoComplete="off" onSubmit={e => { e.preventDefault(); if (device) { request(device.name, app, "fetch"); setApp(""); } }}>
+          <select aria-label={t("common.device")} required value={device?.name ?? ""} onChange={e => setChosen(e.target.value)}>
+            <option value="">{t("configs.chooseDevice")}</option>
             {sources.map(d => <option key={d.name}>{d.name}</option>)}
           </select>
           <input className="grow" value={app} required pattern="[A-Za-z0-9_\-]+" placeholder="kitty"
             aria-label={t("configs.directory")} title={t("configs.directory")} onChange={e => setApp(e.target.value)} />
-          <button className="primary" disabled={busy || syncing(device)}>{t("configs.fetch")}</button>
+          <button className="primary" disabled={busy || (!!device && syncing(device))}>{t("configs.fetch")}</button>
         </form>
       ) : <p className="amber">{t("configs.noSource")}</p>}
       <small>{t("configs.autoOnly")}</small>
@@ -75,9 +77,10 @@ function Fetch({ fleet, busy, request }: { fleet: Fleet; busy: boolean; request:
   );
 }
 
-export function Configs({ fleet, busy, edit, review, reject, request }: {
+export function Configs({ fleet, busy, edit, review, reject, request, cancel }: {
   fleet: Fleet; busy: boolean; edit: (app: string) => void; request: Request;
   review: (device: string, app: string) => void; reject: (device: string, app: string) => void;
+  cancel: (device: string, app: string) => void;
 }) {
   const { profiles, devices, admin } = fleet;
   const configs = Object.entries(profiles.configs ?? {});
@@ -97,7 +100,7 @@ export function Configs({ fleet, busy, edit, review, reject, request }: {
                   {error ? `${t("configs.requestFailed")}: ${error}` : action === "fetch" ? t("configs.fetching") : t("configs.replacing")}
                 </small>
               </div>
-              <button className="outline" disabled={busy} onClick={() => reject(device, app)}>{error ? t("main.close") : t("common.cancel")}</button>
+              <button className="outline" disabled={busy} onClick={() => cancel(device, app)}>{error ? t("main.close") : t("common.cancel")}</button>
             </div>
           ))}
           {drafts.map(({ device, app }) => (

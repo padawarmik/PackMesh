@@ -1216,6 +1216,7 @@ assert laptop_state()['system']['security'] == refused
 print('Security checks: group setting, device override, validation and local opt-out passed')
 # Application configs: an administrator fetches files from a device and publishes them for others.
 propose, drafts = device + '/configs/kitty', '/v1/admin/devices/laptop/configs'
+requests = '/v1/admin/devices/laptop/config-requests'
 kitty = {'kitty.conf': 'font_size 11', 'themes/dark.conf': 'background #000'}
 
 
@@ -1224,7 +1225,7 @@ def proposal(files, **extra):
 
 
 def ask(action='fetch', app='kitty', status=204):
-    api(f'{drafts}/{app}', admin, {'action': action}, status)
+    api(f'{requests}/{app}', admin, {'action': action}, status)
 
 
 send(installed('git'))
@@ -1254,14 +1255,25 @@ assert api(device + '/plan', key)['configs'] == {}, 'fetched files must not reac
 session = viewer_session
 api(drafts, admin, status=403)
 api(drafts + '/kitty', admin, status=403, method='DELETE')
+api(requests + '/kitty', admin, status=403, method='DELETE')
 session = admin_session
 # A failed request stays visible, but is not repeated on every sync.
 ask(app='nvim')
 send(installed('git'), config_requests={'nvim': 'cannot read'})
 assert laptop_state()['config_requests'] == {'nvim': {'action': 'fetch', 'error': 'cannot read'}}
 assert api(device + '/plan', key)['config_requests'] == {}
-for app in ('nvim', 'kitty'):
-    api(f'{drafts}/{app}', admin, status=204, method='DELETE')
+session = viewer_session
+assert laptop_state()['config_requests'] == {}, 'error texts are for administrators'
+session = admin_session
+# Closing a failed request keeps the files fetched earlier, and the other way round.
+ask()
+send(installed('git'), config_requests={'kitty': 'cannot read'})
+api(requests + '/kitty', admin, status=204, method='DELETE')
+assert laptop_state()['drafts'] == ['kitty'] and list(laptop_state()['config_requests']) == ['nvim']
+api(drafts + '/kitty', admin, status=204, method='DELETE')
+assert list(laptop_state()['config_requests']) == ['nvim']
+api(requests + '/nvim', admin, status=204, method='DELETE')
+assert {op['action'] for op in api(state, admin)['operations']} >= {'fetch config #kitty', 'fetch config #nvim'}
 assert laptop_state()['drafts'] == [] and laptop_state()['config_requests'] == {}
 ask()
 api(propose, key, proposal(kitty), 204)
@@ -1276,8 +1288,16 @@ publish_policy()
 assert laptop_state()['drafts'] == []
 assert api(device + '/plan', key)['configs'] == {'kitty': kitty}
 assert api(device + '/plan', key, platform='windows')['configs'] is None
+for app, action in (('kitty', 'replace'), ('nvim', 'fetch')):
+    ask(action, app)
+unassigned = policy['configs']['kitty'].pop('groups')
+publish_policy()
+assert list(laptop_state()['config_requests']) == ['nvim'], 'nothing to replace with any more'
+policy['configs']['kitty']['groups'] = unassigned
 policy['devices']['laptop']['mode'] = 'manual'
 publish_policy()
+assert laptop_state()['config_requests'] == {}, 'an old request must not run when Auto returns'
+api(propose, key, proposal(kitty), 409)
 ask(status=409)
 assert api(device + '/plan', key)['config_requests'] == {}
 policy['devices']['laptop']['mode'] = 'auto'

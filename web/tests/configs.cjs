@@ -31,7 +31,7 @@ const path = require("node:path");
         return route.fulfill({ json: { revision: 4 } });
       }
       if (url.pathname === "/v1/admin/devices/BEAST/configs") return route.fulfill({ json: { kitty: { files, skipped: ["local.conf: stays on this device"], at: Date.now() / 1000 - 120 } } });
-      if (request.method() === "POST" && url.pathname.includes("/configs/")) {
+      if (request.method() === "POST" && url.pathname.includes("/config-requests/")) {
         const [name, , app] = url.pathname.split("/").slice(-3);
         requested = [name, app, request.postDataJSON().action];
         fleet.devices.find(d => d.name === name).config_requests = { [app]: { action: requested[2] } };
@@ -39,7 +39,7 @@ const path = require("node:path");
       }
       if (request.method() === "DELETE") {
         rejected = url.pathname;
-        fleet.devices[0].drafts = [];
+        if (!rejected.includes("config-requests")) fleet.devices[0].drafts = [];
         for (const d of fleet.devices) d.config_requests = {};
         return route.fulfill({ status: 204 });
       }
@@ -55,7 +55,8 @@ const path = require("node:path");
     assert.deepEqual(await card.locator("dd").allInnerTexts(), ["Zgodna", "Zmieniona lokalnie", "Wymaga agenta 0.26.0", "Niedostępne w Windows"]);
     // Everything is done in the dashboard: fetch from a device and resolve a conflict.
     const fetch = page.locator(".config-fetch"), waiting = page.locator(".config-proposals");
-    assert.deepEqual(await fetch.locator("option").allInnerTexts(), ["BEAST", "hermes"]);
+    assert.deepEqual(await fetch.locator("option").allInnerTexts(), ["Wybierz urządzenie", "BEAST", "hermes"]);
+    await fetch.getByLabel("Urządzenie").selectOption("BEAST");
     await fetch.getByLabel("Katalog w ~/.config").fill("foot");
     await fetch.getByRole("button", { name: "Pobierz" }).click();
     await waiting.getByText("Pobieranie, czeka na urządzenie…").waitFor();
@@ -63,7 +64,10 @@ const path = require("node:path");
     fleet.devices[0].config_requests.foot.error = "cannot read ~/.config/foot";
     await page.getByRole("button", { name: "Odśwież" }).click();
     await waiting.getByText("Nie udało się: cannot read ~/.config/foot").waitFor();
-    fleet.devices[0].config_requests = {};
+    // Closing the error keeps the fetched files of the same device.
+    await waiting.getByRole("button", { name: "Zamknij" }).click();
+    await waiting.getByText("Nie udało się").waitFor({ state: "detached" });
+    assert.equal(rejected, "/v1/admin/devices/BEAST/config-requests/foot");
     await card.getByRole("button", { name: "Zastąp opublikowaną" }).click();
     await page.locator("dialog.confirm").getByRole("button", { name: "Zastąp opublikowaną" }).click();
     await waiting.getByText("Zastępowanie, czeka na urządzenie…").waitFor();

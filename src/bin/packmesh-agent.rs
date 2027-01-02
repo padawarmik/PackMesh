@@ -478,12 +478,13 @@ async fn sync(
     } else {
         Default::default()
     };
-    let configs = match &plan.configs {
+    let synced = match &plan.configs {
         Some(list) if !list.is_empty() => Some(
             // Packages and the report do not depend on configs.
             configs::sync(dir, list, write, &mut run.problems).unwrap_or_else(|e| {
                 run.problems.push(format!("Configs were not synced: {e}"));
-                list.keys().map(|app| (app.clone(), "failed")).collect()
+                let failed = list.keys().map(|app| (app.clone(), "failed")).collect();
+                (failed, Default::default())
             }),
         ),
         _ => None,
@@ -523,7 +524,7 @@ async fn sync(
     {
         report["maintenance"] = json!(window);
     }
-    if let Some(configs) = configs {
+    if let Some((configs, _)) = &synced {
         report["configs"] = json!(configs);
     }
     if !handled.is_empty() {
@@ -620,6 +621,11 @@ async fn sync(
         return Err(format!("report failed: {status}").into());
     }
     run.reported = true;
+    if let Some((_, seen)) = synced
+        && let Err(e) = configs::remember(dir, seen)
+    {
+        eprintln!("cannot save reported conflicts: {e}");
+    }
     result
 }
 

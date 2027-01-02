@@ -456,6 +456,10 @@ async fn call(
                 ] {
                     fleet.remove(key);
                 }
+                let devices = fleet.get_mut("devices").and_then(Value::as_array_mut);
+                for device in devices.into_iter().flatten() {
+                    device["config_requests"] = json!({});
+                }
             }
             hide_files(&mut fleet["profiles"]);
             Json(fleet)

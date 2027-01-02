@@ -391,7 +391,7 @@ first assigned, or was changed later, no file of that application is written and
 dashboard shows **Changed locally**. Then choose one:
 
 - **Fetch the local version** to review and publish it,
-- **Replace with published** to give up the contents found by the last sync. If they
+- **Replace with published** to give up the contents of the last reported conflict. If they
   changed since, it stays a conflict.
 
 Replaced files are kept in `~/.config/packmesh/backups`. Removing a file or a config in

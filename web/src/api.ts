@@ -93,7 +93,9 @@ export function api(onUnauthorized?: () => void) {
     problems: (name: string) => request<Problem[]>(`/v1/admin/devices/${encodeURIComponent(name)}/problems`),
     configDrafts: (name: string) => request<Record<string, ConfigDraft>>(`/v1/admin/devices/${encodeURIComponent(name)}/configs`),
     requestConfig: (name: string, app: string, action: ConfigAction) =>
-      request<void>(`/v1/admin/devices/${encodeURIComponent(name)}/configs/${encodeURIComponent(app)}`, "POST", { action }),
+      request<void>(`/v1/admin/devices/${encodeURIComponent(name)}/config-requests/${encodeURIComponent(app)}`, "POST", { action }),
+    cancelConfigRequest: (name: string, app: string) =>
+      request<void>(`/v1/admin/devices/${encodeURIComponent(name)}/config-requests/${encodeURIComponent(app)}`, "DELETE"),
     rejectConfig: (name: string, app: string) =>
       request<void>(`/v1/admin/devices/${encodeURIComponent(name)}/configs/${encodeURIComponent(app)}`, "DELETE"),
     remove: (device: string, { name, source, version }: import("./inventory").Installed) => request<number>(`/v1/admin/devices/${encodeURIComponent(device)}/remove`, "POST", { name, source, version }),

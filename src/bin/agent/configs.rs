@@ -10,7 +10,8 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, io::Write as _, os::unix::fs::MetadataExt};
 
 /// Hash of each file as last synced, by `APP/PATH`. A file with another hash was changed
-/// here. `!APP/PATH` is the changed content of the last conflict, which an administrator can give up.
+/// here. `!APP/PATH` is the changed content of the last reported conflict, which an
+/// administrator can give up.
 const STATE: &str = "configs.json";
 type State = BTreeMap<String, String>;
 
@@ -69,7 +70,7 @@ fn back_up(own: &Dir, key: &str, text: &str) -> Result<()> {
 
 fn sync_app(
     own: &Dir,
-    state: &mut State,
+    (state, seen): (&mut State, &mut State),
     app: &str,
     files: &ConfigFiles,
     write: Write,
@@ -77,8 +78,6 @@ fn sync_app(
 ) -> Result<&'static str> {
     check_config(app, files)?;
     let root = own.child("..", false)?;
-    let seen = format!("!{app}/");
-    state.retain(|key, _| !key.starts_with(&seen));
     let mut changes = Vec::new();
     let mut conflicts = Vec::new();
     for (path, text) in files {
@@ -94,7 +93,7 @@ fn sync_app(
         if let Some(local) = old.as_deref().map(hash)
             && state.get(&key) != Some(&local)
         {
-            state.insert(format!("!{key}"), local);
+            seen.insert(format!("!{key}"), local);
             conflicts.push(path.as_str());
         }
         changes.push((key, text, old));
@@ -132,7 +131,7 @@ fn sync_app(
             mode = fs::symlink_metadata(dir.path().join(name))?.mode() & 0o755;
         }
         dir.replace_with_mode(name, text.as_bytes(), mode)?;
-        state.remove(&format!("!{key}"));
+        seen.remove(&format!("!{key}"));
         state.insert(key, hash(text));
     }
     if skipped {
@@ -141,18 +140,20 @@ fn sync_app(
     Ok("ok")
 }
 
-/// Returns the state of each config for the report. One failure does not stop the others.
+/// Returns the state of each config for the report, and the conflicts to `remember` once the
+/// server has it. One failure does not stop the others.
 pub fn sync(
     own: &Dir,
     configs: &BTreeMap<String, ConfigFiles>,
     write: Write,
     problems: &mut Vec<String>,
-) -> Result<BTreeMap<String, &'static str>> {
+) -> Result<(BTreeMap<String, &'static str>, State)> {
     let saved = own.mapping(STATE)?;
     let mut state = saved.clone();
+    let mut seen = State::new();
     let mut report = BTreeMap::new();
     for (app, files) in configs {
-        let result = sync_app(own, &mut state, app, files, write, problems);
+        let result = sync_app(own, (&mut state, &mut seen), app, files, write, problems);
         let status = result.unwrap_or_else(|e| {
             problems.push(format!("Config {app} was not synced: {e}"));
             "failed"
@@ -163,7 +164,25 @@ pub fn sync(
     if state != saved {
         own.replace(STATE, &serde_json::to_vec(&state)?)?;
     }
-    Ok(report)
+    Ok((report, seen))
+}
+
+/// An administrator can give up only what a report has shown.
+pub fn remember(own: &Dir, seen: State) -> Result<()> {
+    let saved = own.mapping(STATE)?;
+    let mut state = saved.clone();
+    state.retain(|key, _| !key.starts_with('!'));
+    state.extend(seen);
+    if state != saved {
+        own.replace(STATE, &serde_json::to_vec(&state)?)?;
+    }
+    Ok(())
+}
+
+/// Stop reading a directory that is too large to be a config.
+const MAX_SKIPPED: usize = 1000;
+fn too_many(files: &ConfigFiles, skipped: &[String]) -> bool {
+    files.len() > 64 || skipped.len() > MAX_SKIPPED
 }
 
 /// Files that cannot be shared are listed in `skipped` with the reason.
@@ -176,6 +195,9 @@ fn collect(
     let mut entries = fs::read_dir(dir.path())?.collect::<std::io::Result<Vec<_>>>()?;
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
+        if too_many(files, skipped) {
+            break;
+        }
         let name = entry.file_name();
         let path = format!("{prefix}{}", name.to_string_lossy());
         let result = match name.to_str() {
@@ -204,6 +226,17 @@ async fn propose(client: &Client, endpoint: &str, token: &str, own: &Dir, app: &
     let dir = (own.child("..", false)?.child(app, false))
         .map_err(|e| format!("cannot read ~/.config/{app}: {e}"))?;
     collect(&dir, "", &mut files, &mut skipped)?;
+    if too_many(&files, &skipped) {
+        return Err(format!("~/.config/{app} has too many files").into());
+    }
+    if files.is_empty() {
+        skipped.truncate(3);
+        return Err(format!(
+            "no files to share in ~/.config/{app}. {}",
+            skipped.join("; ")
+        )
+        .into());
+    }
     check_config(app, &files)?;
     let status = client
         .post(format!("{endpoint}/configs/{app}"))
@@ -218,7 +251,7 @@ async fn propose(client: &Client, endpoint: &str, token: &str, own: &Dir, app: &
     Ok(())
 }
 
-/// Give up the local changes, but only those the last sync saw: later ones are a conflict again.
+/// Give up the local changes, but only those in the last accepted report: later ones are a conflict again.
 fn accept(own: &Dir, app: &str) -> Result<()> {
     let seen = format!("!{app}/");
     let (given_up, mut state): (State, State) =
