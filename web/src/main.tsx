@@ -38,7 +38,7 @@ import {
   X,
 } from "lucide-react";
 import { Inspector } from "./Inspector";
-import { ago, Attention, Comparison, Reports, DeviceMeta, DeviceSummary, needsAttention, status } from "./Devices";
+import { ago, Comparison, Reports, DeviceMeta, DeviceSummary, needsAttention, status } from "./Devices";
 import { Groups } from "./Groups";
 import type { ConfigPanel } from "./Configs";
 import { CopyCommand } from "./CopyCommand";
@@ -994,9 +994,6 @@ function Dashboard({
               )}
             </select>
           </div>
-        )}
-        {page === "overview" && filter === "All" && !search && (
-          <Attention fleet={fleet} showAll={() => setFilter("attention")} />
         )}
         {page === "overview" && (
           !devices.length ? <section className="box empty">{t("common.noDevices")}</section>

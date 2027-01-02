@@ -67,7 +67,8 @@ export function ago(seconds: number) {
 /** On a phone the details are below the device list, and next to a long list they may end up above the screen. */
 export function reveal(details: HTMLElement | null) {
   const top = details?.getBoundingClientRect().top ?? 0;
-  if (top < 0 || top > window.innerHeight * 0.6) details?.scrollIntoView();
+  const header = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop);
+  if (top < header || top > window.innerHeight * 0.6) details?.scrollIntoView();
 }
 export function DeviceIcon({ device }: { device: Device }) {
   const Icon =
@@ -242,65 +243,21 @@ export function riskLabel(d: Device, count: number) {
     ? t("devices.securityPatchesCount", { count })
     : t("devices.vulnerablePackagesCount", { count });
 }
-type Issue = { text: string; tone: string; href: string };
 /** What needs action besides the package state, most serious first. */
 function otherIssues(d: Device, revision: number) {
-  const id = encodeURIComponent(d.name);
-  const found: Issue[] = [];
+  const found: { text: string; tone: string }[] = [];
   const risk = risks(d);
-  if (risk) found.push({ text: riskLabel(d, risk), tone: "danger", href: `#security/${id}` });
+  if (risk) found.push({ text: riskLabel(d, risk), tone: "danger" });
   const agent = agentStatus(d, revision);
-  const href = `#device/${id}`;
   if (agent.tone !== "mint") {
     const offline = d.paired && d.connection === "offline";
-    found.push({ text: offline ? `${agent.label} · ${relative(d)}` : agent.label, tone: agent.tone,
-      href: !offline && d.system?.security?.status === "disabled" ? `${href}/settings` : href });
+    found.push({ text: offline ? `${agent.label} · ${relative(d)}` : agent.label, tone: agent.tone });
   }
-  if (d.problems)
-    found.push({ text: t("devices.agentProblems", { count: d.problems }), tone: "amber", href: `${href}/problems` });
-  return found;
-}
-/** What needs action on a device, most serious first, with a link to where it is handled. */
-export function issues(d: Device, revision: number) {
-  const href = `#device/${encodeURIComponent(d.name)}`;
-  const found = otherIssues(d, revision);
-  if (fresh(d, revision) && d.missing.length)
-    found.push({ text: t("devices.missingPackagesCount", { count: d.missing.length }), tone: "amber", href });
-  else if (agentStatus(d, revision).tone === "mint" && tone(d, revision) !== "mint")
-    found.push({ text: status(d, revision), tone: "muted", href });
+  if (d.problems) found.push({ text: t("devices.agentProblems", { count: d.problems }), tone: "amber" });
   return found;
 }
 export function needsAttention(d: Device, revision: number) {
-  return issues(d, revision).length > 0;
-}
-export function Attention({ fleet, showAll }: { fleet: Fleet; showAll: () => void }) {
-  const limit = 3;
-  const rank = ["danger", "amber", "muted"];
-  const list = fleet.devices
-    .map(d => ({ name: d.name, found: issues(d, fleet.revision) }))
-    .filter(d => d.found.length)
-    .sort((a, b) => rank.indexOf(a.found[0].tone) - rank.indexOf(b.found[0].tone));
-  if (!list.length) return null;
-  return (
-    <section className="box attention">
-      <div className="boxhead">
-        <h2>{t("devices.needsAction")}</h2>
-        {list.length > limit && (
-          <button className="link" onClick={showAll}>{t("devices.showAll")} ({list.length})</button>
-        )}
-      </div>
-      <ul>
-        {list.slice(0, limit).map(({ name, found }) => (
-          <li key={name}>
-            <strong>{name}</strong>
-            <span>
-              {found.map(issue => <a key={issue.text} className={`pill ${issue.tone}`} href={issue.href}>{issue.text}</a>)}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
+  return otherIssues(d, revision).length > 0 || tone(d, revision) !== "mint";
 }
 export function DeviceMeta({ device: d }: { device: Device }) {
   return (
