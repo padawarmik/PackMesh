@@ -474,14 +474,43 @@ async fn sync(
     };
     // An administrator can already run code in this mode, but must not read files in the others.
     let handled = if write == configs::Write::Always {
-        configs::requests(client, endpoint, token, dir, &plan.config_requests).await
+        configs::requests(
+            client,
+            endpoint,
+            token,
+            dir,
+            &plan.config_requests,
+            (plan.revision, plan.configs.as_ref()),
+        )
+        .await
     } else {
         Default::default()
     };
+    if write == configs::Write::Always
+        && let Some(list) = &mut plan.configs
+    {
+        configs::publish(
+            client,
+            endpoint,
+            token,
+            dir,
+            &plan.config_sources,
+            (&mut plan.revision, list),
+            &mut run.problems,
+        )
+        .await;
+    }
     let synced = match &plan.configs {
         Some(list) if !list.is_empty() => Some(
             // Packages and the report do not depend on configs.
-            configs::sync(dir, list, write, &mut run.problems).unwrap_or_else(|e| {
+            configs::sync(
+                dir,
+                list,
+                write,
+                (plan.revision, &plan.config_sources),
+                &mut run.problems,
+            )
+            .unwrap_or_else(|e| {
                 run.problems.push(format!("Configs were not synced: {e}"));
                 let failed = list.keys().map(|app| (app.clone(), "failed")).collect();
                 (failed, Default::default())
@@ -621,10 +650,15 @@ async fn sync(
         return Err(format!("report failed: {status}").into());
     }
     run.reported = true;
-    if let Some((_, seen)) = synced
-        && let Err(e) = configs::remember(dir, seen)
-    {
-        eprintln!("cannot save reported conflicts: {e}");
+    // Only in Auto can the dashboard resolve a conflict.
+    let seen = match synced {
+        Some((_, seen)) if plan.mode == Mode::Auto => seen,
+        _ => Default::default(),
+    };
+    match configs::remember(dir, seen) {
+        Ok(new) if !new.is_empty() => cli::notify_conflict(&new),
+        Ok(_) => {}
+        Err(e) => eprintln!("cannot save reported conflicts: {e}"),
     }
     result
 }
@@ -772,6 +806,8 @@ struct Plan {
     files: std::collections::BTreeMap<String, String>,
     /// Absent before server 0.26.0.
     configs: Option<std::collections::BTreeMap<String, packmesh::ConfigFiles>>,
+    #[serde(default)]
+    config_sources: std::collections::BTreeSet<String>,
     #[serde(default)]
     config_requests: std::collections::BTreeMap<String, String>,
 }

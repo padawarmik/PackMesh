@@ -120,6 +120,16 @@ async fn current(conn: &mut PgConnection) -> Api<(i64, Value)> {
 }
 
 pub async fn publish(pool: &PgPool, expected: Option<i64>, actor: &str, value: Value) -> Api<i64> {
+    publish_from(pool, expected, actor, value, None).await
+}
+
+async fn publish_from(
+    pool: &PgPool,
+    expected: Option<i64>,
+    actor: &str,
+    value: Value,
+    merge: Option<configs::Merge<'_>>,
+) -> Api<i64> {
     let text = value.to_string();
     if text.len() > 1024 * 1024 {
         return Err(Status::PAYLOAD_TOO_LARGE);
@@ -152,6 +162,9 @@ pub async fn publish(pool: &PgPool, expected: Option<i64>, actor: &str, value: V
         && current(&mut tx).await?.0 != revision
     {
         return Err(Status::CONFLICT);
+    }
+    if let Some(merge) = merge {
+        merge.drafts(&mut tx).await?;
     }
     configs::published(&mut tx, &text, &profiles).await?;
     let revision = sqlx::query_scalar(
@@ -410,13 +423,18 @@ async fn plan(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) ->
     let linux = platform != Platform::Windows;
     let auto_update = updates::offer(&f.pool, &name, &bearer(&h)?).await?;
     let configs = linux.then(|| profiles.configs(&name));
+    let config_sources = if linux {
+        profiles.config_sources(&name)
+    } else {
+        Vec::new()
+    };
     let config_requests = if linux && profiles.mode(&name) == Some(Mode::Auto) {
         configs::requests(&f.pool, &name).await?
     } else {
         json!({})
     };
     Ok(Json(
-        json!({"platform":platform,"protocol":1,"security_reports":true,"server_version":updates::TARGET,"auto_update":auto_update,"security_checks":profiles.security_checks(&name),"package_sources":platform.is_apt(),"revision":revision,"operations":true,"removals":true,"rollouts":linux,"central_rollouts":linux,"upgrades":!linux,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":linux && profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name),"configs":configs,"config_requests":config_requests}),
+        json!({"platform":platform,"protocol":1,"security_reports":true,"server_version":updates::TARGET,"auto_update":auto_update,"security_checks":profiles.security_checks(&name),"package_sources":platform.is_apt(),"revision":revision,"operations":true,"removals":true,"rollouts":linux,"central_rollouts":linux,"upgrades":!linux,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":linux && profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name),"configs":configs,"config_sources":config_sources,"config_requests":config_requests}),
     ))
 }
 async fn packages_for_device(
@@ -1003,6 +1021,10 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .route("/v1/devices/{name}/rollouts/{id}", post(rollouts::finish))
         .route("/v1/devices/{name}/plan", get(plan))
         .route("/v1/devices/{name}/configs/{app}", post(configs::propose))
+        .route(
+            "/v1/devices/{name}/configs/{app}/publish",
+            post(configs::publish_changes),
+        )
         .route(
             "/v1/devices/{name}/report",
             post(report).layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)),

@@ -118,6 +118,21 @@ const path = require("node:path");
     await dialog.waitFor({ state: "detached" });
     assert.deepEqual(published.profiles.configs.nvim, { files: { "init.vim": "set number" }, groups: [], devices: ["hermes"] });
 
+    // Automatic publishing is off until an administrator turns it on.
+    await card.filter({ hasText: "nvim" }).getByRole("button", { name: "Edytuj" }).click();
+    const automatic = dialog.getByLabel("Publikuj zmiany ze wszystkich przypisanych urządzeń");
+    assert.equal(await automatic.isChecked(), false);
+    await automatic.check();
+    await dialog.getByText(/Kto przejmie jedno z nich/).waitFor();
+    assert.match(await dialog.locator(".change-summary").innerText(), /hermes · automatyczne publikowanie konfiguracji: nvim/);
+    await automatic.scrollIntoViewIfNeeded();
+    await shot("automatic");
+    await dialog.getByRole("button", { name: "Opublikuj" }).click();
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(published.profiles.configs.nvim.auto_publish, true);
+    assert.ok(!("auto_publish" in published.profiles.configs.kitty));
+    await card.getByText("Publikuje zmiany automatycznie").waitFor();
+
     fleet.admin = false;
     fleet.devices[0].drafts = ["kitty"];
     await page.reload();

@@ -1,4 +1,4 @@
-import { FileCog, Layers, MonitorSmartphone } from "lucide-react";
+import { FileCog, Layers, MonitorSmartphone, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import type { ConfigDraft } from "./api";
 import { ask } from "./Confirm";
@@ -129,6 +129,7 @@ export function Configs({ fleet, busy, edit, review, reject, request, cancel }: 
               <footer>
                 {!!config.groups?.length && <span><Layers /> {config.groups.join(", ")}</span>}
                 {!!config.devices?.length && <span><MonitorSmartphone /> {config.devices.join(", ")}</span>}
+                {config.auto_publish && <span><Upload /> {t("configs.autoPublished")}</span>}
                 {!assigned.length && <span>{t("groups.notAssignedToAnyDevice")}</span>}
               </footer>
               {!!assigned.length && <dl>{assigned.map(d =>
@@ -181,12 +182,13 @@ export function ConfigForm({ panel, profiles, reports, publish }: {
   const [files, setFiles] = useState(proposal?.files ?? published);
   const [groups, setGroups] = useState(saved?.groups ?? []);
   const [devices, setDevices] = useState(saved ? saved.devices ?? [] : proposal ? [proposal.device] : []);
+  const [automatic, setAutomatic] = useState(saved?.auto_publish ?? false);
   const [path, setPath] = useState("");
   const form = useRef<HTMLFormElement>(null);
   useUnsaved(form);
   const draft = () => {
     if (!panel.app && Object.hasOwn(profiles.configs ?? {}, app)) throw Error(t("profileForm.alreadyExists", { id: app }));
-    return setConfig(profiles, app, { files, groups, devices });
+    return setConfig(profiles, app, { files, groups, devices, ...(automatic && { auto_publish: true }) });
   };
   let preview: Profiles | undefined;
   try {
@@ -247,6 +249,14 @@ export function ConfigForm({ panel, profiles, reports, publish }: {
       <p>{t("configs.localConf")}</p>
       <Targets label={t("common.groups")} names={Object.keys(profiles.groups)} chosen={groups} change={setGroups} />
       <Targets label={t("main.devices")} names={Object.keys(profiles.devices)} chosen={devices} change={setDevices} />
+      <h3>{t("configs.autoPublishTitle")}</h3>
+      <div className="row choices">
+        <label>
+          <input type="checkbox" name="auto_publish" checked={automatic} onChange={e => setAutomatic(e.target.checked)} />
+          {t("configs.autoPublish")}
+        </label>
+      </div>
+      <p className={automatic ? "amber" : ""}>{automatic ? t("configs.autoPublishWarning") : t("configs.autoPublishHelp")}</p>
       <ChangeSummary title={t("profileForm.afterPublishing")} before={profiles} after={preview} reports={reports} />
       <div className="row actions">
         {saved && panel.app && (

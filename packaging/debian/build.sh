@@ -38,7 +38,7 @@ Priority: optional
 Maintainer: PackMesh maintainers <padawarmik@users.noreply.github.com>
 Homepage: https://github.com/padawarmik/PackMesh
 Depends: libc6 (>= 2.36), libgcc-s1, apt, bash, coreutils, ca-certificates, curl, gnupg, sudo, systemd, init-system-helpers, libpam-systemd
-Suggests: flatpak, libgl1, libegl1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libxcursor1, libxi6, xdg-utils
+Suggests: flatpak, libgl1, libegl1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libxcursor1, libxi6, xdg-utils, libnotify-bin
 Description: PackMesh Linux agent, desktop app, pairing wizard and per-user sync timer
 EOF
 dpkg-deb --root-owner-group --build "$root" "$out/"

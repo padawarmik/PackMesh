@@ -129,6 +129,8 @@ pub(super) async fn handled(
 
 #[derive(Deserialize)]
 pub(super) struct Proposal {
+    /// Absent before agent 0.27.0.
+    revision: Option<i64>,
     files: ConfigFiles,
     /// Files the agent left out, with the reason.
     #[serde(default)]
@@ -144,11 +146,18 @@ pub(super) async fn propose(
 ) -> Api<Status> {
     check_config(&app, &p.files).map_err(|_| INVALID)?;
     let skipped: Vec<_> = p.skipped.iter().take(50).map(|s| short(s)).collect();
+    let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
+    // Files read before a publication would bring back older contents. The agent tries again.
+    sqlx::query("SELECT pg_advisory_xact_lock_shared('profile_revisions'::regclass::bigint)")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| db(e))?;
     let result = sqlx::query(
         "UPDATE device_access SET config_drafts = config_drafts || jsonb_build_object($3::text,
             jsonb_build_object('files', $4::jsonb, 'skipped', $5::jsonb, 'at', extract(epoch FROM now())))
          WHERE name=$1 AND token_hash=$2 AND config_requests->$3->>'action'='fetch'
-         AND (SELECT count(*) FROM jsonb_object_keys(config_drafts - $3::text)) < $6",
+         AND (SELECT count(*) FROM jsonb_object_keys(config_drafts - $3::text)) < $6
+         AND coalesce($7 = (SELECT max(revision) FROM profile_revisions), true)",
     )
     .bind(&name)
     .bind(bearer(&h)?.as_slice())
@@ -156,9 +165,11 @@ pub(super) async fn propose(
     .bind(json!(p.files).to_string())
     .bind(json!(skipped).to_string())
     .bind(PER_DEVICE)
-    .execute(&f.pool)
+    .bind(p.revision)
+    .execute(&mut *tx)
     .await
     .map_err(|e| db(e))?;
+    tx.commit().await.map_err(|e| db(e))?;
     if result.rows_affected() == 0 {
         // Say nothing about the device to an unknown token.
         authorized(&f, &h, &name).await?;
@@ -166,6 +177,86 @@ pub(super) async fn propose(
     }
     f.changed();
     Ok(Status::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub(super) struct Changes {
+    revision: i64,
+    files: ConfigFiles,
+}
+
+/// Publish local changes of a device, if its config allows that. Only files that an
+/// administrator has already published: a new one can hold a secret.
+pub(super) async fn publish_changes(
+    State(f): State<Fleet>,
+    h: HeaderMap,
+    Path((name, app)): Path<(String, String)>,
+    Json(change): Json<Changes>,
+) -> Api<Json<i64>> {
+    let (revision, profiles, _) = authorized(&f, &h, &name).await?;
+    check_config(&app, &change.files).map_err(|_| INVALID)?;
+    if change.revision != revision || !profiles.config_sources(&name).contains(&app.as_str()) {
+        return Err(Status::CONFLICT);
+    }
+    let published = profiles.config(&app).ok_or(Status::CONFLICT)?;
+    if !change.files.keys().all(|path| published.contains_key(path)) {
+        return Err(INVALID);
+    }
+    // A new revision cancels waiting uninstalls, so a saved file must not cause one.
+    let removing: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM operations WHERE finished_at IS NULL AND removal IS NOT NULL)",
+    )
+    .fetch_one(&f.pool)
+    .await
+    .map_err(|e| db(e))?;
+    if removing {
+        return Err(Status::LOCKED);
+    }
+    let Json(mut value) = super::revision(State(f.clone()), Path(revision)).await?;
+    for (path, text) in &change.files {
+        value["configs"][&app]["files"][path] = json!(text);
+    }
+    let actor = format!("agent {name}");
+    let merge = Merge {
+        name: &name,
+        app: &app,
+        old: json!(published).to_string(),
+        new: json!(change.files).to_string(),
+    };
+    // Refused if anything was published since, including another mode.
+    let revision = publish_from(&f.pool, Some(revision), &actor, value, Some(merge)).await?;
+    f.changed();
+    Ok(Json(revision))
+}
+
+/// Files that a device publishes, and the published ones before.
+pub(super) struct Merge<'a> {
+    name: &'a str,
+    app: &'a str,
+    old: String,
+    new: String,
+}
+
+impl Merge<'_> {
+    /// Files waiting for review must not bring back older contents. Keep real changes of other
+    /// devices. Call in the transaction that publishes.
+    pub(super) async fn drafts(&self, conn: &mut PgConnection) -> Api<()> {
+        sqlx::query(
+            "UPDATE device_access SET config_drafts = jsonb_set(config_drafts, ARRAY[$2::text,'files'],
+                (config_drafts->$2->'files') || (SELECT coalesce(jsonb_object_agg(path, text), '{}')
+                    FROM jsonb_each($3::jsonb) c(path, text)
+                    WHERE name=$1 OR config_drafts->$2->'files'->path = $4::jsonb->path))
+             WHERE config_drafts ? $2",
+        )
+        .bind(self.name)
+        .bind(self.app)
+        .bind(&self.new)
+        .bind(&self.old)
+        .execute(conn)
+        .await
+        .map_err(|e| db(e))?;
+        Ok(())
+    }
 }
 
 /// Unpublished files can hold anything a device sent, so viewers do not get them.

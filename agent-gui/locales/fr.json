@@ -9,6 +9,8 @@
   "checkThePackmeshpollTaskHistory": "Consultez l’historique de la tâche PackMeshPoll et celui du tableau de bord.",
   "checkTheServiceLog": "Consultez le journal du service :",
   "checking": "Vérification…",
+  "chooseTheVersionToKeep": "Cet appareil a des réglages différents de ceux publiés dans le panneau. Ouvrez le panneau et choisissez la version à garder.",
+  "configConflict": "Conflit de configuration",
   "copyCommand": "Copier la commande",
   "dashboard": "Tableau de bord",
   "daysAgo": "il y a {n} j",

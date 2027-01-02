@@ -63,6 +63,9 @@ export function draftChanges(before: Profiles, after: Profiles, reports: Device[
       const [had, has] = [before, after].map(p => Object.fromEntries(assignedConfigs(p, name).map(([app, c]) => [app, c.files])));
       const configs = [...new Set([...Object.keys(had), ...Object.keys(has)])].filter(app => !same(had[app], has[app]));
       if (configs.length) notes.push(`${t("draft.configs")}: ${configs.join(", ")}`);
+      const [fed, feeds] = [before, after].map(p => p.devices[name].mode === "auto"
+        ? assignedConfigs(p, name).filter(([, c]) => c.auto_publish).map(([app]) => app) : []);
+      if (!same(fed, feeds)) notes.push(`${t("draft.configSource")}: ${feeds.join(", ") || "–"}`);
       if (!same(old.local_files, next.local_files)) notes.push(t("draft.localFileList"));
     }
     const missing = new Set((report?.missing ?? []).map(packageKey));

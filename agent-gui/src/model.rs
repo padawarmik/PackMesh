@@ -21,6 +21,8 @@ pub struct Status {
     pub missing_tools: Vec<String>,
     pub last_run_ok: Option<bool>,
     pub last_run: Option<u64>,
+    /// Applications whose config differs from the published one.
+    pub config_conflicts: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -39,7 +41,7 @@ pub enum Fix {
 
 pub struct Issue {
     pub tone: Tone,
-    pub title: &'static str,
+    pub title: String,
     pub detail: &'static str,
     /// A command the user reviews and runs in a terminal.
     pub command: Option<String>,
@@ -48,10 +50,10 @@ pub struct Issue {
 
 pub fn issues(s: &Status) -> Vec<Issue> {
     let mut list = Vec::new();
-    let mut add = |tone, title, detail, command, fix| {
+    let mut add = |tone, title: &str, detail, command, fix| {
         list.push(Issue {
             tone,
-            title,
+            title: title.into(),
             detail,
             command,
             fix,
@@ -99,6 +101,15 @@ pub fn issues(s: &Status) -> Vec<Issue> {
             },
             None,
             s.configurable.then_some(Fix::Set("timer")),
+        );
+    }
+    if !s.config_conflicts.is_empty() {
+        add(
+            Tone::Error,
+            &conflict(s),
+            t("chooseTheVersionToKeep"),
+            None,
+            None,
         );
     }
     // A broken connection already explains a failed run.
@@ -150,6 +161,10 @@ pub fn issues(s: &Status) -> Vec<Issue> {
     list
 }
 
+pub fn conflict(s: &Status) -> String {
+    format!("{}: {}", t("configConflict"), s.config_conflicts.join(", "))
+}
+
 pub fn tone(status: Option<&Status>) -> Tone {
     status.map_or(Tone::Unknown, |s| {
         issues(s).iter().map(|i| i.tone).max().unwrap_or(Tone::Ok)
@@ -165,10 +180,16 @@ pub fn summary(tone: Tone) -> &'static str {
     }
 }
 
-/// Dashboard page of this device.
+/// Dashboard page of this device, or the one that resolves its conflict.
 pub fn dashboard(s: &Status) -> Option<String> {
     let web = s.server.starts_with("https://") || s.server.starts_with("http://");
-    (web && !s.device.is_empty()).then(|| format!("{}/#device/{}", s.server, s.device))
+    (web && !s.device.is_empty()).then(|| {
+        if s.config_conflicts.is_empty() {
+            format!("{}/#device/{}", s.server, s.device)
+        } else {
+            format!("{}/#configs", s.server)
+        }
+    })
 }
 
 pub fn ago(now: u64, then: u64) -> String {
@@ -259,6 +280,18 @@ mod tests {
             issues(&s)
                 .iter()
                 .all(|i| i.fix.is_none() && i.command.is_none())
+        );
+    }
+
+    #[test]
+    fn a_config_conflict_needs_attention_and_opens_its_page() {
+        let mut s = healthy("arch");
+        s.config_conflicts = vec!["kitty".into(), "nvim".into()];
+        assert_eq!(tone(Some(&s)), Tone::Error);
+        assert!(issues(&s)[0].title.ends_with("kitty, nvim"));
+        assert_eq!(
+            dashboard(&s).as_deref(),
+            Some("https://mesh.example.org/#configs")
         );
     }
 

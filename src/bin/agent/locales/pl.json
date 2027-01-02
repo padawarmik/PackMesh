@@ -12,6 +12,8 @@
   "confirmSystemReport": "Zmienić raport systemu? Bez niego kontrola aktualizacji nie działa. Lista pakietów jest zawsze wysyłana.",
   "confirmTimerOff": "Wyłączyć timer? Trwająca operacja nie zostanie przerwana.",
   "confirmTimerOn": "Włączyć automatyczne raportowanie i działania zgodne z profilem?",
+  "conflictBody": "To urządzenie ma własną, inną wersję: {apps}. Wybierz w panelu, na stronie Konfiguracje, którą wersję zostawić.",
+  "conflictTitle": "PackMesh: konflikt konfiguracji",
   "fileChanged": "Plik zmienił się w trakcie sesji. Uruchom panel ponownie.",
   "invalidAddress": "Nieprawidłowy adres serwera.",
   "invalidDevice": "Nieprawidłowy identyfikator.",

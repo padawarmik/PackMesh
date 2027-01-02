@@ -30,7 +30,7 @@ export const dayLabels = {
 };
 export type GroupWindow = { timezone: string; days: string[]; start: string; end: string };
 /** Files of ~/.config/APP by relative path, for its groups and devices. */
-export type AppConfig = { files: Record<string, string>; groups?: string[]; devices?: string[] };
+export type AppConfig = { files: Record<string, string>; groups?: string[]; devices?: string[]; auto_publish?: boolean };
 export type ConfigAction = "fetch" | "replace";
 export type Profiles = {
   configs?: Record<string, AppConfig>;
@@ -291,7 +291,8 @@ function validConfig(app: string, config: unknown, groups: object, devices: obje
   const files = Object.entries(config.files);
   const targets = (value: unknown, known: object) =>
     value === undefined || (strings(value) && value.every(id => Object.hasOwn(known, id)));
-  return Object.keys(config).every(key => ["files", "groups", "devices"].includes(key)) &&
+  return Object.keys(config).every(key => ["files", "groups", "devices", "auto_publish"].includes(key)) &&
+    (config.auto_publish === undefined || typeof config.auto_publish === "boolean") &&
     targets(config.groups, groups) && targets(config.devices, devices) &&
     files.length > 0 && files.length <= 64 &&
     files.every(([path, text]) => typeof text === "string" && !text.includes("\0") && size(text) <= 65536 &&

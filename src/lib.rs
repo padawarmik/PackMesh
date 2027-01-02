@@ -103,6 +103,9 @@ struct AppConfig {
     groups: BTreeSet<String>,
     #[serde(default)]
     devices: BTreeSet<String>,
+    /// Assigned devices publish their local changes without review.
+    #[serde(default)]
+    auto_publish: bool,
 }
 
 pub const MAX_CONFIG_FILE: usize = 64 * 1024;
@@ -308,6 +311,16 @@ impl Profiles {
                     || groups.is_some_and(|groups| !groups.is_disjoint(&config.groups))
             })
             .map(|(app, config)| (app.as_str(), &config.files))
+            .collect()
+    }
+
+    /// Assigned configs that the device may publish. Only in Auto, like other access to files.
+    pub fn config_sources(&self, name: &str) -> Vec<&str> {
+        if self.mode(name) != Some(Mode::Auto) {
+            return Vec::new();
+        }
+        (self.configs(name).into_keys())
+            .filter(|app| self.configs[*app].auto_publish)
             .collect()
     }
 

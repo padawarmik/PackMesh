@@ -65,7 +65,7 @@ foreach ($expected in 0, 7) {
 Write-Host 'PASS check as the user'
 
 # The new MSI installs, but the version does not work: another number first, then no server.
-foreach ($case in @('v0.26.2', $false, 'does not start'), @('v0.26.1', $true, 'cannot fetch its plan')) {
+foreach ($case in @('v0.27.1', $false, 'does not start'), @('v0.27.0', $true, 'cannot fetch its plan')) {
     $version, $server, $reason = $case
     Stage $New $version
     Stage $Old 'v0.0.1' "$root\update\previous"
@@ -82,9 +82,9 @@ foreach ($case in @('v0.26.2', $false, 'does not start'), @('v0.26.1', $true, 'c
 }
 Write-Host 'PASS restore'
 
-Stage $New 'v0.26.1'
+Stage $New 'v0.27.0'
 Stage $Old 'v0.0.1' "$root\update\previous"
-Update-Release $root $pin 'v0.26.1'
+Update-Release $root $pin 'v0.27.0'
 Check-Running 'upgrade'
 Check (!(Test-Path "$root\previous")) 'The previous MSI was left behind after the upgrade'
 $after = Hashes
@@ -98,7 +98,7 @@ Write-Host 'PASS upgrade'
 $broken = Join-Path $env:RUNNER_TEMP 'broken.msi'
 Set-Content $broken 'not an installer'
 Stage $broken 'v9999.0.0'
-Stage $New 'v0.26.1' "$root\update\previous"
+Stage $New 'v0.27.0' "$root\update\previous"
 $rejected = $false
 try { Update-Release $root $pin 'v9999.0.0' } catch { $rejected = $true }
 Check $rejected 'Broken MSI accepted'

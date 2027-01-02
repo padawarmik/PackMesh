@@ -2,16 +2,21 @@
 use super::{
     Client, Result, StatusCode, approve,
     files::{Dir, checked_open, private_file},
-    valid_device,
+    response, valid_device,
 };
 use packmesh::{ConfigFiles, LOCAL_CONFIG, MAX_CONFIG_FILE, check_config};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fs, io::Write as _, os::unix::fs::MetadataExt};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::Write as _,
+    os::unix::fs::MetadataExt,
+};
 
 /// Hash of each file as last synced, by `APP/PATH`. A file with another hash was changed
 /// here. `!APP/PATH` is the changed content of the last reported conflict, which an
-/// administrator can give up.
+/// administrator can give up. `?APP/PATH` is a change sent for publishing without an answer.
 const STATE: &str = "configs.json";
 type State = BTreeMap<String, String>;
 
@@ -24,6 +29,10 @@ pub enum Write {
 
 fn hash(text: &str) -> String {
     format!("{:x}", Sha256::digest(text))
+}
+
+fn sent(text: &str, revision: i64) -> String {
+    format!("{}:{revision}", hash(text))
 }
 
 /// None if the file does not exist.
@@ -68,18 +77,50 @@ fn back_up(own: &Dir, key: &str, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// A change sent without an answer was published if the server has it now.
+fn settle(state: &mut State, app: &str, files: &ConfigFiles) {
+    for (path, text) in files {
+        let (key, hash) = (format!("{app}/{path}"), hash(text));
+        let marker = format!("?{key}");
+        if state
+            .get(&marker)
+            .is_some_and(|sent| sent.split(':').next() == Some(&hash))
+        {
+            state.remove(&marker);
+            state.insert(key, hash);
+        }
+    }
+}
+
+/// The published text is still the last synced one, so only this device changed the file. Not
+/// if the change was sent before and something was published since: it may have been restored.
+fn only_here(state: &State, key: &str, text: &str, local: &str, revision: i64) -> bool {
+    let unanswered = (state.get(&format!("?{key}")))
+        .and_then(|sent| sent.split_once(':'))
+        .is_some_and(|(old, at)| old == hash(local) && at != revision.to_string());
+    // An editor can leave a file empty for a moment.
+    !unanswered && !local.trim().is_empty() && state.get(key) == Some(&hash(text))
+}
+
+/// Changes that wait for publishing.
+const LATER: &str = "later";
+
 fn sync_app(
     own: &Dir,
     (state, seen): (&mut State, &mut State),
     app: &str,
     files: &ConfigFiles,
     write: Write,
+    // The revision of the plan if this device publishes its changes.
+    publishes: Option<i64>,
     problems: &mut Vec<String>,
 ) -> Result<&'static str> {
     check_config(app, files)?;
+    settle(state, app, files);
     let root = own.child("..", false)?;
     let mut changes = Vec::new();
     let mut conflicts = Vec::new();
+    let mut later = false;
     for (path, text) in files {
         let key = format!("{app}/{path}");
         let old = match locate(&root, &key, false)? {
@@ -87,14 +128,19 @@ fn sync_app(
             None => None,
         };
         if old.as_ref() == Some(text) {
+            state.remove(&format!("?{key}"));
             state.insert(key, hash(text));
             continue;
         }
-        if let Some(local) = old.as_deref().map(hash)
-            && state.get(&key) != Some(&local)
+        if let Some(local) = old.as_deref()
+            && state.get(&key) != Some(&hash(local))
         {
-            seen.insert(format!("!{key}"), local);
-            conflicts.push(path.as_str());
+            if publishes.is_some_and(|revision| only_here(state, &key, text, local, revision)) {
+                later = true;
+            } else {
+                seen.insert(format!("!{key}"), hash(local));
+                conflicts.push(path.as_str());
+            }
         }
         changes.push((key, text, old));
     }
@@ -102,8 +148,12 @@ fn sync_app(
         return Ok("ok");
     }
     let blocked = !conflicts.is_empty();
-    let unfinished = if blocked { "conflict" } else { "pending" };
-    if write == Write::Never {
+    let unfinished = match (blocked, later) {
+        (true, _) => "conflict",
+        (false, true) => LATER,
+        _ => "pending",
+    };
+    if write == Write::Never || (unfinished == LATER && write == Write::Always) {
         return Ok(unfinished);
     }
     // All or nothing: the files of one application can depend on each other.
@@ -132,6 +182,7 @@ fn sync_app(
         }
         dir.replace_with_mode(name, text.as_bytes(), mode)?;
         seen.remove(&format!("!{key}"));
+        state.remove(&format!("?{key}"));
         state.insert(key, hash(text));
     }
     if skipped {
@@ -140,12 +191,128 @@ fn sync_app(
     Ok("ok")
 }
 
+/// Files changed only here since the last sync. None if one was changed on both sides: an
+/// administrator has to decide.
+fn local_changes(
+    root: &Dir,
+    state: &State,
+    app: &str,
+    files: &ConfigFiles,
+    revision: i64,
+) -> Result<Option<ConfigFiles>> {
+    check_config(app, files)?;
+    let mut changes = ConfigFiles::new();
+    for (path, text) in files {
+        let key = format!("{app}/{path}");
+        let local = match locate(root, &key, false)? {
+            Some((dir, name)) => read(&dir, name)?,
+            None => None,
+        };
+        // Not here yet, or deleted: the sync writes it.
+        let Some(local) = local else { continue };
+        if local == *text {
+            continue;
+        }
+        if only_here(state, &key, text, &local, revision) {
+            changes.insert(path.clone(), local);
+        } else if state.get(&key) != Some(&hash(&local)) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(changes))
+}
+
+/// Publish local changes of configs that allow it, and continue the sync with the new revision.
+/// One failure does not stop the others.
+pub async fn publish(
+    client: &Client,
+    endpoint: &str,
+    token: &str,
+    own: &Dir,
+    sources: &BTreeSet<String>,
+    (revision, configs): (&mut i64, &mut BTreeMap<String, ConfigFiles>),
+    problems: &mut Vec<String>,
+) {
+    for app in sources {
+        let Some(files) = configs.get_mut(app) else {
+            continue;
+        };
+        match publish_app(client, endpoint, token, own, app, (revision, files)).await {
+            Ok(true) => {}
+            // A publication of the others would make the unanswered one look like a conflict.
+            Ok(false) => break,
+            Err(e) => problems.push(format!("Local changes of {app} were not published: {e}")),
+        }
+    }
+}
+
+/// False if this should be tried again later.
+async fn publish_app(
+    client: &Client,
+    endpoint: &str,
+    token: &str,
+    own: &Dir,
+    app: &str,
+    (revision, files): (&mut i64, &mut ConfigFiles),
+) -> Result<bool> {
+    let mut saved: State = own.mapping(STATE)?;
+    settle(&mut saved, app, files);
+    let changes = match local_changes(&own.child("..", false)?, &saved, app, files, *revision)? {
+        Some(changes) if !changes.is_empty() => changes,
+        _ => return Ok(true),
+    };
+    // The answer can get lost after the server has published.
+    let mut state = saved.clone();
+    for (path, text) in &changes {
+        state.insert(format!("?{app}/{path}"), sent(text, *revision));
+    }
+    own.replace(STATE, &serde_json::to_vec(&state)?)?;
+    let answer = client
+        .post(format!("{endpoint}/configs/{app}/publish"))
+        .header("X-PackMesh-Platform", super::platform()?.as_str())
+        .bearer_auth(token)
+        .json(&json!({"revision":*revision,"files":changes}))
+        .send()
+        .await;
+    let answer = match answer {
+        Ok(answer) if !answer.status().is_server_error() => answer,
+        _ => return Ok(false),
+    };
+    let status = answer.status();
+    if status.is_client_error() {
+        own.replace(STATE, &serde_json::to_vec(&saved)?)?;
+        // An uninstall is waiting, or another device was faster.
+        if matches!(status, StatusCode::LOCKED | StatusCode::CONFLICT) {
+            return Ok(false);
+        }
+    }
+    let old = format!(":{revision}");
+    *revision = response(answer).await?;
+    // The server was still at the old revision, so nothing else sent at it was published.
+    for (key, sent) in &mut state {
+        if key.starts_with('?')
+            && let Some(hash) = sent.strip_suffix(&old)
+        {
+            *sent = format!("{hash}:{revision}");
+        }
+    }
+    eprintln!("Config {app}: published local changes");
+    for (path, text) in changes {
+        state.remove(&format!("?{app}/{path}"));
+        state.insert(format!("{app}/{path}"), hash(&text));
+        files.insert(path, text);
+    }
+    own.replace(STATE, &serde_json::to_vec(&state)?)?;
+    Ok(true)
+}
+
 /// Returns the state of each config for the report, and the conflicts to `remember` once the
 /// server has it. One failure does not stop the others.
 pub fn sync(
     own: &Dir,
     configs: &BTreeMap<String, ConfigFiles>,
     write: Write,
+    (revision, sources): (i64, &BTreeSet<String>),
     problems: &mut Vec<String>,
 ) -> Result<(BTreeMap<String, &'static str>, State)> {
     let saved = own.mapping(STATE)?;
@@ -153,13 +320,21 @@ pub fn sync(
     let mut seen = State::new();
     let mut report = BTreeMap::new();
     for (app, files) in configs {
-        let result = sync_app(own, (&mut state, &mut seen), app, files, write, problems);
+        let publishes = sources.contains(app).then_some(revision);
+        let states = (&mut state, &mut seen);
+        let result = sync_app(own, states, app, files, write, publishes, problems);
         let status = result.unwrap_or_else(|e| {
             problems.push(format!("Config {app} was not synced: {e}"));
+            // A known conflict is still there.
+            let known = format!("!{app}/");
+            let known = saved.iter().filter(|(key, _)| key.starts_with(&known));
+            seen.extend(known.map(|(key, hash)| (key.clone(), hash.clone())));
             "failed"
         });
         eprintln!("Config {app}: {status}");
-        report.insert(app.clone(), status);
+        if status != LATER {
+            report.insert(app.clone(), status);
+        }
     }
     if state != saved {
         own.replace(STATE, &serde_json::to_vec(&state)?)?;
@@ -167,16 +342,32 @@ pub fn sync(
     Ok((report, seen))
 }
 
-/// An administrator can give up only what a report has shown.
-pub fn remember(own: &Dir, seen: State) -> Result<()> {
+/// Applications with a conflict that waits for an administrator.
+fn waiting(state: &State) -> BTreeSet<String> {
+    (state.keys())
+        .filter_map(|key| Some(key.strip_prefix('!')?.split_once('/')?.0.into()))
+        .collect()
+}
+
+pub fn conflicts(own: &Dir) -> Result<BTreeSet<String>> {
+    Ok(waiting(&own.mapping(STATE)?))
+}
+
+/// An administrator can give up only what a report has shown. Returns applications that had no
+/// conflict before.
+pub fn remember(own: &Dir, seen: State) -> Result<Vec<String>> {
     let saved = own.mapping(STATE)?;
+    let new = waiting(&seen)
+        .difference(&waiting(&saved))
+        .cloned()
+        .collect();
     let mut state = saved.clone();
     state.retain(|key, _| !key.starts_with('!'));
     state.extend(seen);
     if state != saved {
         own.replace(STATE, &serde_json::to_vec(&state)?)?;
     }
-    Ok(())
+    Ok(new)
 }
 
 /// Stop reading a directory that is too large to be a config.
@@ -221,7 +412,14 @@ fn collect(
 }
 
 /// Send the files of this device for review in the dashboard.
-async fn propose(client: &Client, endpoint: &str, token: &str, own: &Dir, app: &str) -> Result<()> {
+async fn propose(
+    client: &Client,
+    endpoint: &str,
+    token: &str,
+    own: &Dir,
+    app: &str,
+    (revision, published): (i64, Option<&ConfigFiles>),
+) -> Result<()> {
     let (mut files, mut skipped) = (ConfigFiles::new(), Vec::new());
     let dir = (own.child("..", false)?.child(app, false))
         .map_err(|e| format!("cannot read ~/.config/{app}: {e}"))?;
@@ -237,11 +435,20 @@ async fn propose(client: &Client, endpoint: &str, token: &str, own: &Dir, app: &
         )
         .into());
     }
+    // Only real changes: a conflict in another file can keep this one older than published.
+    let state: State = own.mapping(STATE)?;
+    for (path, text) in published.into_iter().flatten() {
+        if let Some(local) = files.get_mut(path)
+            && state.get(&format!("{app}/{path}")) == Some(&hash(local))
+        {
+            local.clone_from(text);
+        }
+    }
     check_config(app, &files)?;
     let status = client
         .post(format!("{endpoint}/configs/{app}"))
         .bearer_auth(token)
-        .json(&json!({"files":files,"skipped":skipped}))
+        .json(&json!({"revision":revision,"files":files,"skipped":skipped}))
         .send()
         .await?
         .status();
@@ -267,12 +474,16 @@ pub async fn requests(
     token: &str,
     own: &Dir,
     requests: &BTreeMap<String, String>,
+    (revision, published): (i64, Option<&BTreeMap<String, ConfigFiles>>),
 ) -> BTreeMap<String, String> {
     let mut report = BTreeMap::new();
     for (app, action) in requests {
         let result = match action.as_str() {
             _ if !valid_device(app) || app == "packmesh" => Err("invalid config name".into()),
-            "fetch" => propose(client, endpoint, token, own, app).await,
+            "fetch" => {
+                let published = published.and_then(|configs| configs.get(app));
+                propose(client, endpoint, token, own, app, (revision, published)).await
+            }
             "replace" => accept(own, app),
             _ => Err("not supported by this agent version".into()),
         };

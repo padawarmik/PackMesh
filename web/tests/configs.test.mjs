@@ -26,10 +26,17 @@ test("a changed config is listed for every device that gets it", () => {
   assert.deepEqual(devices.map(d => [d.name, d.notes]), [["a", ["konfiguracje: kitty"]], ["b", ["konfiguracje: kitty"]]]);
 });
 
+test("automatic publishing is listed for devices in automatic mode", () => {
+  const before = base(), next = base();
+  before.devices.b.mode = next.devices.b.mode = "auto";
+  next.configs.kitty.auto_publish = true;
+  assert.deepEqual(draftChanges(before, validate(next), []).devices.map(d => [d.name, d.notes]), [["b", ["automatyczne publikowanie konfiguracji: kitty"]]]);
+});
+
 test("unsafe or unknown config fields are refused", () => {
   const config = (app, change) => ({ ...base(), configs: { [app]: { files: { a: "x" }, ...change } } });
   validate(config("kitty", {}));
-  for (const [app, change] of [["packmesh", {}], ["../x", {}], ["kitty", { typo: 1 }], ["kitty", { groups: ["no"] }], ["kitty", { devices: ["no"] }],
+  for (const [app, change] of [["packmesh", {}], ["../x", {}], ["kitty", { typo: 1 }], ["kitty", { groups: ["no"] }], ["kitty", { devices: ["no"] }], ["kitty", { auto_publish: "yes" }],
     ...["../a", "/a", "a//b", "a\\b", "a\nb", "themes/local.conf"].map(path => ["kitty", { files: { [path]: "x" } }]),
     ["kitty", { files: { a: "x", "a/b": "x" } }], ["kitty", { files: {} }], ["kitty", { files: { a: "ż".repeat(40000) } }]])
     assert.throws(() => validate(config(app, change)), `${app} ${JSON.stringify(change).slice(0, 60)}`);

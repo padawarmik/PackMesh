@@ -1313,6 +1313,14 @@ with tempfile.TemporaryDirectory() as home:
     token_file.chmod(0o600)
     Path(home, 'pacman').write_text('#!/bin/sh\n[ "$1" = -Qmq ] || [ "$1" = -Qdq ] || echo git 1\n')
     Path(home, 'pacman').chmod(0o700)
+    Path(home, 'notify-send').write_text('#!/bin/sh\necho "$*" >> "$HOME/shown"\n')
+    Path(home, 'notify-send').chmod(0o700)
+
+    def shown():
+        path = Path(home, 'shown')
+        lines = path.read_text().splitlines() if path.exists() else []
+        path.unlink(missing_ok=True)
+        return lines
 
     def poll():
         subprocess.run([Path('target/debug/packmesh-agent').resolve(), 'poll', origin, 'laptop'], capture_output=True, timeout=60, env={
@@ -1324,10 +1332,161 @@ with tempfile.TemporaryDirectory() as home:
     poll()
     assert api(drafts, admin)['kitty']['files'] == {'kitty.conf': 'font_size 12'}
     assert laptop_state()['configs'] == {'kitty': 'conflict'} and not (app / 'themes').exists()
+    note, = shown()
+    assert 'config conflict' in note and 'kitty' in note
     ask('replace')
     poll()
     assert laptop_state()['configs'] == {'kitty': 'ok'} and laptop_state()['config_requests'] == {}
     assert (app / 'kitty.conf').read_text() == 'font_size 11' and (app / 'themes/dark.conf').exists()
+
+    # Local changes are published only if the config allows it.
+    def edit(text):
+        (app / 'kitty.conf').write_text(text)
+        api('/v1/admin/devices/laptop/sync', admin, method='POST')
+        poll()
+        current = api(state, admin)
+        return current['revision'], current['profiles']['configs']['kitty']['files'], laptop_state()['configs']['kitty']
+
+    def publish_changes(files, status, token=key, **extra):
+        body = {'revision': api(state, admin)['revision'], 'files': files} | extra
+        return api(propose + '/publish', token, body, status)
+
+    assert api(device + '/plan', key)['config_sources'] == []
+    publish_changes({'kitty.conf': 'x'}, 409)
+    before = api(state, admin)['revision']
+    assert edit('font_size 13') == (before, kitty, 'conflict'), 'off by default'
+    assert len(shown()) == 1
+    assert edit('font_size 13.5')[2] == 'conflict' and not shown(), 'one notification per conflict'
+    (app / 'kitty.conf').write_text('font_size 11')
+    policy['configs']['kitty']['auto_publish'] = True
+    before = publish_policy()
+    assert api(device + '/plan', key)['config_sources'] == ['kitty']
+    (app / 'new.conf').write_text('token')
+    published = kitty | {'kitty.conf': 'font_size 13'}
+    assert edit('font_size 13') == (before + 1, published, 'ok')
+    assert any(op['actor'] == 'agent laptop' and op['action'] == f'publish #{before + 1}' for op in api(state, admin)['operations'])
+    assert edit('font_size 13')[0] == before + 1, 'nothing new to publish'
+    assert edit('') == (before + 1, published, 'conflict'), 'an empty file is not published'
+    assert len(shown()) == 1
+    (app / 'kitty.conf').write_text('font_size 13')
+    for bad in ({}, {'new.conf': 'token'}, {'kitty.conf': 'x\0'}):
+        publish_changes(bad, 400)
+    publish_changes({'kitty.conf': 'x'}, 401, token='invalid')
+    publish_changes({'kitty.conf': 'x'}, 409, revision=before)
+    # Files waiting for review get the newer contents, so publishing them loses nothing.
+    ask()
+    poll()
+    assert api(drafts, admin)['kitty']['files'] == published | {'new.conf': 'token'}
+    published['kitty.conf'] = 'font_size 15'
+    assert edit('font_size 15') == (before + 2, published, 'ok')
+    assert api(drafts, admin)['kitty']['files'] == published | {'new.conf': 'token'}
+    api(drafts + '/kitty', admin, status=204, method='DELETE')
+    # A waiting uninstall is not cancelled by a saved file.
+    sql("INSERT INTO operations(device,actor,action,result,removal) VALUES('other','test','remove','queued','{}')")
+    (app / 'kitty.conf').write_text('font_size 16')
+    poll()
+    api('/v1/admin/devices/laptop/sync', admin, method='POST')
+    poll()
+    assert api(state, admin)['revision'] == before + 2 and laptop_state()['configs'] in (None, {})
+    assert not shown(), 'waiting for publishing is not a conflict'
+    sql("DELETE FROM operations WHERE device='other' AND action='remove'")
+    # A config that cannot be read does not stop the next one.
+    broken = app.parent / 'alacritty'
+    broken.mkdir(mode=0o700)
+    (broken / 'a.toml').symlink_to('/dev/null')
+    policy['configs']['kitty']['files'] = published
+    policy['configs']['alacritty'] = {'files': {'a.toml': 'a'}, 'groups': ['prod'], 'auto_publish': True}
+    before = publish_policy()
+    published = published | {'kitty.conf': 'font_size 17'}
+    assert edit('font_size 17') == (before + 1, published, 'ok')
+    assert laptop_state()['configs']['alacritty'] == 'failed'
+    del policy['configs']['alacritty']
+    # The answer to a publication got lost, and an administrator restored the older version.
+    saved = json.loads((own / 'configs.json').read_text())
+    digest = lambda text: hashlib.sha256(text.encode()).hexdigest()
+    saved |= {'kitty/kitty.conf': digest('font_size 15'), '?kitty/kitty.conf': f"{digest('font_size 17')}:{before}"}
+    (own / 'configs.json').write_text(json.dumps(saved))
+    before = publish_policy()
+    assert edit('font_size 17') == (before, policy['configs']['kitty']['files'], 'conflict'), 'the restore stays'
+    # Another device changed a different file: both changes stay.
+    (app / 'kitty.conf').write_text('font_size 15')
+    edit('font_size 15')
+    shown()
+    policy['configs']['kitty']['files'] = published = policy['configs']['kitty']['files'] | {'themes/dark.conf': 'background #111'}
+    before = publish_policy()
+    published = published | {'kitty.conf': 'font_size 18'}
+    assert edit('font_size 18') == (before + 1, published, 'ok') and not shown()
+    assert (app / 'themes/dark.conf').read_text() == 'background #111'
+    # Both changed the same file: the administrator decides.
+    policy['configs']['kitty']['files'] = kitty | {'kitty.conf': 'font_size 20'}
+    before = publish_policy()
+    assert edit('font_size 14') == (before, policy['configs']['kitty']['files'], 'conflict')
+    assert len(shown()) == 1
+    # Meanwhile another file was published. Keeping the local version must not roll it back.
+    policy['configs']['kitty']['files'] = policy['configs']['kitty']['files'] | {'themes/dark.conf': 'background #222'}
+    before = publish_policy()
+    assert edit('font_size 14')[2] == 'conflict' and not shown()
+    assert (app / 'themes/dark.conf').read_text() == 'background #111'
+    ask()
+    poll()
+    assert api(drafts, admin)['kitty']['files'] == {'kitty.conf': 'font_size 14', 'themes/dark.conf': 'background #222', 'new.conf': 'token'}
+    api(drafts + '/kitty', admin, status=204, method='DELETE')
+    # An unreadable file does not hide the known conflict.
+    (app / 'themes/dark.conf').chmod(0o666)
+    assert edit('font_size 14')[2] == 'failed'
+    (app / 'themes/dark.conf').chmod(0o600)
+    assert edit('font_size 14')[2] == 'conflict' and not shown(), 'the same conflict'
+    # The answer got lost, but the server has the change. A later edit is not a conflict.
+    saved = json.loads((own / 'configs.json').read_text())
+    saved['?kitty/kitty.conf'] = f"{digest('font_size 20')}:{before - 1}"
+    (own / 'configs.json').write_text(json.dumps(saved))
+    revision, files, status = edit('font_size 21')
+    assert (revision, files['kitty.conf'], status) == (before + 1, 'font_size 21', 'ok')
+    assert (app / 'themes/dark.conf').read_text() == 'background #222'
+
+    def sent(text, revision):
+        saved = json.loads((own / 'configs.json').read_text())
+        saved['?kitty/kitty.conf'] = f'{digest(text)}:{revision}'
+        (own / 'configs.json').write_text(json.dumps(saved))
+
+    # Files read before the last publication are refused.
+    ask()
+    api(propose, key, proposal(files, revision=revision - 1), 409)
+    api(propose, key, proposal(files, revision=revision), 204)
+    api(drafts + '/kitty', admin, status=204, method='DELETE')
+    api(requests + '/kitty', admin, status=204, method='DELETE')
+    # An unanswered change was restored and given up. When it is published again, it stays.
+    shown()
+    sent('font_size 30', revision - 1)
+    assert edit('font_size 30')[2] == 'conflict'
+    ask('replace')
+    poll()
+    assert (app / 'kitty.conf').read_text() == 'font_size 21'
+    policy['configs']['kitty']['files'] = files = files | {'kitty.conf': 'font_size 30'}
+    before = publish_policy()
+    assert edit('font_size 21') == (before, files, 'ok')
+    assert (app / 'kitty.conf').read_text() == 'font_size 30'
+    # Publishing one config does not turn an unanswered change of another into a conflict.
+    (broken / 'a.toml').unlink()
+    policy['configs']['alacritty'] = {'files': {'a.toml': 'a'}, 'groups': ['prod'], 'auto_publish': True}
+    before = publish_policy()
+    edit('font_size 30')
+    shown()
+    (broken / 'a.toml').write_text('b')
+    sent('font_size 31', before)
+    files = files | {'kitty.conf': 'font_size 31'}
+    assert edit('font_size 31') == (before + 2, files, 'ok') and not shown()
+    del policy['configs']['alacritty']
+    policy['configs']['kitty']['files'] = files
+    policy['devices']['laptop']['mode'] = 'manual'
+    publish_policy()
+    assert api(device + '/plan', key)['config_sources'] == []
+    publish_changes({'kitty.conf': 'x'}, 409)
+    policy['devices']['laptop']['mode'] = 'auto'
+    policy['configs']['kitty']['auto_publish'] = 'yes'
+    api(profiles, admin, {'revision': api(state, admin)['revision'], 'profiles': policy}, 400, 'PUT')
+    del policy['configs']['kitty']['auto_publish']
+    publish_policy()
 send(installed('git'), configs={'kitty': 'conflict'})
 assert laptop_state()['configs'] == {'kitty': 'conflict'}
 at_revision = {'revision': api(state, admin)['revision'], 'missing': []}

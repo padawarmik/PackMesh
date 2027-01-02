@@ -394,6 +394,23 @@ dashboard shows **Changed locally**. Then choose one:
 - **Replace with published** to give up the contents of the last reported conflict. If they
   changed since, it stays a conflict.
 
+**Automatic publishing (0.27.0+), off by default.** Turn it on in the form of a config.
+Then the next sync of any assigned device in Auto, at most about 15 minutes later,
+publishes changes saved in the published files, and the other devices in Auto write them.
+
+- Changes of different files on two devices are merged. If the same file changed in two
+  places, nothing is overwritten and an administrator chooses the version as above.
+- New files still have to be fetched and reviewed, because they can hold secrets.
+- Empty files are not published. During an uninstall on any device, publishing waits.
+- A new device never publishes its own version first: it has to match once.
+- History lists these publications as `agent DEVICE`.
+- Whoever controls one of the devices can run code on the others in Auto.
+- Do not use it for applications that rewrite their own files: each change is a revision.
+
+**Conflicts on the device (0.27.0+).** In Auto, a new conflict shows one desktop notification
+(needs `notify-send` from libnotify). Until it is resolved, the tray icon has a red badge
+with an exclamation mark, and *Open dashboard* leads to the configs.
+
 Replaced files are kept in `~/.config/packmesh/backups`. Removing a file or a config in
 the dashboard leaves it on the devices. New files have mode 0600, replaced ones
 keep their permissions. Files and
