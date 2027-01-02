@@ -9,6 +9,8 @@
   "checkThePackmeshpollTaskHistory": "Prüfen Sie den Verlauf der Aufgabe PackMeshPoll und den Verlauf im Dashboard.",
   "checkTheServiceLog": "Prüfen Sie das Dienstprotokoll:",
   "checking": "Wird geprüft…",
+  "chooseTheVersionToKeep": "Diese Einstellungen wurden hier und auf einem anderen Gerät geändert. Öffnen Sie das Panel und wählen Sie, welche Version bleibt.",
+  "configConflict": "Konfigurationskonflikt",
   "copyCommand": "Befehl kopieren",
   "dashboard": "Dashboard",
   "daysAgo": "vor {n} Tagen",

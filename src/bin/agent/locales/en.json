@@ -12,6 +12,8 @@
   "confirmSystemReport": "Change the system report? Update checks do not work without it. The package list is always sent.",
   "confirmTimerOff": "Turn off the timer? An operation in progress will not be interrupted.",
   "confirmTimerOn": "Turn on automatic reporting and actions allowed by the profile?",
+  "conflictBody": "Changed here and on another device: {apps}. Choose the version to keep in the dashboard, under Configs.",
+  "conflictTitle": "PackMesh: config conflict",
   "fileChanged": "The file changed during the session. Start the menu again.",
   "invalidAddress": "Invalid server address.",
   "invalidDevice": "Invalid ID.",

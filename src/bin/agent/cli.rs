@@ -654,14 +654,34 @@ fn last_run(text: &str) -> Option<(bool, u64)> {
     Some((field("Result=")? == "success", at))
 }
 
+/// Tell the user once about a new conflict. Servers have no desktop, so a failure is fine.
+pub fn notify_conflict(apps: &[String]) {
+    let sent = super::inventory::bounded("10", "notify-send")
+        .args([
+            "--app-name=PackMesh",
+            "--icon=packmesh",
+            "--urgency=critical",
+        ])
+        .arg(t("conflictTitle"))
+        .arg(t("conflictBody").replace("{apps}", &apps.join(", ")))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    if !sent.is_ok_and(|s| s.success()) {
+        eprintln!("No desktop notification about the config conflict was shown");
+    }
+}
+
 /// Machine-readable state for the desktop app. Read-only and never prints the token.
 pub async fn status_json(client: &Client) -> Result<()> {
     let platform = super::platform()?;
-    let (cfg, access) = match Dir::config(false) {
+    let (cfg, access, conflicts) = match Dir::config(false) {
         Ok(dir) => {
             let cfg = Settings::parse(dir.settings()?.as_deref())?;
             let access = cfg.check(client, &dir).await;
-            (cfg, access)
+            // A damaged file is reported by the sync.
+            let conflicts = super::configs::conflicts(&dir).unwrap_or_default();
+            (cfg, access, conflicts)
         }
         // A missing directory is a fresh install; unsafe permissions must stay an error.
         Err(e) => {
@@ -669,7 +689,11 @@ pub async fn status_json(client: &Client) -> Result<()> {
             if Path::new(&home).join(".config/packmesh").try_exists()? {
                 return Err(e);
             }
-            (Settings::parse(None)?, Err(Problem::Unconfigured))
+            (
+                Settings::parse(None)?,
+                Err(Problem::Unconfigured),
+                Default::default(),
+            )
         }
     };
     let query = |args: &[&str]| {
@@ -701,6 +725,7 @@ pub async fn status_json(client: &Client) -> Result<()> {
             "missing_tools": missing_tools(platform.is_apt(), |p| Path::new(p).exists()),
             "last_run_ok": run.map(|r| r.0),
             "last_run": run.map(|r| r.1),
+            "config_conflicts": conflicts,
         })
     );
     Ok(())

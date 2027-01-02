@@ -9,6 +9,8 @@
   "checkThePackmeshpollTaskHistory": "Controlla la cronologia dell’attività PackMeshPoll e quella della dashboard.",
   "checkTheServiceLog": "Controlla il log del servizio:",
   "checking": "Controllo in corso…",
+  "chooseTheVersionToKeep": "Queste impostazioni sono state modificate qui e su un altro dispositivo. Apri il pannello e scegli quale versione tenere.",
+  "configConflict": "Conflitto di configurazione",
   "copyCommand": "Copia comando",
   "dashboard": "Dashboard",
   "daysAgo": "{n} giorni fa",

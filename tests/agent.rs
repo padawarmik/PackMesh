@@ -1272,6 +1272,8 @@ async fn auto_syncs_configs_but_never_overwrites_local_changes() {
         // Only Auto gives an administrator access to files.
         let report = request("manual", configs("three", "t3"), json!({"kitty":"fetch"}));
         assert!(report["config_requests"].is_null() && pushed.try_recv().is_err());
+        // Another mode forgets the conflict, so it has to be reported again.
+        sync("auto", configs("three", "t3"));
         let report = request("auto", configs("three", "t3"), replace);
         assert_eq!(report["configs"]["kitty"], "ok");
         assert_eq!(report["config_requests"], json!({"kitty":""}));

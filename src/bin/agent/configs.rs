@@ -150,8 +150,8 @@ fn sync_app(
     Ok("ok")
 }
 
-/// Files changed here since the last sync. None if the published ones changed too, or a file is
-/// missing: an administrator has to decide.
+/// Files changed only here since the last sync. None if one was changed on both sides: an
+/// administrator has to decide.
 fn local_changes(
     root: &Dir,
     state: &State,
@@ -167,27 +167,30 @@ fn local_changes(
             Some((dir, name)) => read(&dir, name)?,
             None => None,
         };
+        // Not here yet, or deleted: the sync writes it.
+        let Some(local) = local else { continue };
+        if local == *text {
+            continue;
+        }
         // Sent before, and something was published since: this may have been restored.
-        let unanswered = |local: &str| {
-            (state.get(&format!("?{key}")))
-                .and_then(|sent| sent.split_once(':'))
-                .is_some_and(|(old, at)| old == hash(local) && at != revision.to_string())
-        };
-        match local {
-            Some(local) if local == *text => {}
-            Some(local) if unanswered(&local) => return Ok(None),
-            // An editor can leave a file empty for a moment.
-            Some(local) if !local.trim().is_empty() && state.get(&key) == Some(&hash(text)) => {
-                changes.insert(path.clone(), local);
-            }
-            _ => return Ok(None),
+        let unanswered = (state.get(&format!("?{key}")))
+            .and_then(|sent| sent.split_once(':'))
+            .is_some_and(|(old, at)| old == hash(&local) && at != revision.to_string());
+        let synced = state.get(&key);
+        if unanswered {
+            return Ok(None);
+        } else if synced == Some(&hash(text)) && !local.trim().is_empty() {
+            // Not an empty file: an editor can leave one for a moment.
+            changes.insert(path.clone(), local);
+        } else if synced != Some(&hash(&local)) {
+            return Ok(None);
         }
     }
     Ok(Some(changes))
 }
 
-/// Publish local changes of configs that have this device as their source, and continue the
-/// sync with the new revision. One failure does not stop the others.
+/// Publish local changes of configs that allow it, and continue the sync with the new revision.
+/// One failure does not stop the others.
 pub async fn publish(
     client: &Client,
     endpoint: &str,
@@ -213,7 +216,7 @@ pub async fn publish(
     }
 }
 
-/// False if the server asks to try again later.
+/// False if this should be tried again later.
 async fn publish_app(
     client: &Client,
     endpoint: &str,
@@ -239,11 +242,16 @@ async fn publish_app(
         .bearer_auth(token)
         .json(&json!({"revision":*revision,"files":changes}))
         .send()
-        .await?;
+        .await;
+    let answer = match answer {
+        Ok(answer) if !answer.status().is_server_error() => answer,
+        _ => return Ok(false),
+    };
     let status = answer.status();
     if status.is_client_error() {
         own.replace(STATE, &serde_json::to_vec(&saved)?)?;
-        if status == StatusCode::LOCKED {
+        // An uninstall is waiting, or another device was faster.
+        if matches!(status, StatusCode::LOCKED | StatusCode::CONFLICT) {
             return Ok(false);
         }
     }
@@ -285,16 +293,32 @@ pub fn sync(
     Ok((report, seen))
 }
 
-/// An administrator can give up only what a report has shown.
-pub fn remember(own: &Dir, seen: State) -> Result<()> {
+/// Applications with a conflict that waits for an administrator.
+fn waiting(state: &State) -> BTreeSet<String> {
+    (state.keys())
+        .filter_map(|key| Some(key.strip_prefix('!')?.split_once('/')?.0.into()))
+        .collect()
+}
+
+pub fn conflicts(own: &Dir) -> Result<BTreeSet<String>> {
+    Ok(waiting(&own.mapping(STATE)?))
+}
+
+/// An administrator can give up only what a report has shown. Returns applications that had no
+/// conflict before.
+pub fn remember(own: &Dir, seen: State) -> Result<Vec<String>> {
     let saved = own.mapping(STATE)?;
+    let new = waiting(&seen)
+        .difference(&waiting(&saved))
+        .cloned()
+        .collect();
     let mut state = saved.clone();
     state.retain(|key, _| !key.starts_with('!'));
     state.extend(seen);
     if state != saved {
         own.replace(STATE, &serde_json::to_vec(&state)?)?;
     }
-    Ok(())
+    Ok(new)
 }
 
 /// Stop reading a directory that is too large to be a config.

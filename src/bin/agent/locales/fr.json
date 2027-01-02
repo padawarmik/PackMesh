@@ -12,6 +12,8 @@
   "confirmSystemReport": "Modifier le rapport système ? Sans lui, le contrôle des mises à jour ne fonctionne pas. La liste des paquets est toujours envoyée.",
   "confirmTimerOff": "Arrêter le minuteur ? Une opération en cours ne sera pas interrompue.",
   "confirmTimerOn": "Activer les rapports automatiques et les actions prévues par le profil ?",
+  "conflictBody": "Modifiée ici et sur un autre appareil : {apps}. Choisissez la version à garder dans le panneau, sous Configurations.",
+  "conflictTitle": "PackMesh : conflit de configuration",
   "fileChanged": "Le fichier a changé pendant la session. Relancez le menu.",
   "invalidAddress": "Adresse du serveur non valide.",
   "invalidDevice": "Identifiant non valide.",

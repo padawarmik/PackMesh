@@ -1313,6 +1313,14 @@ with tempfile.TemporaryDirectory() as home:
     token_file.chmod(0o600)
     Path(home, 'pacman').write_text('#!/bin/sh\n[ "$1" = -Qmq ] || [ "$1" = -Qdq ] || echo git 1\n')
     Path(home, 'pacman').chmod(0o700)
+    Path(home, 'notify-send').write_text('#!/bin/sh\necho "$*" >> "$HOME/shown"\n')
+    Path(home, 'notify-send').chmod(0o700)
+
+    def shown():
+        path = Path(home, 'shown')
+        lines = path.read_text().splitlines() if path.exists() else []
+        path.unlink(missing_ok=True)
+        return lines
 
     def poll():
         subprocess.run([Path('target/debug/packmesh-agent').resolve(), 'poll', origin, 'laptop'], capture_output=True, timeout=60, env={
@@ -1324,12 +1332,14 @@ with tempfile.TemporaryDirectory() as home:
     poll()
     assert api(drafts, admin)['kitty']['files'] == {'kitty.conf': 'font_size 12'}
     assert laptop_state()['configs'] == {'kitty': 'conflict'} and not (app / 'themes').exists()
+    note, = shown()
+    assert 'config conflict' in note and 'kitty' in note
     ask('replace')
     poll()
     assert laptop_state()['configs'] == {'kitty': 'ok'} and laptop_state()['config_requests'] == {}
     assert (app / 'kitty.conf').read_text() == 'font_size 11' and (app / 'themes/dark.conf').exists()
 
-    # Local changes are published only from a device chosen as the source.
+    # Local changes are published only if the config allows it.
     def edit(text):
         (app / 'kitty.conf').write_text(text)
         api('/v1/admin/devices/laptop/sync', admin, method='POST')
@@ -1345,8 +1355,10 @@ with tempfile.TemporaryDirectory() as home:
     publish_changes({'kitty.conf': 'x'}, 409)
     before = api(state, admin)['revision']
     assert edit('font_size 13') == (before, kitty, 'conflict'), 'off by default'
+    assert len(shown()) == 1
+    assert edit('font_size 13.5')[2] == 'conflict' and not shown(), 'one notification per conflict'
     (app / 'kitty.conf').write_text('font_size 11')
-    policy['configs']['kitty']['source'] = 'laptop'
+    policy['configs']['kitty']['auto_publish'] = True
     before = publish_policy()
     assert api(device + '/plan', key)['config_sources'] == ['kitty']
     (app / 'new.conf').write_text('token')
@@ -1381,7 +1393,7 @@ with tempfile.TemporaryDirectory() as home:
     broken.mkdir(mode=0o700)
     (broken / 'a.toml').symlink_to('/dev/null')
     policy['configs']['kitty']['files'] = published
-    policy['configs']['alacritty'] = {'files': {'a.toml': 'a'}, 'groups': ['prod'], 'source': 'laptop'}
+    policy['configs']['alacritty'] = {'files': {'a.toml': 'a'}, 'groups': ['prod'], 'auto_publish': True}
     before = publish_policy()
     published = published | {'kitty.conf': 'font_size 17'}
     assert edit('font_size 17') == (before + 1, published, 'ok')
@@ -1394,18 +1406,28 @@ with tempfile.TemporaryDirectory() as home:
     (own / 'configs.json').write_text(json.dumps(saved))
     before = publish_policy()
     assert edit('font_size 17') == (before, policy['configs']['kitty']['files'], 'conflict'), 'the restore stays'
-    # Both sides changed: the administrator decides.
+    # Another device changed a different file: both changes stay.
+    (app / 'kitty.conf').write_text('font_size 15')
+    edit('font_size 15')
+    shown()
+    policy['configs']['kitty']['files'] = published = policy['configs']['kitty']['files'] | {'themes/dark.conf': 'background #111'}
+    before = publish_policy()
+    published = published | {'kitty.conf': 'font_size 18'}
+    assert edit('font_size 18') == (before + 1, published, 'ok') and not shown()
+    assert (app / 'themes/dark.conf').read_text() == 'background #111'
+    # Both changed the same file: the administrator decides.
     policy['configs']['kitty']['files'] = kitty | {'kitty.conf': 'font_size 20'}
     before = publish_policy()
     assert edit('font_size 14') == (before, policy['configs']['kitty']['files'], 'conflict')
+    assert len(shown()) == 1
     policy['devices']['laptop']['mode'] = 'manual'
     publish_policy()
     assert api(device + '/plan', key)['config_sources'] == []
     publish_changes({'kitty.conf': 'x'}, 409)
     policy['devices']['laptop']['mode'] = 'auto'
-    policy['configs']['kitty']['source'] = 'missing'
+    policy['configs']['kitty']['auto_publish'] = 'yes'
     api(profiles, admin, {'revision': api(state, admin)['revision'], 'profiles': policy}, 400, 'PUT')
-    del policy['configs']['kitty']['source']
+    del policy['configs']['kitty']['auto_publish']
     publish_policy()
 send(installed('git'), configs={'kitty': 'conflict'})
 assert laptop_state()['configs'] == {'kitty': 'conflict'}

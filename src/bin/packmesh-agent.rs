@@ -635,10 +635,15 @@ async fn sync(
         return Err(format!("report failed: {status}").into());
     }
     run.reported = true;
-    if let Some((_, seen)) = synced
-        && let Err(e) = configs::remember(dir, seen)
-    {
-        eprintln!("cannot save reported conflicts: {e}");
+    // Only in Auto can the dashboard resolve a conflict.
+    let seen = match synced {
+        Some((_, seen)) if plan.mode == Mode::Auto => seen,
+        _ => Default::default(),
+    };
+    match configs::remember(dir, seen) {
+        Ok(new) if !new.is_empty() => cli::notify_conflict(&new),
+        Ok(_) => {}
+        Err(e) => eprintln!("cannot save reported conflicts: {e}"),
     }
     result
 }

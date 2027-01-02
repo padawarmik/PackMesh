@@ -199,7 +199,11 @@ impl App {
 
     fn issue(&mut self, ui: &mut egui::Ui, issue: &Issue, status: &Status) {
         card(ui, |ui| {
-            ui.label(RichText::new(issue.title).color(color(issue.tone)).strong());
+            ui.label(
+                RichText::new(&issue.title)
+                    .color(color(issue.tone))
+                    .strong(),
+            );
             ui.label(RichText::new(issue.detail).color(MUTED));
             if let Some(command) = &issue.command {
                 ui.label(RichText::new(command).monospace());

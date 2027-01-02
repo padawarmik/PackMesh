@@ -9,6 +9,8 @@
   "checkThePackmeshpollTaskHistory": "Check the PackMeshPoll task history and the dashboard history.",
   "checkTheServiceLog": "Check the service log:",
   "checking": "Checking…",
+  "chooseTheVersionToKeep": "These settings were changed here and on another device. Open the dashboard and choose the version to keep.",
+  "configConflict": "Config conflict",
   "copyCommand": "Copy command",
   "dashboard": "Dashboard",
   "daysAgo": "{n} days ago",

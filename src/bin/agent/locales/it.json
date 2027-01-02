@@ -12,6 +12,8 @@
   "confirmSystemReport": "Modificare il report di sistema? Senza, il controllo degli aggiornamenti non funziona. L’elenco dei pacchetti viene sempre inviato.",
   "confirmTimerOff": "Disattivare il timer? Un’operazione in corso non verrà interrotta.",
   "confirmTimerOn": "Attivare i report automatici e le azioni previste dal profilo?",
+  "conflictBody": "Modificata qui e su un altro dispositivo: {apps}. Scegli nel pannello, in Configurazioni, quale versione tenere.",
+  "conflictTitle": "PackMesh: conflitto di configurazione",
   "fileChanged": "Il file è cambiato durante la sessione. Riavvia il menu.",
   "invalidAddress": "Indirizzo del server non valido.",
   "invalidDevice": "ID non valido.",

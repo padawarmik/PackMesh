@@ -3,7 +3,7 @@
 use crate::{
     agent,
     i18n::t,
-    model::{Status, Tone, dashboard, summary, tone},
+    model::{Status, Tone, conflict, dashboard, summary, tone},
 };
 use std::{
     path::PathBuf,
@@ -27,6 +27,8 @@ pub struct View {
     pub tone: Tone,
     pub text: String,
     pub linked: bool,
+    /// The user has to decide something.
+    pub attention: bool,
 }
 
 impl View {
@@ -39,16 +41,24 @@ impl View {
                 } else {
                     &s.device
                 };
+                let attention = !s.config_conflicts.is_empty();
+                let state = if attention {
+                    conflict(s)
+                } else {
+                    summary(tone).into()
+                };
                 Self {
                     tone,
-                    text: format!("{name}: {}", summary(tone)),
+                    text: format!("{name}: {state}"),
                     linked: dashboard(s).is_some(),
+                    attention,
                 }
             }
             Err(e) => Self {
                 tone: Tone::Error,
                 text: e.clone(),
                 linked: false,
+                attention: false,
             },
         }
     }
@@ -58,6 +68,7 @@ impl View {
             tone: Tone::Unknown,
             text: summary(Tone::Unknown).into(),
             linked: false,
+            attention: false,
         }
     }
 }
@@ -93,6 +104,7 @@ fn worker(exe: PathBuf, events: Receiver<Event>, show: impl Fn(View)) {
                         tone: Tone::Unknown,
                         text: t("syncing").into(),
                         linked: false,
+                        attention: false,
                     });
                     let result = agent::sync(s);
                     status = agent::status();
@@ -131,8 +143,8 @@ fn worker(exe: PathBuf, events: Receiver<Event>, show: impl Fn(View)) {
     }
 }
 
-/// RGBA icon with a status dot in the corner.
-pub fn icon(tone: Tone) -> (Vec<u8>, u32) {
+/// RGBA icon with a status dot in the corner, or a larger one with an exclamation mark.
+pub fn icon(tone: Tone, attention: bool) -> (Vec<u8>, u32) {
     let image = eframe::icon_data::from_png_bytes(crate::ICON).expect("embedded icon");
     let (mut rgba, size) = (image.rgba, image.width);
     let dot = match tone {
@@ -141,7 +153,7 @@ pub fn icon(tone: Tone) -> (Vec<u8>, u32) {
         Tone::Warning => [246, 188, 117],
         Tone::Error => [255, 84, 84],
     };
-    let radius = size as f32 * 0.22;
+    let radius = size as f32 * if attention { 0.34 } else { 0.22 };
     let center = size as f32 - radius - 1.0;
     for (i, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = (
@@ -150,8 +162,14 @@ pub fn icon(tone: Tone) -> (Vec<u8>, u32) {
         );
         let distance = (x - center).hypot(y - center);
         // A dark ring keeps the dot apart from the wine-red mesh.
+        let (dx, dy) = ((x - center).abs() / radius, (y - center) / radius);
+        let mark = dx <= 0.17 && ((-0.68..=0.2).contains(&dy) || (0.4..=0.72).contains(&dy));
         if distance <= radius {
-            pixel[..3].copy_from_slice(&dot);
+            pixel[..3].copy_from_slice(if attention && mark {
+                &[255, 255, 255]
+            } else {
+                &dot
+            });
             pixel[3] = 255;
         } else if distance <= radius + size as f32 * 0.05 {
             *pixel = [11, 11, 13, 255];
@@ -178,8 +196,19 @@ mod imp {
         fn title(&self) -> String {
             "PackMesh".into()
         }
+        /// Desktops show an icon that needs attention even if it is usually hidden.
+        fn status(&self) -> ksni::Status {
+            if self.view.attention {
+                ksni::Status::NeedsAttention
+            } else {
+                ksni::Status::Active
+            }
+        }
+        fn attention_icon_pixmap(&self) -> Vec<ksni::Icon> {
+            self.icon_pixmap()
+        }
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-            let (mut data, size) = icon(self.view.tone);
+            let (mut data, size) = icon(self.view.tone, self.view.attention);
             for pixel in data.as_chunks_mut::<4>().0 {
                 pixel.rotate_right(1); // RGBA to ARGB
             }
@@ -257,8 +286,8 @@ mod imp {
         PeekMessageW, QS_ALLINPUT, TranslateMessage,
     };
 
-    fn image(tone: Tone) -> Result<Icon, String> {
-        let (rgba, size) = icon(tone);
+    fn image(view: &View) -> Result<Icon, String> {
+        let (rgba, size) = icon(view.tone, view.attention);
         Icon::from_rgba(rgba, size, size).map_err(|e| e.to_string())
     }
 
@@ -287,7 +316,7 @@ mod imp {
             .with_menu(Box::new(items))
             .with_menu_on_left_click(false)
             .with_tooltip("PackMesh")
-            .with_icon(image(view.tone)?)
+            .with_icon(image(&view)?)
             .build()
             .map_err(|e| error(&e))?;
         let (events, inbox) = channel();
@@ -328,7 +357,7 @@ mod imp {
                     .take(120)
                     .collect();
                 let _ = tray.set_tooltip(Some(tip));
-                let _ = tray.set_icon(Some(image(view.tone)?));
+                let _ = tray.set_icon(Some(image(&view)?));
             }
         }
         Ok(())
@@ -343,12 +372,13 @@ mod tests {
 
     #[test]
     fn the_status_dot_changes_only_its_corner() {
-        let (ok, size) = icon(Tone::Ok);
-        let (error, _) = icon(Tone::Error);
+        let (ok, size) = icon(Tone::Ok, false);
+        let (error, _) = icon(Tone::Error, false);
         assert_eq!(ok.len(), (size * size * 4) as usize);
         let top = ok.len() / 2;
         assert_eq!(ok[..top], error[..top]);
         assert_ne!(ok, error);
+        assert_ne!(error, icon(Tone::Error, true).0);
     }
 
     #[test]

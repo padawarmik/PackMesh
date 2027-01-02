@@ -129,7 +129,7 @@ export function Configs({ fleet, busy, edit, review, reject, request, cancel }: 
               <footer>
                 {!!config.groups?.length && <span><Layers /> {config.groups.join(", ")}</span>}
                 {!!config.devices?.length && <span><MonitorSmartphone /> {config.devices.join(", ")}</span>}
-                {config.source && <span><Upload /> {t("configs.publishedBy", { device: config.source })}</span>}
+                {config.auto_publish && <span><Upload /> {t("configs.autoPublished")}</span>}
                 {!assigned.length && <span>{t("groups.notAssignedToAnyDevice")}</span>}
               </footer>
               {!!assigned.length && <dl>{assigned.map(d =>
@@ -182,17 +182,13 @@ export function ConfigForm({ panel, profiles, reports, publish }: {
   const [files, setFiles] = useState(proposal?.files ?? published);
   const [groups, setGroups] = useState(saved?.groups ?? []);
   const [devices, setDevices] = useState(saved ? saved.devices ?? [] : proposal ? [proposal.device] : []);
-  const [chosenSource, setSource] = useState(saved?.source ?? "");
-  const sources = Object.entries(profiles.devices).filter(([name, d]) => d.mode === "auto" &&
-    (devices.includes(name) || d.groups.some(group => groups.includes(group))) &&
-    reports.find(r => r.name === name)?.platform !== "windows").map(([name]) => name);
-  const source = sources.includes(chosenSource) ? chosenSource : "";
+  const [automatic, setAutomatic] = useState(saved?.auto_publish ?? false);
   const [path, setPath] = useState("");
   const form = useRef<HTMLFormElement>(null);
   useUnsaved(form);
   const draft = () => {
     if (!panel.app && Object.hasOwn(profiles.configs ?? {}, app)) throw Error(t("profileForm.alreadyExists", { id: app }));
-    return setConfig(profiles, app, { files, groups, devices, ...(source && { source }) });
+    return setConfig(profiles, app, { files, groups, devices, ...(automatic && { auto_publish: true }) });
   };
   let preview: Profiles | undefined;
   try {
@@ -253,14 +249,14 @@ export function ConfigForm({ panel, profiles, reports, publish }: {
       <p>{t("configs.localConf")}</p>
       <Targets label={t("common.groups")} names={Object.keys(profiles.groups)} chosen={groups} change={setGroups} />
       <Targets label={t("main.devices")} names={Object.keys(profiles.devices)} chosen={devices} change={setDevices} />
-      <label>
-        {t("configs.source")}
-        <select name="source" value={source} onChange={e => setSource(e.target.value)}>
-          <option value="">{t("configs.sourceOff")}</option>
-          {sources.map(name => <option key={name}>{name}</option>)}
-        </select>
-      </label>
-      <p className={source ? "amber" : ""}>{source ? t("configs.sourceWarning", { device: source }) : t("configs.sourceHelp")}</p>
+      <h3>{t("configs.autoPublishTitle")}</h3>
+      <div className="row choices">
+        <label>
+          <input type="checkbox" name="auto_publish" checked={automatic} onChange={e => setAutomatic(e.target.checked)} />
+          {t("configs.autoPublish")}
+        </label>
+      </div>
+      <p className={automatic ? "amber" : ""}>{automatic ? t("configs.autoPublishWarning") : t("configs.autoPublishHelp")}</p>
       <ChangeSummary title={t("profileForm.afterPublishing")} before={profiles} after={preview} reports={reports} />
       <div className="row actions">
         {saved && panel.app && (

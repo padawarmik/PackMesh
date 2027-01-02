@@ -55,6 +55,13 @@ fn desktop_commands_report_state_and_edit_only_known_settings() {
     assert_eq!(before["health_local"], serde_json::Value::Null);
     assert_eq!(before["polling"], false);
 
+    assert_eq!(before["config_conflicts"], serde_json::json!([]));
+    write(
+        &dir.join("configs.json"),
+        r#"{"kitty/a":"1","!kitty/a":"2","!kitty/b/c":"2","?nvim/a":"2:1"}"#,
+    );
+    assert_eq!(status()["config_conflicts"], serde_json::json!(["kitty"]));
+
     assert!(run(&["configure", "health", "on"]).status.success());
     assert_eq!(status()["report_health"], true);
     let text = fs::read_to_string(&env).unwrap();

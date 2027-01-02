@@ -12,6 +12,8 @@
   "confirmSystemReport": "Systembericht ändern? Ohne ihn funktionieren die Update-Prüfungen nicht. Die Paketliste wird immer gesendet.",
   "confirmTimerOff": "Timer ausschalten? Ein laufender Vorgang wird nicht unterbrochen.",
   "confirmTimerOn": "Automatische Berichte und Aktionen gemäß Profil einschalten?",
+  "conflictBody": "Hier und auf einem anderen Gerät geändert: {apps}. Wählen Sie im Panel unter Konfigurationen, welche Version bleibt.",
+  "conflictTitle": "PackMesh: Konfigurationskonflikt",
   "fileChanged": "Die Datei wurde während der Sitzung geändert. Starten Sie das Menü neu.",
   "invalidAddress": "Ungültige Serveradresse.",
   "invalidDevice": "Ungültige ID.",

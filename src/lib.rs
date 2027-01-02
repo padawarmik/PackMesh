@@ -103,8 +103,9 @@ struct AppConfig {
     groups: BTreeSet<String>,
     #[serde(default)]
     devices: BTreeSet<String>,
-    /// Local changes of this device are published without review.
-    source: Option<String>,
+    /// Assigned devices publish their local changes without review.
+    #[serde(default)]
+    auto_publish: bool,
 }
 
 pub const MAX_CONFIG_FILE: usize = 64 * 1024;
@@ -249,10 +250,7 @@ impl Profiles {
             check_config(app, &config.files)?;
             if let Some(name) = (config.groups.iter())
                 .find(|group| !profiles.groups.contains_key(*group))
-                .or_else(|| {
-                    (config.devices.iter().chain(&config.source))
-                        .find(|name| !profiles.contains(name))
-                })
+                .or_else(|| (config.devices.iter()).find(|name| !profiles.contains(name)))
             {
                 return Err(format!("config {app}: unknown group or device {name:?}"));
             }
@@ -322,7 +320,7 @@ impl Profiles {
             return Vec::new();
         }
         (self.configs(name).into_keys())
-            .filter(|app| self.configs[*app].source.as_deref() == Some(name))
+            .filter(|app| self.configs[*app].auto_publish)
             .collect()
     }
 

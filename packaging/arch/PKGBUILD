@@ -9,7 +9,8 @@ depends=('bash' 'coreutils' 'glibc' 'libgcc' 'pacman' 'systemd' 'ca-certificates
 optdepends=('pacman-contrib: isolated update checks' 'fakeroot: checkupdates database sync' 'arch-audit: Arch Security Tracker reports'
             'paru: AUR support' 'flatpak: user Flatpak support' 'sudo: interactive manual Pacman installation'
             'libglvnd: desktop app' 'libxkbcommon: desktop app' 'libxkbcommon-x11: desktop app on X11'
-            'libxcursor: desktop app on X11' 'libxi: desktop app on X11' 'xdg-utils: open the dashboard from the desktop app')
+            'libxcursor: desktop app on X11' 'libxi: desktop app on X11' 'xdg-utils: open the dashboard from the desktop app'
+            'libnotify: desktop notifications about config conflicts')
 options=('!debug' '!lto')
 install=packmesh-agent.install
 source=(packmesh-agent packmesh-setup packmesh-agent.service packmesh-agent.timer agent.md pacman.conf

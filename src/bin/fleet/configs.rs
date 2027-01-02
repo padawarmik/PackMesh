@@ -174,7 +174,7 @@ pub(super) struct Changes {
     files: ConfigFiles,
 }
 
-/// Publish local changes of the device chosen as the source of a config. Only files that an
+/// Publish local changes of a device, if its config allows that. Only files that an
 /// administrator has already published: a new one can hold a secret.
 pub(super) async fn publish_changes(
     State(f): State<Fleet>,
@@ -201,15 +201,18 @@ pub(super) async fn publish_changes(
     if removing {
         return Err(Status::LOCKED);
     }
-    // Files fetched from this device earlier must not bring back their older contents.
+    // Files waiting for review must not bring back older contents. Keep real changes of others.
     sqlx::query(
         "UPDATE device_access SET config_drafts = jsonb_set(config_drafts, ARRAY[$2::text,'files'],
-            (config_drafts->$2->'files') || $3::jsonb)
-         WHERE name=$1 AND config_drafts ? $2",
+            (config_drafts->$2->'files') || (SELECT coalesce(jsonb_object_agg(path, text), '{}')
+                FROM jsonb_each($3::jsonb) c(path, text)
+                WHERE name=$1 OR config_drafts->$2->'files'->path = $4::jsonb->path))
+         WHERE config_drafts ? $2",
     )
     .bind(&name)
     .bind(&app)
     .bind(json!(change.files).to_string())
+    .bind(json!(published).to_string())
     .execute(&f.pool)
     .await
     .map_err(|e| db(e))?;
@@ -217,7 +220,7 @@ pub(super) async fn publish_changes(
     for (path, text) in change.files {
         value["configs"][&app]["files"][path] = json!(text);
     }
-    // Refused if anything was published since, including another source or mode.
+    // Refused if anything was published since, including another mode.
     let revision = publish(&f.pool, Some(revision), &format!("agent {name}"), value).await?;
     f.changed();
     Ok(Json(revision))
