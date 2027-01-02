@@ -1,5 +1,6 @@
 mod catalog;
 mod changes;
+mod configs;
 mod cves;
 mod maintenance;
 mod mcp;
@@ -150,6 +151,7 @@ pub async fn publish(pool: &PgPool, expected: Option<i64>, actor: &str, value: V
     {
         return Err(Status::CONFLICT);
     }
+    configs::drop_published(&mut tx, &text).await?;
     let revision = sqlx::query_scalar(
         "INSERT INTO profile_revisions (profiles) VALUES ($1::jsonb) RETURNING revision",
     )
@@ -251,7 +253,7 @@ async fn state(
         'problems', (SELECT count(*) FROM agent_problems p WHERE p.device=d.name AND a.token_hash IS NOT NULL AND (a.last_seen IS NULL OR p.last_at >= a.last_seen)),
         'operation', (SELECT to_json(o) FROM operations o WHERE device=d.name AND action IN ('sync','scheduled','cli','remove') ORDER BY id DESC LIMIT 1),
         'uninstall', (SELECT to_json(o) FROM operations o WHERE device=d.name AND action='remove' ORDER BY id DESC LIMIT 1),
-        'platform', a.platform, 'maintenance', a.maintenance, 'update_status', a.update_status, 'flatpak_status', a.flatpak_status, 'installs', a.installs, 'agent_version', a.agent_version, 'reported_mode', a.reported_mode, 'system', a.system_info, 'last_seen', extract(epoch from a.last_seen), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text,
+        'configs', a.configs, 'drafts', ARRAY(SELECT jsonb_object_keys(a.config_drafts)), 'platform', a.platform, 'maintenance', a.maintenance, 'update_status', a.update_status, 'flatpak_status', a.flatpak_status, 'installs', a.installs, 'agent_version', a.agent_version, 'reported_mode', a.reported_mode, 'system', a.system_info, 'last_seen', extract(epoch from a.last_seen), 'revision', a.revision, 'missing', coalesce(a.missing,'{}'))::text,
         CASE WHEN a.token_hash IS NOT NULL AND a.revision <> $3 AND a.inventory IS NOT NULL THEN
           ARRAY(SELECT CASE WHEN item->>'source' IN ('flatpak','winget','choco','registry') THEN (item->>'source') || ':' ELSE '' END || (item->>'name')
                 FROM jsonb_array_elements(a.inventory) item) END,
@@ -345,7 +347,7 @@ struct Pair {
 async fn pair(State(f): State<Fleet>, Json(p): Json<Pair>) -> Api<Json<Value>> {
     let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
     let token = secret()?;
-    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,removal_supported=false,last_attempt=NULL,last_seen=NULL,platform=NULL,revision=NULL,system_info=NULL,inventory=NULL,attempted_version=NULL,version_attempt_at=NULL,maintenance=NULL,update_status=NULL,flatpak_status=NULL,installs=NULL,agent_version=NULL,reported_mode=NULL,missing='{}',missing_since='{}'
+    let result=sqlx::query("UPDATE device_access SET code_hash=NULL,expires_at=NULL,token_hash=$3,removal_supported=false,last_attempt=NULL,last_seen=NULL,platform=NULL,revision=NULL,system_info=NULL,inventory=NULL,attempted_version=NULL,version_attempt_at=NULL,maintenance=NULL,update_status=NULL,flatpak_status=NULL,installs=NULL,configs=NULL,config_drafts='{}',agent_version=NULL,reported_mode=NULL,missing='{}',missing_since='{}'
         WHERE name=$1 AND code_hash=$2 AND expires_at>now()")
         .bind(&p.device).bind(digest(&p.code).as_slice()).bind(digest(&token).as_slice()).execute(&mut *tx).await.map_err(|e| db(e))?;
     if result.rows_affected() != 1 {
@@ -401,8 +403,9 @@ async fn plan(State(f): State<Fleet>, h: HeaderMap, Path(name): Path<String>) ->
     let platform = requested_platform(&h)?;
     let linux = platform != Platform::Windows;
     let auto_update = updates::offer(&f.pool, &name, &bearer(&h)?).await?;
+    let configs = linux.then(|| profiles.configs(&name));
     Ok(Json(
-        json!({"platform":platform,"protocol":1,"security_reports":true,"server_version":updates::TARGET,"auto_update":auto_update,"security_checks":profiles.security_checks(&name),"package_sources":platform.is_apt(),"revision":revision,"operations":true,"removals":true,"rollouts":linux,"central_rollouts":linux,"upgrades":!linux,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":linux && profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name)}),
+        json!({"platform":platform,"protocol":1,"security_reports":true,"server_version":updates::TARGET,"auto_update":auto_update,"security_checks":profiles.security_checks(&name),"package_sources":platform.is_apt(),"revision":revision,"operations":true,"removals":true,"rollouts":linux,"central_rollouts":linux,"upgrades":!linux,"packages":packages,"mode":profiles.mode(&name),"flatpak_auto":linux && profiles.flatpak_auto(&name),"files":profiles.files(&name),"local_files":profiles.local_files(&name),"configs":configs}),
     ))
 }
 async fn packages_for_device(
@@ -722,6 +725,7 @@ struct Report {
     update_status: Option<String>,
     flatpak_status: Option<String>,
     installs: Option<LocalInstalls>,
+    configs: Option<std::collections::BTreeMap<String, String>>,
     agent_version: Option<String>,
     mode: Option<Mode>,
     inventory: Option<Vec<InstalledPackage>>,
@@ -784,6 +788,9 @@ async fn report(
         || r.installs
             .as_ref()
             .is_some_and(|i| platform != Platform::Windows || !i.blocked.is_subset(&missing))
+        || r.configs
+            .as_ref()
+            .is_some_and(|report| !configs::valid_report(report, &profiles, &name))
         || missing.len() != missing_count
         || !missing.is_subset(&packages)
         || r.system.as_ref().is_some_and(|s| !s.valid())
@@ -824,7 +831,7 @@ async fn report(
     let mut tx = f.pool.begin().await.map_err(|e| db(e))?;
     changes::record(&mut tx, &name, bearer(&h)?.as_slice(), inventory.as_deref()).await?;
     let result = sqlx::query(
-        "UPDATE device_access SET revision=$3, missing=$4, system_info=$5::jsonb, inventory=$6::jsonb, reported_mode=$7, agent_version=$8, flatpak_status=$9, update_status=$10, maintenance=$11::jsonb, platform=$12, installs=$13::jsonb, last_seen=now(),
+        "UPDATE device_access SET revision=$3, missing=$4, system_info=$5::jsonb, inventory=$6::jsonb, reported_mode=$7, agent_version=$8, flatpak_status=$9, update_status=$10, maintenance=$11::jsonb, platform=$12, installs=$13::jsonb, configs=$15::jsonb, last_seen=now(),
         missing_since=(SELECT coalesce(jsonb_object_agg(p, coalesce(missing_since->p, to_jsonb(extract(epoch FROM now())))),'{}') FROM unnest(CASE WHEN $14 THEN $4::text[] ELSE '{}' END) p)
         WHERE name=$1 AND token_hash=$2 AND $3=(SELECT max(revision) FROM profile_revisions)",
     )
@@ -842,6 +849,7 @@ async fn report(
     .bind(platform.as_str())
     .bind(r.installs.map(|i| json!(i).to_string()))
     .bind(profiles.mode(&name) == Some(Mode::Auto))
+    .bind(r.configs.map(|c| json!(c).to_string()))
     .execute(&mut *tx)
     .await
     .map_err(|e| db(e))?;
@@ -865,7 +873,7 @@ async fn report(
     Ok(Status::NO_CONTENT)
 }
 async fn health(State(f): State<Fleet>) -> Api<Status> {
-    sqlx::query("SELECT device_access.platform, device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, device_access.removal_supported, device_access.installs, device_access.missing_since, rollout_targets.wake_sent, operations.canary_version, operations.removal, operations.removal_revision, operations.removal_next, operations.removal_failed, package_changes.new_version, mcp_tokens.scopes, agent_problems.last_at, notifications.sent_at FROM device_access, profile_revisions, operations, rollout_targets, package_changes, mcp_tokens, agent_problems, notifications LIMIT 0")
+    sqlx::query("SELECT device_access.platform, device_access.last_attempt, device_access.system_info, device_access.inventory, device_access.reported_mode, device_access.agent_version, device_access.flatpak_status, device_access.update_status, device_access.maintenance, device_access.attempted_version, device_access.version_attempt_at, device_access.removal_supported, device_access.installs, device_access.configs, device_access.config_drafts, device_access.missing_since, rollout_targets.wake_sent, operations.canary_version, operations.removal, operations.removal_revision, operations.removal_next, operations.removal_failed, package_changes.new_version, mcp_tokens.scopes, agent_problems.last_at, notifications.sent_at FROM device_access, profile_revisions, operations, rollout_targets, package_changes, mcp_tokens, agent_problems, notifications LIMIT 0")
         .execute(&f.pool)
         .await
         .map_err(|e| db(e))?;
@@ -945,6 +953,11 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .route("/v1/admin/devices/{name}/inventory", get(inventory))
         .route("/v1/admin/devices/{name}/changes", get(changes::list))
         .route("/v1/admin/devices/{name}/problems", get(problems::list))
+        .route("/v1/admin/devices/{name}/configs", get(configs::drafts))
+        .route(
+            "/v1/admin/devices/{name}/configs/{app}",
+            delete(configs::reject),
+        )
         .route("/v1/admin/devices/{name}/pair", post(issue))
         .route("/v1/admin/devices/{name}", delete(revoke))
         .route("/v1/admin/mcp-tokens", get(mcp::tokens).post(mcp::create))
@@ -969,6 +982,7 @@ pub async fn serve(pool: PgPool, port: u16) -> super::Result<()> {
         .route("/v1/devices/{name}/rollouts/claim", post(rollouts::claim))
         .route("/v1/devices/{name}/rollouts/{id}", post(rollouts::finish))
         .route("/v1/devices/{name}/plan", get(plan))
+        .route("/v1/devices/{name}/configs/{app}", post(configs::propose))
         .route(
             "/v1/devices/{name}/report",
             post(report).layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024)),

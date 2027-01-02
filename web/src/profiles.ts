@@ -29,7 +29,10 @@ export const dayLabels = {
   get sun() { return t("profiles.sun"); },
 };
 export type GroupWindow = { timezone: string; days: string[]; start: string; end: string };
+/** Files of ~/.config/APP by relative path, for its groups and devices. */
+export type AppConfig = { files: Record<string, string>; groups?: string[]; devices?: string[] };
 export type Profiles = {
+  configs?: Record<string, AppConfig>;
   maintenance?: Record<string, GroupWindow>;
   // Groups that turn on update and vulnerability checks.
   security_checks?: string[];
@@ -94,6 +97,10 @@ export type Device = {
   removal_supported?: boolean;
   // Windows only: local permission to install packages.
   installs?: { panel_winget: boolean; blocked: string[] } | null;
+  /** State of each assigned config. Absent before agent 0.26.0. */
+  configs?: Record<string, "ok" | "pending" | "conflict" | "failed"> | null;
+  /** Configs this device proposed for publishing. */
+  drafts?: string[];
   flatpak_status?: "blocked" | "not_verified" | "failed" | null;
   agent_version?: string | null;
   update_status?: keyof typeof updateLabels | null;
@@ -200,7 +207,7 @@ export function validate(data: unknown): Profiles {
     !record(data) ||
     !record(data.groups) ||
     !record(data.devices) ||
-    Object.keys(data).some((k) => !["groups", "devices", "mappings", "maintenance", "security_checks"].includes(k))
+    Object.keys(data).some((k) => !["groups", "devices", "mappings", "maintenance", "security_checks", "configs"].includes(k))
   )
     throw Error(t("profiles.expectedAnObjectWithGroups"));
   if ("mappings" in data) {
@@ -268,7 +275,53 @@ export function validate(data: unknown): Profiles {
         t("profiles.inFilesMapIdsLetters", { name }),
       );
   }
+  if ("configs" in data) {
+    if (!record(data.configs)) throw Error(t("profiles.configsMustBeAnObject"));
+    for (const [app, config] of Object.entries(data.configs))
+      if (!validConfig(app, config, data.groups, data.devices)) throw Error(t("profiles.invalidConfig", { app }));
+  }
   return data as Profiles;
+}
+/** The same rules as check_config in src/lib.rs. */
+function validConfig(app: string, config: unknown, groups: object, devices: object) {
+  if (!/^[A-Za-z0-9_-]+$/.test(app) || app === "packmesh" || !record(config) || !record(config.files)) return false;
+  const size = (text: string) => new TextEncoder().encode(text).length;
+  const files = Object.entries(config.files);
+  const targets = (value: unknown, known: object) =>
+    value === undefined || (strings(value) && value.every(id => Object.hasOwn(known, id)));
+  return Object.keys(config).every(key => ["files", "groups", "devices"].includes(key)) &&
+    targets(config.groups, groups) && targets(config.devices, devices) &&
+    files.length > 0 && files.length <= 64 &&
+    files.every(([path, text]) => typeof text === "string" && !text.includes("\0") && size(text) <= 65536 &&
+      size(path) <= 200 && !/[\\\p{Cc}]/u.test(path) && !path.split("/").some(p => ["", ".", ".."].includes(p)) &&
+      path.split("/").at(-1) !== "local.conf") &&
+    files.reduce((sum, [, text]) => sum + size(text as string), 0) <= 512 * 1024;
+}
+export function setConfig(profiles: Profiles, app: string, config?: AppConfig): Profiles {
+  const { configs, ...rest } = profiles;
+  const { [app]: _, ...others } = configs ?? {};
+  if (config) others[app] = config;
+  // Omit an empty field: servers before 0.26.0 reject it.
+  return Object.keys(others).length ? { ...rest, configs: others } : rest;
+}
+/** Configs must not name a deleted group or device. */
+function dropTarget(profiles: Profiles, kind: "groups" | "devices", id: string) {
+  for (const config of Object.values(profiles.configs ?? {}))
+    if (config[kind]) config[kind] = config[kind].filter(name => name !== id);
+}
+export function removeDevice(profiles: Profiles, id: string): Profiles {
+  const next = structuredClone(profiles);
+  delete next.devices[id];
+  dropTarget(next, "devices", id);
+  return next;
+}
+export function assignedConfigs(profiles: Profiles, name: string) {
+  const groups = profiles.devices[name]?.groups ?? [];
+  return Object.entries(profiles.configs ?? {}).filter(([, config]) =>
+    config.devices?.includes(name) || config.groups?.some(group => groups.includes(group)));
+}
+export function syncsConfigs(d: Pick<Device, "platform" | "agent_version">) {
+  return d.platform !== "windows" && atLeast(d.agent_version, 0, 26, 0);
 }
 function normalizeNative(name: string, platform?: Platform | null) {
   return isApt(platform) && aptName(name) ? name.replace(/:amd64$/, "") : name;
@@ -499,6 +552,7 @@ export function setGroup(profiles: Profiles, id: string, data: FormData): Profil
 export function removeGroup(profiles: Profiles, id: string): Profiles {
   const next = withChecks(withWindow(structuredClone(profiles), id), id, false);
   delete next.groups[id];
+  dropTarget(next, "groups", id);
   for (const d of Object.values(next.devices)) d.groups = d.groups.filter((g) => g !== id);
   return next;
 }

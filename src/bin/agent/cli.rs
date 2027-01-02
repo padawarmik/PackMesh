@@ -184,6 +184,15 @@ fn confirm(prompt: &str) -> Result<bool> {
     let yes = t("yesKey");
     Ok(ask(&format!("{prompt} [{yes}/N]"))?.eq_ignore_ascii_case(yes))
 }
+/// Server and device from `agent.env`.
+pub(super) fn saved_target(dir: &Dir) -> Result<(String, String)> {
+    let settings = Settings::parse(dir.settings()?.as_deref())?;
+    if settings.device.is_empty() {
+        return Err(t("problemUnconfigured").into());
+    }
+    Ok((settings.base, settings.device))
+}
+
 pub(super) fn report_options(
     saved: Option<&str>,
     base: &str,

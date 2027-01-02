@@ -1,0 +1,196 @@
+import { FileCog, Layers, MonitorSmartphone } from "lucide-react";
+import { useState } from "react";
+import type { ConfigDraft } from "./api";
+import { ask } from "./Confirm";
+import { ChangeSummary } from "./ChangeSummary";
+import { ago } from "./Devices";
+import { t } from "./i18n.ts";
+import { lineDiff } from "./line-diff.ts";
+import { assignedConfigs, setConfig, syncsConfigs, type Device, type Fleet, type Profiles } from "./profiles";
+
+export type ConfigPanel = { kind: "config"; app?: string; proposal?: ConfigDraft & { device: string } };
+
+const states = {
+  get ok() { return t("configs.synced"); },
+  get pending() { return t("configs.pending"); },
+  get conflict() { return t("configs.conflict"); },
+  get failed() { return t("configs.failed"); },
+};
+
+function DeviceState({ device: d, app, revision }: { device: Device; app: string; revision: number }) {
+  const state = d.revision === revision ? d.configs?.[app] : undefined;
+  const label = d.platform === "windows" ? t("configs.notOnWindows")
+    : d.agent_version && !syncsConfigs(d) ? t("configs.requiresAgent")
+    : state ? states[state] : t("configs.waiting");
+  return (
+    <div>
+      <dt><a href={`#device/${encodeURIComponent(d.name)}`}>{d.name}</a></dt>
+      <dd className={state === "conflict" || state === "failed" ? "amber" : ""}>{label}</dd>
+    </div>
+  );
+}
+
+export function Configs({ fleet, busy, edit, review, reject }: {
+  fleet: Fleet; busy: boolean; edit: (app: string) => void;
+  review: (device: string, app: string) => void; reject: (device: string, app: string) => void;
+}) {
+  const { profiles, devices, admin, revision } = fleet;
+  const configs = Object.entries(profiles.configs ?? {});
+  const proposals = admin ? devices.flatMap(d => (d.drafts ?? []).map(app => ({ device: d.name, app }))) : [];
+  return (
+    <>
+      {!!proposals.length && (
+        <section className="box pad config-proposals">
+          <h2>{t("configs.proposals")}</h2>
+          {proposals.map(({ device, app }) => (
+            <div className="row token" key={`${device}/${app}`}>
+              <div className="grow"><strong>{app}</strong><small>{device}</small></div>
+              <button className="danger" disabled={busy} onClick={async () => {
+                if (await ask(t("configs.rejectQuestion", { app, device }), t("configs.reject"))) reject(device, app);
+              }}>{t("configs.reject")}</button>
+              <button className="primary" disabled={busy} onClick={() => review(device, app)}>{t("configs.review")}</button>
+            </div>
+          ))}
+        </section>
+      )}
+      {!configs.length && (
+        <section className="box pad">
+          <h2>{t("configs.none")}</h2>
+          <p>{t("configs.howToAdd")}</p>
+          <code className="apply-command">packmesh-agent config push kitty</code>
+        </section>
+      )}
+      <div className="group-grid">
+        {configs.map(([app, config]) => {
+          const assigned = devices.filter(d => assignedConfigs(profiles, d.name).some(([id]) => id === app));
+          return (
+            <section className="box pad group-card" key={app}>
+              <div className="spread">
+                <h2><FileCog /> {app}</h2>
+                {admin && <button className="outline" disabled={busy} onClick={() => edit(app)}>{t("groups.edit")}</button>}
+              </div>
+              <div className="chips">{Object.keys(config.files).map(path => <code key={path}>{path}</code>)}</div>
+              <footer>
+                {!!config.groups?.length && <span><Layers /> {config.groups.join(", ")}</span>}
+                {!!config.devices?.length && <span><MonitorSmartphone /> {config.devices.join(", ")}</span>}
+                {!assigned.length && <span>{t("groups.notAssignedToAnyDevice")}</span>}
+              </footer>
+              {!!assigned.length && <dl>{assigned.map(d => <DeviceState key={d.name} device={d} app={app} revision={revision} />)}</dl>}
+            </section>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+function Diff({ before, after }: { before: string; after: string }) {
+  return (
+    <pre className="diff" tabIndex={0}>
+      {lineDiff(before, after).map((line, i) => "skipped" in line
+        ? <span key={i} className="muted">{t("configs.unchangedLines", { count: line.skipped })}</span>
+        : <span key={i} className={line.sign === "+" ? "added" : line.sign === "-" ? "removed" : undefined}>{line.sign} {line.text}</span>)}
+    </pre>
+  );
+}
+
+function Targets({ label, names, chosen, change }: {
+  label: string; names: string[]; chosen: string[]; change: (names: string[]) => void;
+}) {
+  return (
+    <>
+      <h3>{label}</h3>
+      <div className="row choices">
+        {names.map(name => (
+          <label key={name}>
+            <input type="checkbox" checked={chosen.includes(name)}
+              onChange={e => change(names.filter(id => id === name ? e.target.checked : chosen.includes(id)))} />
+            {name}
+          </label>
+        ))}
+        {!names.length && t("profileForm.none")}
+      </div>
+    </>
+  );
+}
+
+export function ConfigForm({ panel, profiles, reports, publish }: {
+  panel: ConfigPanel; profiles: Profiles; reports: Device[]; publish: (draft: () => Profiles) => void;
+}) {
+  const { proposal } = panel;
+  const saved = panel.app ? profiles.configs?.[panel.app] : undefined;
+  const published = saved?.files ?? {};
+  const [app, setApp] = useState(panel.app ?? "");
+  const [files, setFiles] = useState(proposal?.files ?? published);
+  const [groups, setGroups] = useState(saved?.groups ?? []);
+  const [devices, setDevices] = useState(saved ? saved.devices ?? [] : proposal ? [proposal.device] : []);
+  const [path, setPath] = useState("");
+  const draft = () => {
+    if (!panel.app && Object.hasOwn(profiles.configs ?? {}, app)) throw Error(t("profileForm.alreadyExists", { id: app }));
+    return setConfig(profiles, app, { files, groups, devices });
+  };
+  let preview: Profiles | undefined;
+  try {
+    preview = draft();
+  } catch {
+    // Publishing reports the exact problem.
+  }
+  const initial = proposal?.files ?? published;
+  const paths = [...new Set([...Object.keys(published), ...Object.keys(files)])].sort();
+  function addFile() {
+    const name = path.trim();
+    if (name && !Object.hasOwn(files, name)) setFiles({ ...files, [name]: "" });
+    setPath("");
+  }
+  return (
+    <form autoComplete="off" onSubmit={e => { e.preventDefault(); publish(draft); }}>
+      <h2 id="title">{panel.app ? `${t("configs.config")} ${panel.app}` : t("configs.add")}</h2>
+      {proposal && <p>{t("configs.proposedBy", { device: proposal.device })} {ago(proposal.at)}.</p>}
+      {!panel.app && (
+        <label>
+          {t("configs.directory")}
+          <input value={app} required pattern="[A-Za-z0-9_\-]+" placeholder="kitty" onChange={e => setApp(e.target.value)} />
+        </label>
+      )}
+      <p className="amber">{t("configs.warning")}</p>
+      <h3>{t("configs.files")}</h3>
+      {paths.map(name => {
+        const text = files[name] as string | undefined;
+        return (
+          <details key={name} className="config-file" open={initial[name] !== published[name] || !Object.hasOwn(published, name) || undefined}>
+            <summary><code>{name}</code>{text === undefined && <span className="danger"> · {t("configs.removed")}</span>}</summary>
+            {text !== published[name] && <Diff before={published[name] ?? ""} after={text ?? ""} />}
+            {text === undefined
+              ? <button type="button" onClick={() => setFiles({ ...files, [name]: published[name] })}>{t("main.restore")}</button>
+              : <>
+                <textarea className="config-text" aria-label={name} spellCheck={false} value={text}
+                  onChange={e => setFiles({ ...files, [name]: e.target.value })} />
+                <button type="button" className="danger" onClick={() => {
+                  const { [name]: _, ...rest } = files;
+                  setFiles(rest);
+                }}>{t("configs.removeFile")}</button>
+              </>}
+          </details>
+        );
+      })}
+      <div className="row">
+        <input className="grow" value={path} aria-label={t("configs.newFile")} placeholder={t("configs.newFile")}
+          onChange={e => setPath(e.target.value)}
+          onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); addFile(); } }} />
+        <button type="button" className="outline" disabled={!path.trim()} onClick={addFile}>{t("configs.addFile")}</button>
+      </div>
+      <p>{t("configs.localConf")}</p>
+      <Targets label={t("common.groups")} names={Object.keys(profiles.groups)} chosen={groups} change={setGroups} />
+      <Targets label={t("main.devices")} names={Object.keys(profiles.devices)} chosen={devices} change={setDevices} />
+      <ChangeSummary title={t("profileForm.afterPublishing")} before={profiles} after={preview} reports={reports} />
+      <div className="row actions">
+        {saved && panel.app && (
+          <button type="button" className="danger" onClick={async () => {
+            if (await ask(t("configs.deleteQuestion", { app }), t("profileForm.delete"))) publish(() => setConfig(profiles, app));
+          }}>{t("configs.delete")}</button>
+        )}
+        <button className="primary">{t("common.publish")}</button>
+      </div>
+    </form>
+  );
+}

@@ -167,3 +167,28 @@ fn security_checks_follow_groups_unless_the_device_decides() {
     assert!(Profiles::parse(&input.replace(r#"["prod"],"#, r#"["typo"],"#)).is_err());
     assert!(Profiles::parse(&input.replace(":true", ":1")).is_err());
 }
+
+#[test]
+fn configs_reach_assigned_devices_and_stay_in_their_directory() {
+    let parse = |app: &str, path: &str, target: &str| {
+        Profiles::parse(&format!(
+            r#"{{"groups":{{"desk":[],"lab":[]}},"devices":{{"a":{{"groups":["desk"]}},"b":{{"groups":[]}},"c":{{"groups":["lab"]}}}},
+            "configs":{{"{app}":{{"files":{{"{path}":"x"}},"groups":["desk"],"devices":["{target}"]}}}}}}"#
+        ))
+    };
+    let profiles = parse("kitty", "themes/dark.conf", "b").unwrap();
+    for (name, assigned) in [("a", true), ("b", true), ("c", false), ("unknown", false)] {
+        assert_eq!(profiles.configs(name).contains_key("kitty"), assigned);
+    }
+    for (app, path, target) in [
+        ("kitty", "a", "unknown"),
+        ("packmesh", "a", "b"),
+        ("..", "a", "b"),
+        ("kitty", "../a", "b"),
+        ("kitty", "/a", "b"),
+        ("kitty", "a//b", "b"),
+        ("kitty", "themes/local.conf", "b"),
+    ] {
+        assert!(parse(app, path, target).is_err(), "{app} {path} {target}");
+    }
+}

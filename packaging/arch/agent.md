@@ -53,7 +53,8 @@ Old agents ignore modes and can still accept a local `--apply`.
 - `auto` lets the server initiate installations on ordinary syncs, including the
   first sync after pairing. Trust the server and its admins accordingly. Only exact
   missing Arch core/extra names, their dependencies and eligible Flatpaks (below)
-  are installed. No automatic AUR or file writes. Explicit `--apply`
+  are installed. No automatic AUR installs. Assigned
+  [application configs](#application-configs-0260) are written without asking. Explicit `--apply`
   remains interactive for all changes. Changing modes does not cancel a running transaction.
 
 ### Separately scheduled system upgrades
@@ -116,7 +117,7 @@ the plan revision and missing names. By default, both preview and apply also sen
 (`desktop`, `laptop` or `unknown` from DMI), and the installed Pacman package count
 (including AUR packages, excluding Flatpaks). Unavailable facts are `unknown` or
 `null` for the count. `PACKMESH_REPORT_SYSTEM=0` disables only this summary.
-File contents are never uploaded.
+File contents are uploaded only by `config push`.
 
 Every sync (preview, scheduled or apply) sends server admins and viewers the complete installed
 package list, including packages outside the plan. Already paired devices need no
@@ -162,6 +163,43 @@ symlinks and hard-linked files are rejected. Use user-owned paths without group 
 other write access, and UTF-8 files up to 64 KiB. Review the escaped proposed text
 before approving. The agent saves a private sibling `NAME.bak-RANDOM` before atomic
 replacement (0600). To undo, move that backup back over the target.
+
+## Application configs (0.26.0+)
+
+Share the configuration of an application, for example kitty, between Linux devices.
+A config is a directory in `~/.config` and the text files in it.
+
+1. On a device that has the configuration, run `packmesh-agent config push kitty`.
+   It sends the text files of `~/.config/kitty` to the server and lists those it skipped:
+   hidden and backup files, symlinks, files that are not UTF-8 or exceed 64 KiB.
+2. In the dashboard, open **Configs**, review the differences, choose groups or
+   devices and publish. Until then no device receives the files.
+
+What an assigned device does depends on its mode:
+
+- **Auto** writes the files during the next sync, without local approval.
+- **Manual** asks for each file in `sync ... --apply`.
+- **Read only** reports the state and changes nothing.
+
+Auto never overwrites other contents. If a file already differs when the config is
+first assigned, or was changed later, no file of that application is written and the
+dashboard shows **Changed locally**. Then choose one:
+
+- `packmesh-agent config push kitty` proposes the local version,
+- `packmesh-agent config accept kitty` lets the next sync replace it.
+
+Replaced files are kept in `~/.config/packmesh/backups`. Removing a file or a config in
+the dashboard leaves it on the devices. Written files have mode 0600. Files and
+directories that other users can write to are refused (`chmod go-w` them first).
+
+`local.conf` is never synced. Use it for settings of one device, such as the font size.
+In `kitty.conf` add `include local.conf`. Running applications may need a reload: press
+`ctrl+shift+f5` in kitty.
+
+**Trust:** a configuration can start programs. An administrator of the dashboard can
+therefore run code as the paired user on every device in Auto mode. Contents are stored
+as plain text, stay in the revision history and are visible to viewers. Do not publish
+passwords or tokens. Limits: 64 files and 512 KiB per config, and 1 MiB for all profiles.
 
 ## Packaged installation
 

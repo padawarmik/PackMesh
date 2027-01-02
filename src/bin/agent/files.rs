@@ -14,7 +14,7 @@ use std::{
 // Pin each directory while traversing. Never reopen an unchecked ancestor.
 pub struct Dir(File);
 impl Dir {
-    fn child(&self, name: &str, create: bool) -> Result<Self> {
+    pub(super) fn child(&self, name: &str, create: bool) -> Result<Self> {
         let path = self.path().join(name);
         if create && !path.try_exists()? {
             DirBuilder::new().mode(0o700).create(&path)?;
@@ -22,7 +22,7 @@ impl Dir {
         Ok(Self(checked_open(&path, true)?))
     }
 
-    fn path(&self) -> PathBuf {
+    pub(super) fn path(&self) -> PathBuf {
         PathBuf::from(format!("/proc/self/fd/{}", self.0.as_raw_fd()))
     }
 
@@ -107,7 +107,7 @@ impl Dir {
     }
 }
 
-fn private_file(path: &Path) -> Result<File> {
+pub(super) fn private_file(path: &Path) -> Result<File> {
     Ok(OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -115,7 +115,7 @@ fn private_file(path: &Path) -> Result<File> {
         .open(path)?)
 }
 
-fn checked_open(path: &Path, dir: bool) -> Result<File> {
+pub(super) fn checked_open(path: &Path, dir: bool) -> Result<File> {
     let expected = fs::symlink_metadata(path)?;
     let valid = if dir {
         expected.is_dir()
@@ -137,7 +137,7 @@ fn checked_open(path: &Path, dir: bool) -> Result<File> {
 }
 
 impl Dir {
-    fn mapping(&self, filename: &str) -> Result<BTreeMap<String, String>> {
+    pub(super) fn mapping(&self, filename: &str) -> Result<BTreeMap<String, String>> {
         let path = self.path().join(filename);
         match fs::symlink_metadata(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),

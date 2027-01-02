@@ -20,7 +20,7 @@ The command checks the pinned installer SHA-256 before execution. See the manual
 pairing an existing installation.
 
 ```powershell
-& { $ErrorActionPreference='Stop'; $id=[Security.Principal.WindowsIdentity]::GetCurrent(); if ([Security.Principal.WindowsPrincipal]::new($id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use a non-elevated terminal' }; $p=Start-Process 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList ('-NoProfile -Command "$ErrorActionPreference=''Stop''; $file=Join-Path ''C:\Program Files'' ([guid]::NewGuid().ToString() + ''.ps1''); try { Invoke-WebRequest -UseBasicParsing ''https://github.com/padawarmik/PackMesh/releases/download/v0.25.1/install.ps1'' -OutFile $file; if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne ''e140873ef35af6cf5a17913593bc2f5bf827c88c224ca0c8a22db981cd5406d4'') { throw ''Invalid installer hash'' }; & $file -Server ''https://fleet.example.org'' -Device ''laptop'' -UserSid ' + $id.User.Value + ' } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }"'); if ($p.ExitCode -ne 0) { throw 'Machine setup failed' }; & 'C:\Program Files\PackMesh\packmesh-agent.exe' provision 'https://fleet.example.org' 'laptop'; if ($LASTEXITCODE) { throw 'Provisioning failed' } }
+& { $ErrorActionPreference='Stop'; $id=[Security.Principal.WindowsIdentity]::GetCurrent(); if ([Security.Principal.WindowsPrincipal]::new($id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use a non-elevated terminal' }; $p=Start-Process 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList ('-NoProfile -Command "$ErrorActionPreference=''Stop''; $file=Join-Path ''C:\Program Files'' ([guid]::NewGuid().ToString() + ''.ps1''); try { Invoke-WebRequest -UseBasicParsing ''https://github.com/padawarmik/PackMesh/releases/download/v0.26.0/install.ps1'' -OutFile $file; if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne ''caf78906149ce40892f80de38816421a3888815a114069f37e7a8a92280a77cc'') { throw ''Invalid installer hash'' }; & $file -Server ''https://fleet.example.org'' -Device ''laptop'' -UserSid ' + $id.User.Value + ' } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }"'); if ($p.ExitCode -ne 0) { throw 'Machine setup failed' }; & 'C:\Program Files\PackMesh\packmesh-agent.exe' provision 'https://fleet.example.org' 'laptop'; if ($LASTEXITCODE) { throw 'Provisioning failed' } }
 ```
 
 Windows targets use exact package manager IDs. For example, add this property
@@ -333,7 +333,8 @@ agent to omit that summary. Device pairing is independent of admin sign-in.
    minutes. A newer code supersedes it. Redeeming a code once replaces the
    device token. Only hashes are stored in the database.
 3. Follow the [agent guide](docs/agent.md) to pair, preview and schedule sync.
-   Only enable Auto for trusted servers. Files always require local approval.
+   Only enable Auto for trusted servers: it also writes assigned
+   [application configs](docs/agent.md#application-configs-0260) without asking. Other files always require local approval.
 4. Revoke a device to invalidate its token and pending code. Removing a device
    from the profile also revokes access, even if an old revision is restored.
 
@@ -407,6 +408,10 @@ Servers before 0.13.1 cannot read a profile with `security_checks`. Clear it in
 all groups and devices and publish before rolling the server back.
 
 For new machines, see [provisioning and group matching](docs/agent.md#provision-a-new-machine).
+Publish [application configs](docs/agent.md#application-configs-0260), such as
+`~/.config/kitty`, for groups or devices (0.26.0+). Servers before 0.26.0 cannot read a
+profile with `configs`. Delete all configs and publish before a server rollback.
+
 Use [local-only dotfiles](docs/agent.md#local-only-dotfiles) to keep file contents out of revision history.
 
 Devices inherit the union of their groups. `include` adds individual packages;

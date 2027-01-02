@@ -1,5 +1,7 @@
 #[path = "agent/cli.rs"]
 mod cli;
+#[path = "agent/configs.rs"]
+mod configs;
 #[path = "agent/files.rs"]
 mod files;
 #[path = "agent/flatpak.rs"]
@@ -465,6 +467,19 @@ async fn sync(
         run.apply_failed |= apply;
         return Err(e);
     }
+    let write = match run.removal {
+        None if apply => configs::Write::Ask,
+        None if automatic => configs::Write::Always,
+        _ => configs::Write::Never,
+    };
+    let configs = match &plan.configs {
+        Some(list) if !list.is_empty() => {
+            run.failure = "files_failed";
+            Some(configs::sync(dir, list, write, &mut run.problems)?)
+        }
+        _ => None,
+    };
+    run.failure = "inventory_failed";
     if apply || automatic {
         scan = scan_packages(&plan.packages, None)?;
         // The service skips names that no repository offers and still succeeds.
@@ -499,6 +514,9 @@ async fn sync(
         && (plan.central_rollouts || matches!(window, packmesh::MaintenancePolicy::Local(_)))
     {
         report["maintenance"] = json!(window);
+    }
+    if let Some(configs) = configs {
+        report["configs"] = json!(configs);
     }
     if let Some(status) = flatpak_status {
         report["flatpak_status"] = json!(status);
@@ -735,6 +753,8 @@ struct Plan {
     #[serde(default)]
     local_files: std::collections::BTreeSet<String>,
     files: std::collections::BTreeMap<String, String>,
+    /// Absent before server 0.26.0.
+    configs: Option<std::collections::BTreeMap<String, packmesh::ConfigFiles>>,
 }
 
 impl Plan {
@@ -843,7 +863,7 @@ fn scan_packages(desired: &Packages, file: Option<&String>) -> Result<Scan> {
     })
 }
 
-const USAGE: &str = "usage: packmesh-agent (interactive terminal) | packmesh-agent IP:PORT DEVICE [INVENTORY] | pair URL DEVICE | provision URL DEVICE | trust-rollouts URL DEVICE | sync URL DEVICE [--apply] | poll URL DEVICE | status | configure system|health|timer on|off | configure health panel";
+const USAGE: &str = "usage: packmesh-agent (interactive terminal) | packmesh-agent IP:PORT DEVICE [INVENTORY] | pair URL DEVICE | provision URL DEVICE | trust-rollouts URL DEVICE | sync URL DEVICE [--apply] | poll URL DEVICE | status | configure system|health|timer on|off | configure health panel | config push|accept APP";
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
@@ -870,6 +890,13 @@ async fn main() -> Result<()> {
         && action == "configure"
     {
         return cli::configure(key, value).await;
+    }
+    if let [kind, action, app] = args.as_slice()
+        && kind == "config"
+        && matches!(action.as_str(), "push" | "accept")
+        && valid_device(app)
+    {
+        return configs::command(&client, action, app).await;
     }
     if args.first().is_some_and(|s| {
         matches!(

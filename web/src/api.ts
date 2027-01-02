@@ -13,6 +13,7 @@ export type FoundPackage = {
 };
 export type Found = { packages: FoundPackage[]; more: boolean };
 export type Problem = { summary: string; details: string; count: number; first_at: number; last_at: number; current: boolean };
+export type ConfigDraft = { files: Record<string, string>; at: number };
 export class Conflict extends Error {}
 export function api(onUnauthorized?: () => void) {
   async function request<T>(
@@ -90,6 +91,9 @@ export function api(onUnauthorized?: () => void) {
         `/v1/admin/devices/${encodeURIComponent(name)}/changes${before === undefined ? "" : `?before=${before}`}`,
       ),
     problems: (name: string) => request<Problem[]>(`/v1/admin/devices/${encodeURIComponent(name)}/problems`),
+    configDrafts: (name: string) => request<Record<string, ConfigDraft>>(`/v1/admin/devices/${encodeURIComponent(name)}/configs`),
+    rejectConfig: (name: string, app: string) =>
+      request<void>(`/v1/admin/devices/${encodeURIComponent(name)}/configs/${encodeURIComponent(app)}`, "DELETE"),
     remove: (device: string, { name, source, version }: import("./inventory").Installed) => request<number>(`/v1/admin/devices/${encodeURIComponent(device)}/remove`, "POST", { name, source, version }),
     removeMany: (device: string, items: import("./inventory").Installed[]) => request<number>(`/v1/admin/devices/${encodeURIComponent(device)}/removals`, "POST",
       items.map(({ name, source, version }) => ({ name, source, version }))),

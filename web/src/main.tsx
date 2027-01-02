@@ -32,12 +32,14 @@ import {
   RefreshCw,
   LogOut,
   FileJson,
+  FileCog,
   Plus,
   ListChecks,
 } from "lucide-react";
 import { Inspector } from "./Inspector";
 import { ago, Attention, Comparison, Reports, DeviceMeta, DeviceSummary, needsAttention, status } from "./Devices";
 import { Groups } from "./Groups";
+import type { ConfigPanel } from "./Configs";
 import { CopyCommand } from "./CopyCommand";
 import { Lazy } from "./Lazy";
 import { ask, ConfirmHost } from "./Confirm";
@@ -56,6 +58,8 @@ const Packages = lazy(async () => ({ default: (await import("./Packages")).Packa
 const Rollouts = lazy(async () => ({ default: (await import("./Rollouts")).Rollouts }));
 const McpAccess = lazy(async () => ({ default: (await import("./McpAccess")).McpAccess }));
 const Operations = lazy(async () => ({ default: (await import("./Operations")).Operations }));
+const Configs = lazy(async () => ({ default: (await import("./Configs")).Configs }));
+const ConfigForm = lazy(async () => ({ default: (await import("./Configs")).ConfigForm }));
 const Revisions = lazy(async () => ({ default: (await import("./Revisions")).Revisions }));
 const brand = (
   <div className="brand">
@@ -68,6 +72,7 @@ type Panel =
   | { kind: "revision" | "conflict"; profiles: Profiles; id: number }
   | { kind: "code"; name: string; code: string }
   | { kind: "json" }
+  | ConfigPanel
   | { kind: "mcp" }
   | { kind: "notifications" }
   | { kind: "bulk" };
@@ -300,6 +305,7 @@ function Dashboard({
     ["overview", t("main.overview"), LayoutDashboard, t("main.devices")],
     ["matrix", t("matrix.nav"), Grid3X3, t("matrix.heading")],
     ["groups", t("common.groups"), Layers, t("main.packageGroups")],
+    ["configs", t("configs.nav"), FileCog, t("configs.title")],
     ["packages", t("common.packages"), Package, t("main.installedPackages")],
     ["updates", t("common.updates"), Download],
     ["security", t("main.security"), ShieldCheck],
@@ -536,8 +542,9 @@ function Dashboard({
   // Devices are opened from the overview, so it stays marked on their pages.
   const section = page === "device" ? "overview" : page;
   const outdated = devices.filter(d => d.paired && d.system?.pending_updates).length;
+  const proposals = devices.reduce((sum, d) => sum + (d.drafts?.length ?? 0), 0);
   const narrow = useMedia("(max-width: 1100px)");
-  const extra = (id: string) => narrow && ["matrix", "groups", "history"].includes(id);
+  const extra = (id: string) => narrow && ["matrix", "groups", "configs", "history"].includes(id);
   const links = (shown: readonly (typeof pages)[number][]) => shown.map(([id, name, Icon]) => (
     <a
       key={name}
@@ -552,6 +559,7 @@ function Dashboard({
       <Icon />
       <span>{name}</span>
       {id === "groups" && <b>{Object.keys(profiles.groups).length}</b>}
+      {id === "configs" && admin && !!proposals && <b title={t("configs.proposals")}>{proposals}</b>}
       {id === "updates" && !!outdated && <b title={t("updates.devicesWithUpdates")}>{outdated}</b>}
     </a>
   ));
@@ -769,6 +777,11 @@ function Dashboard({
               )}
             </div>
           )}
+          {admin && page === "configs" && (
+            <button className="primary" disabled={busy} onClick={() => open({ kind: "config" })}>
+              <Plus /> {t("configs.add")}
+            </button>
+          )}
           {admin && page === "groups" && (
             <button
               className="primary"
@@ -781,6 +794,18 @@ function Dashboard({
           )}
         </div>
         {!panel && feedback}
+        {page === "configs" && (
+          <Lazy key="configs"><Configs fleet={{ ...fleet, profiles }} busy={busy} edit={app => open({ kind: "config", app })}
+            review={(device, app) => run(async () => {
+              const draft = (await client.configDrafts(device))[app];
+              if (draft) open({ kind: "config", app, proposal: { ...draft, device } });
+              else await refresh();
+            })}
+            reject={(device, app) => run(async () => {
+              await client.rejectConfig(device, app);
+              await refresh();
+            })} /></Lazy>
+        )}
         {selected && (
           <fieldset className="device-page" disabled={busy} key={selected.name}>
             <div className="tabs device-tabs">
@@ -961,6 +986,9 @@ function Dashboard({
           <fieldset disabled={busy}><Lazy>
             {admin && panel.kind === "mcp" && <McpAccess client={client} />}
             {admin && panel.kind === "notifications" && <Notifications enabled={fleet.notifications} client={client} />}
+            {admin && panel.kind === "config" && (
+              <ConfigForm panel={panel} profiles={profiles} reports={devices} publish={publish} />
+            )}
             {admin && panel.kind === "bulk" && (
               <BulkForm profiles={profiles} publish={publish} reports={devices} />
             )}

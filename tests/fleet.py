@@ -1,6 +1,7 @@
 """Exercise the local server against the disposable DB created in postgres.sh."""
 import bz2
 import gzip
+import hashlib
 import fcntl
 import json
 import os
@@ -1152,6 +1153,7 @@ api(operations, key, status=401)
 url, flow = begin("viewer")
 session = auth(url, flow)["Set-Cookie"].split(";")[0]
 api(operations, admin)
+viewer_session = session
 api('/v1/admin/notifications/test', admin, {}, 403)
 api(problems, admin, status=403)  # Installer output is for administrators.
 session = admin_session
@@ -1212,6 +1214,74 @@ refused = {'source': 'arch_audit', 'status': 'disabled_locally', 'patches': []}
 send(installed('git'), system=summary | {'security': refused})
 assert laptop_state()['system']['security'] == refused
 print('Security checks: group setting, device override, validation and local opt-out passed')
+# Application configs: a device proposes files, an administrator publishes them for others.
+propose, drafts = device + '/configs/kitty', '/v1/admin/devices/laptop/configs'
+kitty = {'kitty.conf': 'font_size 11', 'themes/dark.conf': 'background #000'}
+api(propose, 'invalid', kitty, 401)
+for bad in ({}, {'../x': 'a'}, {'local.conf': 'a'}, {'a': 'x' * 65537}, {'a': 'x\0'}):
+    api(propose, key, bad, 400)
+assert api(propose, key, kitty) is True
+assert laptop_state()['drafts'] == ['kitty'] and api(drafts, admin)['kitty']['files'] == kitty
+assert api(device + '/plan', key)['configs'] == {}, 'a proposal must not reach any device'
+session = viewer_session
+api(drafts, admin, status=403)
+api(drafts + '/kitty', admin, status=403, method='DELETE')
+session = admin_session
+api(drafts + '/kitty', admin, status=204, method='DELETE')
+assert laptop_state()['drafts'] == []
+api(propose, key, kitty)
+policy['configs'] = {'kitty': {'files': kitty | {'kitty.conf': 'other'}, 'groups': ['prod']}}
+publish_policy()
+assert laptop_state()['drafts'] == ['kitty'], 'different files are still waiting'
+policy['configs']['kitty']['files'] = kitty
+publish_policy()
+assert laptop_state()['drafts'] == [] and api(propose, key, kitty) is False
+assert api(device + '/plan', key)['configs'] == {'kitty': kitty}
+assert api(device + '/plan', key, platform='windows')['configs'] is None
+# The real agent: propose changed files, publish them, then write them on a fresh device.
+with tempfile.TemporaryDirectory() as home:
+    own, app = Path(home, '.config/packmesh'), Path(home, '.config/kitty')
+    for directory in (own.parent, own, app):
+        directory.mkdir(mode=0o700)
+    name = hashlib.sha256(f'{origin}/laptop'.encode()).hexdigest() + '.token'
+    for path, text in ((own / name, key), (own / 'agent.env', f'PACKMESH_URL={origin}\nPACKMESH_DEVICE=laptop\n')):
+        path.write_text(text)
+        path.chmod(0o600)
+    Path(home, 'pacman').write_text('#!/bin/sh\n[ "$1" = -Qmq ] || [ "$1" = -Qdq ] || echo git 1\n')
+    Path(home, 'pacman').chmod(0o700)
+
+    def agent(*args):
+        subprocess.run([Path('target/debug/packmesh-agent').resolve(), *args], capture_output=True, timeout=30, env={
+            'HOME': home, 'PATH': home, 'PACKMESH_TEST_PLATFORM': 'arch', 'PACKMESH_INSTALL_SOCKET': home + '/none'})
+
+    (app / 'kitty.conf').write_text('font_size 12')
+    (app / 'kitty.conf').chmod(0o600)
+    agent('config', 'push', 'kitty')
+    proposal = api(drafts, admin)['kitty']['files']
+    assert proposal == {'kitty.conf': 'font_size 12'}
+    agent('sync', origin, 'laptop')
+    assert laptop_state()['configs'] == {'kitty': 'conflict'} and not (app / 'themes').exists()
+    policy['configs']['kitty']['files'] = proposal | {'themes/dark.conf': 'background #111'}
+    publish_policy()
+    (app / 'kitty.conf').unlink()
+    agent('sync', origin, 'laptop')
+    assert laptop_state()['configs'] == {'kitty': 'ok'}
+    assert (app / 'themes/dark.conf').read_text() == 'background #111'
+    policy['configs']['kitty']['files'] = kitty
+    publish_policy()
+    sql("UPDATE device_access SET config_drafts='{}'")
+send(installed('git'), configs={'kitty': 'conflict'})
+assert laptop_state()['configs'] == {'kitty': 'conflict'}
+at_revision = {'revision': api(state, admin)['revision'], 'missing': []}
+for bad in ({'kitty': 'typo'}, {'nvim': 'ok'}):
+    api(device + '/report', key, at_revision | {'configs': bad}, 400)
+for n in range(20):
+    api(f'{device}/configs/app{n}', key, {'a': 'x'})
+api(propose, key, {'a': 'x'}, 409)
+sql("UPDATE device_access SET config_drafts='{}'")
+del policy['configs']
+publish_policy()
+print('Application configs: proposals, roles, limits, plan and reported state passed')
 # Group names are free text, so the metric must escape them.
 policy['groups']['a"b\\c\nd'] = []
 policy['devices']['laptop']['groups'].append('a"b\\c\nd')

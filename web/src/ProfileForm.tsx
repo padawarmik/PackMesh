@@ -10,7 +10,7 @@ import {
   initialGroups, managed, type Device,
   deviceFromForm,
   updateGuide, updatesItself,
-  bulkEdit, checksEnabled, dayLabels, followsChecks, formPackages, removeGroup, setGroup,
+  bulkEdit, checksEnabled, dayLabels, followsChecks, formPackages, removeDevice, removeGroup, setGroup,
   applyCommand,
   autoScope, aptScope, isApt, windowsScope,
   availableTemplates,
@@ -175,9 +175,7 @@ export function ProfileForm({ panel, profiles, report,
         )
       )
         return;
-      const next = structuredClone(profiles);
-      delete next.devices[name];
-      publish(() => next);
+      publish(() => removeDevice(profiles, name));
     } else {
       if (
         !await ask(t("profileForm.removeTheGroupFromAll", { name }), t("profileForm.delete"))

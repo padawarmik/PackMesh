@@ -211,8 +211,11 @@ nav b { margin-left: auto; font: 12px var(--mono); color: var(--muted); }
   .side .account button { margin: 0; }
   h1 { font-size: clamp(28px, 3vw, 40px); letter-spacing: -1.5px; }
 }
-@media (min-width: 861px) and (max-width: 1320px) {
+@media (min-width: 861px) and (max-width: 1500px) {
   nav > a svg { display: none; }
+}
+@media (min-width: 861px) and (max-width: 1320px) {
+  nav > a { padding-inline: 5px; }
 }
 @media (min-width: 861px) and (max-width: 1100px) {
   .side { padding-inline: 20px; }
@@ -335,6 +338,15 @@ dialog .actions { margin: 24px -24px -24px; bottom: -24px; padding-inline: 24px;
 .token small { display: block; }
 .code { user-select: all; color: var(--mint); font-size: 20px; }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+
+/* Configs ────────────────────────────────────────────── */
+.config-proposals { margin-bottom: 18px; }
+.config-file { padding-block: 10px; border-top: 1px solid var(--line); }
+.config-text { min-height: 180px; font-family: var(--mono); font-size: 12px; }
+.diff { max-height: 40svh; overflow: auto; margin-block: 8px; }
+.diff span { display: block; min-width: max-content; }
+.diff .added { color: var(--mint); }
+.diff .removed { color: var(--amber); }
 
 /* Comparison ─────────────────────────────────────────── */
 .tr { display: grid; grid-template-columns: 1.25fr 1fr 1fr 1.2fr; align-items: center; gap: 10px; padding: 12px 20px; border-top: 1px solid var(--line); font-size: 13px; }
