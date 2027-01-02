@@ -70,6 +70,7 @@ export function Inspector({ fleet, devices, busy, search, edit }: {
         </div>
         <p className="inspector-facts">
           {!!risk && <a className="danger" href={`#security/${encodeURIComponent(device.name)}`}>{riskLabel(device, risk)}</a>}
+          {edit && !!device.problems && <a className="amber" href={`#device/${encodeURIComponent(device.name)}/problems`}>{t("devices.agentProblems", { count: device.problems })}</a>}
           {!!device.system?.pending_updates && <a href={`#updates/${device.name}`}>{t("rollouts.toUpdate")} {device.system.pending_updates}</a>}
           {!!device.unmanaged && <a href={`#device/${encodeURIComponent(device.name)}/packages`}>{t("devices.outsideProfile")}: {device.unmanaged}</a>}
         </p>

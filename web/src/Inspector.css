@@ -23,7 +23,7 @@
 .inspector-row [aria-pressed=true] .glyph { color: var(--fg); }
 .inspector-link-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 /* A long device list scrolls with the page, so keep the selected device in view. */
-.inspector-detail { position: sticky; top: 16px; padding: clamp(16px, 2vw, 26px); }
+.inspector-detail { position: sticky; top: calc(var(--header) + 16px); padding: clamp(16px, 2vw, 26px); }
 .inspector-detail .device { text-decoration: none; color: var(--fg); max-width: 100%; }
 .inspector-detail .device:hover h2 { text-decoration: underline; text-decoration-color: var(--muted); }
 .inspector-detail h2 { font-size: 1.375rem; font-weight: 800; letter-spacing: -.65px; }
@@ -49,7 +49,7 @@
 }
 @media (max-width: 42.5em) {
   .inspector { grid-template-columns: minmax(0, 1fr); }
-  .inspector-detail { position: static; scroll-margin-top: 12px; }
+  .inspector-detail { position: static; }
   .inspector-detail .glyph { display: none; }
   .inspector-detail h2 { font-size: 1.1875rem; }
   .inspector-packages span, .inspector-packages code { gap: 4px; font-size: 0.75rem; }

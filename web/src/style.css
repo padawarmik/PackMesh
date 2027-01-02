@@ -22,6 +22,9 @@
   --critical: #c4342b;
   --radius: 13px;
   --mono: "IBM Plex Mono", monospace;
+  --header: 111px;
+  /* Content scrolled into view must stop below the sticky header. */
+  scroll-padding-top: calc(var(--header) + 16px);
   background: var(--bg);
   color: var(--fg);
 }
@@ -177,6 +180,9 @@ input:is([type="checkbox"], [type="radio"]) { accent-color: var(--brand); width:
 /* Shell ──────────────────────────────────────────────── */
 .shell { min-height: 100dvh; }
 .side {
+  position: sticky;
+  top: 0;
+  z-index: 5;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -242,14 +248,6 @@ nav b { margin-left: auto; font: 0.75rem var(--mono); color: var(--muted); }
 .controls .tabs .on { background: var(--soft); color: var(--accent); }
 main { width: 100%; max-width: 1240px; margin-inline: auto; padding: 38px clamp(16px, 3.4vw, 48px) 64px; }
 .title { margin-bottom: 24px; gap: 14px; }
-
-/* Needs action ─ */
-.attention { margin-bottom: 22px; }
-.attention ul { list-style: none; padding: 0; }
-.attention li { display: grid; grid-template-columns: minmax(0, 170px) minmax(0, 1fr); gap: 8px 16px; align-items: center; padding: 11px 20px; border-top: 1px solid var(--line); }
-.attention li > span { display: flex; flex-wrap: wrap; gap: 8px; }
-.attention a { text-decoration: none; padding: 4px 11px; }
-.attention a:hover { text-decoration: underline; }
 
 /* Device list ────────────────────────────────────────── */
 .card {
@@ -444,7 +442,8 @@ section > .operation ~ .link { margin: 12px 20px; }
 }
 @media (max-width: 53.75em) {
   .shell { display: block; padding-bottom: calc(62px + env(safe-area-inset-bottom)); }
-  .side { position: static; height: auto; flex-direction: row; align-items: center; gap: 10px; padding: 10px 14px; border-right: 0; border-bottom: 1px solid var(--line); }
+  :root { --header: 65px; }
+  .side { height: auto; flex-direction: row; align-items: center; gap: 10px; padding: 10px 14px; border-right: 0; border-bottom: 1px solid var(--line); }
   .side .brand { padding: 0; font-size: 1rem; }
   .side .brand img { width: 28px; height: 28px; }
   .side-foot { display: flex; flex-direction: row-reverse; gap: 14px; margin: 0 0 0 auto; padding: 0; border: 0; }
@@ -476,6 +475,11 @@ section > .operation ~ .link { margin: 12px 20px; }
   dialog .actions { bottom: -16px; margin: 20px -16px -16px; padding-inline: 16px; }
   dialog { padding: 16px; max-height: 96dvh; }
 }
+/* A phone held sideways has no height to spare. */
+@media (max-height: 30em) {
+  :root { --header: 0px; }
+  .side { position: static; }
+}
 @media (max-width: 40.625em) {
   button { min-height: 42px; }
   .pad { padding: 16px; }
@@ -485,7 +489,6 @@ section > .operation ~ .link { margin: 12px 20px; }
   .title .device-actions .primary { order: -1; flex: 1 1 100%; }
   .device-actions .menu { flex: 1; }
   .device-actions summary { justify-content: center; min-height: 42px; }
-  .attention li { grid-template-columns: minmax(0, 1fr); padding-inline: 16px; }
   .tabs { width: 100%; }
   .tabs button { flex: auto; min-height: 40px; padding-inline: 6px; font-size: 0.75rem; }
   .controls .search, .controls select, .inventory .search { flex: 1 1 100%; }

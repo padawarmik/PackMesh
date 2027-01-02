@@ -71,8 +71,26 @@ const languages = ["pl", "en", "de", "it", "fr"];
       }
       await picker.selectOption("pl");
       await page.locator("html[lang=pl]").waitFor();
+      // The bar stays at the top, and --header matches its height so nothing hides under it.
+      await page.setViewportSize({ width, height: 500 });
+      await page.evaluate(() => window.scrollTo(0, 600));
+      const bar = await page.locator(".side").evaluate(e => ({ scrolled: scrollY, top: e.getBoundingClientRect().top,
+        height: e.offsetHeight, expected: parseFloat(getComputedStyle(e).getPropertyValue("--header")),
+        onTop: e.contains(document.elementFromPoint(innerWidth / 2, e.offsetHeight - 4)) }));
+      assert.ok(bar.scrolled > 0);
+      assert.deepEqual([bar.top, bar.height, bar.onTop], [0, bar.expected, true], `sticky bar at ${width}px`);
+      await shot(`scrolled-${width}`, false);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.setViewportSize({ width, height: 844 });
       await shot(`overview-${width}`, false);
     }
+
+    // A phone held sideways keeps only the bottom menu on the screen.
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.evaluate(() => window.scrollTo(0, 300));
+    assert.ok(await page.locator(".side").evaluate(e => scrollY > 0 && e.getBoundingClientRect().bottom <= 0), "the top bar scrolls away");
+    assert.equal(await nav.evaluate(e => Math.round(e.getBoundingClientRect().bottom)), 390);
+    await page.evaluate(() => window.scrollTo(0, 0));
 
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await picker.evaluate(e => e.selectedOptions[0].text), "PL");
