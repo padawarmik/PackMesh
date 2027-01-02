@@ -16,11 +16,12 @@ const assert = require("node:assert/strict");
     assert.equal(await page.locator(".installed-row button:enabled").count(), 1);
     const response = page.waitForResponse(r => r.url().endsWith("/devices/laptop/remove"));
     await button.click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Odinstaluj" }).click();
     const queued = await response;
     assert.equal(queued.status(), 200);
     assert.deepEqual(queued.request().postDataJSON(), { source: "winget", name: "Vendor.App", version: "2.0" });
     await page.getByText(/Zlecono odinstalowanie.*Vendor.App/).waitFor();
-    console.log("Browser: one click queued the exact Windows package");
+    console.log("Browser: one confirmation queued the exact Windows package");
   } finally {
     await browser.close();
   }

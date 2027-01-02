@@ -30,6 +30,7 @@ test("offline devices, empty profiles, counts and canary results say what is kno
   });
   t.after(() => server.close());
   const { Card, DeviceSummary, Reports, status, tone } = await server.ssrLoadModule("/src/Devices.tsx");
+  const { Inspector } = await server.ssrLoadModule("/src/Inspector.tsx");
   const { OperationList } = await server.ssrLoadModule("/src/Operations.tsx");
   const render = (component, props) => renderToStaticMarkup(createElement(component, props));
   const fleet = (d, groups = ["base"]) => ({ admin: true, server_version: "0.14.0", revision: 3, devices: [d], operations: [],
@@ -40,8 +41,11 @@ test("offline devices, empty profiles, counts and canary results say what is kno
   assert.match(card(device), /Bez braków/);
   assert.match(card(device), /Podatne pakiety: 14/);
   assert.doesNotMatch(card(device), /stary agent/);
-  assert.match(card({ ...device, agent_version: "0.12.0" }), /stary agent/);
-  assert.match(card(device, []), /flex muted.*Pusty profil.*Przypisz grupę/);
+  assert.doesNotMatch(card({ ...device, agent_version: "0.12.0", unmanaged: 3 }), /stary agent|Poza profilem/, "one problem per row");
+  assert.match(card(device, []), /flex muted.*Pusty profil/);
+  const inspector = (d, groups) => render(Inspector, { fleet: fleet(d, groups), devices: [d], search: "" }).split("inspector-detail")[1];
+  assert.match(inspector({ ...device, agent_version: "0.12.0", unmanaged: 3 }), /stary agent.*Podatne pakiety: 14.*Poza profilem: 3/);
+  assert.match(inspector(device, []), /Przypisz grupę/);
 
   const offline = { ...device, connection: "offline" };
   assert.equal(tone(offline, 3), "muted");

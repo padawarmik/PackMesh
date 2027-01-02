@@ -55,7 +55,7 @@ const path = require("node:path");
     await page.getByText("Żadne urządzenie nie ma takiego pakietu.").waitFor();
     assert.equal(new URL(page.url()).hash, "#packages/none");
     await page.goto("http://packmesh.test/#overview");
-    await page.locator(".card").getByText("Poza profilem: 1").waitFor();
+    await page.locator(".inspector-detail").getByText("Poza profilem: 1").waitFor();
     await page.locator(".card").click();
     await page.getByRole("button", { name: "Pakiety", exact: true }).click();
     await page.getByLabel("Tylko poza profilem (1)").check();

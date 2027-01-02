@@ -16,7 +16,9 @@ const assert = require("node:assert/strict");
     await page.locator('[name=groups][value=media]').check();
     await page.getByRole("button", {name: "Opublikuj", exact: true}).click();
     await page.getByRole("button", {name: "Wróć do przeglądu"}).click();
-    await laptop.getByText(/Według ostatniego spisu/).waitFor();
+    await laptop.waitFor();
+    await page.locator(".inspector-list button").filter({ hasText: "laptop" }).click();
+    await page.locator(".inspector-detail").getByText(/Według ostatniego spisu/).waitFor();
     assert.match(await laptop.innerText(), /Brakujące: 2 z 4/);
     for (const width of [1280, 390, 320]) {
       await page.setViewportSize({width, height: 860});

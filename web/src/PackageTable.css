@@ -1,18 +1,18 @@
 dialog:has(.package-table) { width: min(960px, 94%); }
-.package-table > table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
+.package-table > table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.8125rem; }
 .package-table > table :is(td, th) { padding: 9px 10px 9px 0; vertical-align: middle; }
 .package-table > table tbody tr { border-top: 1px solid var(--line); }
-.package-table thead th { color: var(--muted); font-size: 12px; font-weight: 510; }
+.package-table thead th { color: var(--muted); font-size: 0.75rem; font-weight: 510; }
 .package-table tbody th { font-weight: 400; }
 .package-table tbody > tr > :is(td, th) { overflow-wrap: anywhere; }
 .package-table thead th:nth-child(5) { width: 28%; }
-.package-table td > .link { padding-inline: 0; text-align: left; font: 12px var(--mono); overflow-wrap: anywhere; white-space: normal; }
+.package-table td > .link { padding-inline: 0; text-align: left; font: 0.75rem var(--mono); overflow-wrap: anywhere; white-space: normal; }
 .package-table td > .link.amber { color: var(--amber); }
-.package-table td > span { font: 12px var(--mono); }
+.package-table td > span { font: 0.75rem var(--mono); }
 .package-remove { width: 32px; min-height: 32px; padding: 0; color: var(--muted); background: none; }
 .package-table > table .package-editor { border-top: 0; }
 .package-target { padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--raised); }
-@media (max-width: 650px) {
+@media (max-width: 40.625em) {
   .package-table > table :is(tbody, tr, td, th), .package-table > table { display: block; }
   .package-table > table thead { display: none; }
   .package-table > table tbody tr { position: relative; padding: 10px 0; }

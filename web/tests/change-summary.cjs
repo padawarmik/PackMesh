@@ -41,6 +41,7 @@ const path = require("node:path");
     await summary.getByText("+winget:Git.Git").waitFor();
     await summary.getByText("zainstaluje się samo, jeśli brakuje").waitFor();
     await page.goto("http://packmesh.test/#device/lab");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Odrzuć zmiany" }).click();
     await settings();
     await page.locator("[name=mode][value=auto]").check({ force: true });
     await summary.getByText("+vim").waitFor();
@@ -48,6 +49,7 @@ const path = require("node:path");
 
     // A mapping confirmed with Enter changes no form control.
     await page.goto("http://packmesh.test/#groups");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Odrzuć zmiany" }).click();
     await page.getByRole("button", { name: "Edytuj" }).click();
     await summary.getByText("Żadne urządzenie się nie zmieni.").waitFor();
     await page.getByRole("button", { name: "git, Windows: pominięty" }).click();

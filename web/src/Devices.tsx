@@ -30,7 +30,6 @@ import {
   flatpakStatus,
   blockedInstalls,
   legacyWarning,
-  outdatedAgent,
   outdatedAgentNote,
   type Device,
   type Fleet,
@@ -232,21 +231,22 @@ export function DeviceSummary({
 }
 const vendorPatches = (d: Device) => isApt(d.platform) || d.platform === "windows";
 /** Known security findings, or null when the device has no scan result. */
-function risks(d: Device) {
+export function risks(d: Device) {
   if (!d.paired || !d.system) return null;
   if (vendorPatches(d)) return d.system.security?.status === "partial" ? d.system.security.patches.length : null;
   return d.system.vulnerable_packages ?? null;
 }
 /** Vendors report patches, Arch reports packages. Neither is a number of CVEs. */
-function riskLabel(d: Device, count: number) {
+export function riskLabel(d: Device, count: number) {
   return vendorPatches(d)
     ? t("devices.securityPatchesCount", { count })
     : t("devices.vulnerablePackagesCount", { count });
 }
-/** What needs action on a device, most serious first, with a link to where it is handled. */
-export function issues(d: Device, revision: number) {
+type Issue = { text: string; tone: string; href: string };
+/** What needs action besides the package state, most serious first. */
+function otherIssues(d: Device, revision: number) {
   const id = encodeURIComponent(d.name);
-  const found: { text: string; tone: string; href: string }[] = [];
+  const found: Issue[] = [];
   const risk = risks(d);
   if (risk) found.push({ text: riskLabel(d, risk), tone: "danger", href: `#security/${id}` });
   const agent = agentStatus(d, revision);
@@ -258,9 +258,15 @@ export function issues(d: Device, revision: number) {
   }
   if (d.problems)
     found.push({ text: t("devices.agentProblems", { count: d.problems }), tone: "amber", href: `${href}/problems` });
+  return found;
+}
+/** What needs action on a device, most serious first, with a link to where it is handled. */
+export function issues(d: Device, revision: number) {
+  const href = `#device/${encodeURIComponent(d.name)}`;
+  const found = otherIssues(d, revision);
   if (fresh(d, revision) && d.missing.length)
     found.push({ text: t("devices.missingPackagesCount", { count: d.missing.length }), tone: "amber", href });
-  else if (agent.tone === "mint" && tone(d, revision) !== "mint")
+  else if (agentStatus(d, revision).tone === "mint" && tone(d, revision) !== "mint")
     found.push({ text: status(d, revision), tone: "muted", href });
   return found;
 }
@@ -268,7 +274,7 @@ export function needsAttention(d: Device, revision: number) {
   return issues(d, revision).length > 0;
 }
 export function Attention({ fleet, showAll }: { fleet: Fleet; showAll: () => void }) {
-  const limit = 5;
+  const limit = 3;
   const rank = ["danger", "amber", "muted"];
   const list = fleet.devices
     .map(d => ({ name: d.name, found: issues(d, fleet.revision) }))
@@ -317,9 +323,9 @@ export function Card({ device: d, fleet, busy, selected, select }: {
   const known = fresh(d, fleet.revision) && !states.includes("unknown");
   const missing = states.filter(state => state === "missing").length;
   const Badge = !known ? CircleHelp : !packages.size ? Minus : missing ? CircleAlert : CircleCheck;
-  const color = !known || !packages.size ? "muted" : missing ? "danger" : "mint";
-  const risk = risks(d);
-  const agent = agentStatus(d, fleet.revision);
+  const color = !known || !packages.size ? "muted" : missing ? "amber" : "mint";
+  // The rest is in the details beside the list.
+  const issue = otherIssues(d, fleet.revision)[0];
   return (
     <div className="inspector-row">
       <button className="device" aria-pressed={selected} onClick={select} disabled={busy}>
@@ -341,13 +347,7 @@ export function Card({ device: d, fleet, busy, selected, select }: {
             : missing ? t("devices.missingOf", { count: missing, total: packages.size })
             : t("devices.noMissingPackagesCount", { total: packages.size })}
         </span>
-        {!packages.size && <small>{t("devices.assignAGroupOrPackages")}</small>}
-        {outdatedAgent(d.agent_version, fleet.server_version) && <small className="amber">{t("devices.outdatedAgent")}</small>}
-        {d.revision !== null && (d.projected || !known) && <small>{source(d)} #{d.revision}</small>}
-        {agent.tone !== "mint" && <small className={agent.tone}>{agent.label}</small>}
-        {!!d.unmanaged && <small>{t("devices.outsideProfile")}: {d.unmanaged}</small>}
-        {d.system?.pending_updates != null && <small>{t("devices.available")}: {d.system.pending_updates}</small>}
-        {risk !== null && <small className={risk ? "danger" : ""}>{riskLabel(d, risk)}</small>}
+        {issue && <small className={issue.tone}>{issue.text}</small>}
         <ChevronRight className="muted" />
       </a>
     </div>

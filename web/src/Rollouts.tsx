@@ -143,7 +143,7 @@ export function Rollouts({ client, fleet, hash = "#updates", go = () => {} }: {
     }
   }
   async function cancel(job: Rollout) {
-    if (await ask(`${t("updates.job", { id: job.id })} · ${job.device}\n${range(job)}`, t("updates.cancel")))
+    if (await ask(`${t("updates.job", { id: job.id })} · ${job.device}\n${range(job)}`, t("updates.cancel"), true))
       await run(() => client.cancelRollout(job), t("updates.tooLate"));
   }
   const view = hash === HISTORY ? HISTORY : hash === MANY && fleet.admin ? MANY : "#updates";

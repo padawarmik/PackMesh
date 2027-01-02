@@ -67,6 +67,7 @@ const path = require("node:path");
     }
     await page.getByRole("button", { name: "Zamknij" }).click();
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "sidebar at 320");
+    await page.locator("nav summary").click();
     await page.getByRole("button", { name: "Agenci AI (MCP)" }).click();
     await page.getByText(/Nieużywany · Odczyt/).waitFor();
     assert.equal(await page.getByText(secret).count(), 0, "the token is shown once");

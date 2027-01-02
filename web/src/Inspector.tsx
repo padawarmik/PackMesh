@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { ArrowUpRight, Check, CircleHelp, Minus, Package, Pencil } from "lucide-react";
-import { Card, DeviceIcon, reveal, seen, status } from "./Devices";
+import { Card, DeviceIcon, reveal, riskLabel, risks, seen, status } from "./Devices";
 import { agentStatus } from "./agent-status";
 import { t } from "./i18n";
 import { devicePackages } from "./matrix";
@@ -19,6 +19,7 @@ export function Inspector({ fleet, devices, busy, search, edit }: {
   const device = devices.find(d => d.name === name) ?? devices[0];
   const profile = fleet.profiles.devices[device.name];
   const agent = agentStatus(device, fleet.revision);
+  const risk = risks(device);
   const packages = [...devicePackages(fleet, device)].map(([pkg, state]) =>
     [pkg, device.connection === "offline" ? "unknown" : state] as const);
   const missing = packages.filter(([, state]) => state === "missing").map(([pkg]) => pkg);
@@ -67,8 +68,11 @@ export function Inspector({ fleet, devices, busy, search, edit }: {
           {device.agent_version && <small>v{device.agent_version.replace(/^v/, "")}</small>}
           {outdatedAgent(device.agent_version, fleet.server_version) && <small className="amber">{t("devices.outdatedAgent")}</small>}
         </div>
-        {!!device.system?.pending_updates && <p><a href={`#updates/${device.name}`}>
-          {t("rollouts.toUpdate")} {device.system.pending_updates}</a></p>}
+        <p className="inspector-facts">
+          {!!risk && <a className="danger" href={`#security/${encodeURIComponent(device.name)}`}>{riskLabel(device, risk)}</a>}
+          {!!device.system?.pending_updates && <a href={`#updates/${device.name}`}>{t("rollouts.toUpdate")} {device.system.pending_updates}</a>}
+          {!!device.unmanaged && <a href={`#device/${encodeURIComponent(device.name)}/packages`}>{t("devices.outsideProfile")}: {device.unmanaged}</a>}
+        </p>
         <h3>{t("common.profilePackages")}</h3>
         {!packages.length && <p>{t("devices.assignAGroupOrPackages")}</p>}
         <ul className="inspector-packages" key={device.name}>
@@ -76,7 +80,7 @@ export function Inspector({ fleet, devices, busy, search, edit }: {
             <li key={pkg} className={matches(pkg) ? "match" : ""}>
               <code><Package />{pkg}</code>
               {state === "unknown" ? <span className="muted"><CircleHelp />{t("common.unknown")}</span>
-                : state === "missing" ? <span className="danger"><Minus />{t("common.missing")}</span>
+                : state === "missing" ? <span className="amber"><Minus />{t("common.missing")}</span>
                 : <span className="mint"><Check />{t("devices.installed")}</span>}
             </li>
           ))}

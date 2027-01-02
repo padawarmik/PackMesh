@@ -57,7 +57,7 @@ export function McpAccess({ client }: { client: ReturnType<typeof api> }) {
             </small>
           </div>
           <button className="danger" aria-label={t("mcpAccess.revokeToken", { name: token.name })} onClick={async () => {
-            if (await ask(t("mcpAccess.revokeTokenTheAgentLoses", { name: token.name }), t("mcpAccess.revoke")))
+            if (await ask(t("mcpAccess.revokeTokenTheAgentLoses", { name: token.name }), t("mcpAccess.revoke"), true))
               void run(async () => {
                 await client.revokeMcpToken(token.id);
                 if (created?.name === token.name) setCreated(undefined);

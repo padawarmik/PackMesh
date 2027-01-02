@@ -253,7 +253,7 @@ Runtime dependencies can require substantial disk space. Apps are not launched,
 updated or removed. Unavailable or unverified apps stay in the missing list;
 the dashboard shows a reason. Interactive approval still uses the normal `flathub` remote.
 
-### One-click removal
+### Removal from the dashboard
 
 An admin can queue one exact package from the last successful inventory in Auto.
 Only scheduled polls advertising removal support can claim it. A changed profile

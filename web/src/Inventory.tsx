@@ -1,6 +1,6 @@
 import { t, locale } from "./i18n.ts";
 import { useEffect, useMemo, useState } from "react";
-import { Search, X } from "lucide-react";
+import { Search, Trash2 } from "lucide-react";
 import { ask } from "./Confirm";
 import { GroupSplit, outsideProfile } from "./GroupTools";
 import { validate, type Fleet, type Profiles } from "./profiles";
@@ -329,10 +329,13 @@ function Packages({
                           : t("inventory.waitUntilTheOperationEnds"))}
                         disabled={!remove || !!block.item(left)}
                         onClick={async () => {
-                          if (!left.dependency || await ask(t("inventory.wasInstalledAutomaticallyWithAnother", { name: left.name }), t("inventory.uninstall"))) remove?.([left]);
+                          const question = left.dependency
+                            ? t("inventory.wasInstalledAutomaticallyWithAnother", { name: left.name })
+                            : t("inventory.uninstallConfirm", { name: left.name, device: name });
+                          if (await ask(question, t("inventory.uninstall"), true)) remove?.([left]);
                         }}
                       >
-                        <X size={16} aria-hidden="true" />
+                        <Trash2 aria-hidden="true" />
                       </button>
                     )}
                   </div>
@@ -351,7 +354,7 @@ function Packages({
               title={removable.length > 50 ? t("inventory.uninstallAtMost50") : undefined}
               onClick={async () => {
                 const packages = removable.map(item => item.name).join(", ");
-                if (await ask(t("inventory.uninstallSelectedConfirm", { packages, device: name }), t("inventory.uninstall")))
+                if (await ask(t("inventory.uninstallSelectedConfirm", { packages, device: name }), t("inventory.uninstall"), true))
                   remove?.(removable, () => setSelection(new Map()));
               }}>
               {t("inventory.uninstallSelected", { count: removable.length, total: selection.size })}

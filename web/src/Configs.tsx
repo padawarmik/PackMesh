@@ -1,11 +1,12 @@
 import { FileCog, Layers, MonitorSmartphone } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { ConfigDraft } from "./api";
 import { ask } from "./Confirm";
 import { ChangeSummary } from "./ChangeSummary";
 import { ago } from "./Devices";
 import { t } from "./i18n.ts";
 import { lineDiff } from "./line-diff.ts";
+import { useUnsaved } from "./unsaved";
 import { assignedConfigs, setConfig, syncsConfigs, type ConfigAction, type Device, type Fleet, type Profiles } from "./profiles";
 
 export type ConfigPanel = { kind: "config"; app?: string; proposal?: ConfigDraft & { device: string } };
@@ -43,7 +44,7 @@ function DeviceState({ device: d, app, fleet, busy, request }: {
         ? <div className="row config-conflict">
           <button className="outline" disabled={disabled} onClick={() => request(d.name, app, "fetch")}>{t("configs.fetchLocal")}</button>
           <button className="outline" disabled={disabled} onClick={async () => {
-            if (await ask(t("configs.replaceQuestion", { app, device: d.name }), t("configs.replace"))) request(d.name, app, "replace");
+            if (await ask(t("configs.replaceQuestion", { app, device: d.name }), t("configs.replace"), true)) request(d.name, app, "replace");
           }}>{t("configs.replace")}</button>
         </div>
         : <small>{t("configs.autoOnly")}</small>)}
@@ -107,7 +108,7 @@ export function Configs({ fleet, busy, edit, review, reject, request, cancel }: 
             <div className="row token" key={`${device}/${app}`}>
               <div className="grow"><strong>{app}</strong><small>{device}</small></div>
               <button className="danger" disabled={busy} onClick={async () => {
-                if (await ask(t("configs.rejectQuestion", { app, device }), t("configs.reject"))) reject(device, app);
+                if (await ask(t("configs.rejectQuestion", { app, device }), t("configs.reject"), true)) reject(device, app);
               }}>{t("configs.reject")}</button>
               <button className="primary" disabled={busy} onClick={() => review(device, app)}>{t("configs.review")}</button>
             </div>
@@ -159,7 +160,7 @@ function Targets({ label, names, chosen, change }: {
       <div className="row choices">
         {names.map(name => (
           <label key={name}>
-            <input type="checkbox" checked={chosen.includes(name)}
+            <input type="checkbox" name={label} value={name} checked={chosen.includes(name)}
               onChange={e => change(names.filter(id => id === name ? e.target.checked : chosen.includes(id)))} />
             {name}
           </label>
@@ -181,6 +182,8 @@ export function ConfigForm({ panel, profiles, reports, publish }: {
   const [groups, setGroups] = useState(saved?.groups ?? []);
   const [devices, setDevices] = useState(saved ? saved.devices ?? [] : proposal ? [proposal.device] : []);
   const [path, setPath] = useState("");
+  const form = useRef<HTMLFormElement>(null);
+  useUnsaved(form);
   const draft = () => {
     if (!panel.app && Object.hasOwn(profiles.configs ?? {}, app)) throw Error(t("profileForm.alreadyExists", { id: app }));
     return setConfig(profiles, app, { files, groups, devices });
@@ -199,7 +202,7 @@ export function ConfigForm({ panel, profiles, reports, publish }: {
     setPath("");
   }
   return (
-    <form autoComplete="off" onSubmit={e => { e.preventDefault(); publish(draft); }}>
+    <form ref={form} autoComplete="off" onSubmit={e => { e.preventDefault(); publish(draft); }}>
       <h2 id="title">{panel.app ? `${t("configs.config")} ${panel.app}` : t("configs.add")}</h2>
       {proposal && <p>{t("configs.proposedBy", { device: proposal.device })} {ago(proposal.at)}.</p>}
       {!!proposal?.skipped?.length && (
@@ -211,7 +214,7 @@ export function ConfigForm({ panel, profiles, reports, publish }: {
       {!panel.app && (
         <label>
           {t("configs.directory")}
-          <input value={app} required pattern="[A-Za-z0-9_\-]+" placeholder="kitty" onChange={e => setApp(e.target.value)} />
+          <input name="app" value={app} required pattern="[A-Za-z0-9_\-]+" placeholder="kitty" onChange={e => setApp(e.target.value)} />
         </label>
       )}
       <p className="amber">{t("configs.warning")}</p>
@@ -225,7 +228,7 @@ export function ConfigForm({ panel, profiles, reports, publish }: {
             {text === undefined
               ? <button type="button" onClick={() => setFiles({ ...files, [name]: published[name] })}>{t("main.restore")}</button>
               : <>
-                <textarea className="config-text" aria-label={name} spellCheck={false} value={text}
+                <textarea className="config-text" name={`file:${name}`} aria-label={name} spellCheck={false} value={text}
                   onChange={e => setFiles({ ...files, [name]: e.target.value })} />
                 <button type="button" className="danger" onClick={() => {
                   const { [name]: _, ...rest } = files;
@@ -248,7 +251,7 @@ export function ConfigForm({ panel, profiles, reports, publish }: {
       <div className="row actions">
         {saved && panel.app && (
           <button type="button" className="danger" onClick={async () => {
-            if (await ask(t("configs.deleteQuestion", { app }), t("profileForm.delete"))) publish(() => setConfig(profiles, app));
+            if (await ask(t("configs.deleteQuestion", { app }), t("profileForm.delete"), true)) publish(() => setConfig(profiles, app));
           }}>{t("configs.delete")}</button>
         )}
         <button className="primary">{t("common.publish")}</button>
