@@ -1360,6 +1360,40 @@ with tempfile.TemporaryDirectory() as home:
         publish_changes(bad, 400)
     publish_changes({'kitty.conf': 'x'}, 401, token='invalid')
     publish_changes({'kitty.conf': 'x'}, 409, revision=before)
+    # Files waiting for review get the newer contents, so publishing them loses nothing.
+    ask()
+    poll()
+    assert api(drafts, admin)['kitty']['files'] == published | {'new.conf': 'token'}
+    published['kitty.conf'] = 'font_size 15'
+    assert edit('font_size 15') == (before + 2, published, 'ok')
+    assert api(drafts, admin)['kitty']['files'] == published | {'new.conf': 'token'}
+    api(drafts + '/kitty', admin, status=204, method='DELETE')
+    # A waiting uninstall is not cancelled by a saved file.
+    sql("INSERT INTO operations(device,actor,action,result,removal) VALUES('other','test','remove','queued','{}')")
+    (app / 'kitty.conf').write_text('font_size 16')
+    poll()
+    api('/v1/admin/devices/laptop/sync', admin, method='POST')
+    poll()
+    assert api(state, admin)['revision'] == before + 2 and laptop_state()['configs'] in (None, {})
+    sql("DELETE FROM operations WHERE device='other' AND action='remove'")
+    # A config that cannot be read does not stop the next one.
+    broken = app.parent / 'alacritty'
+    broken.mkdir(mode=0o700)
+    (broken / 'a.toml').symlink_to('/dev/null')
+    policy['configs']['kitty']['files'] = published
+    policy['configs']['alacritty'] = {'files': {'a.toml': 'a'}, 'groups': ['prod'], 'source': 'laptop'}
+    before = publish_policy()
+    published = published | {'kitty.conf': 'font_size 17'}
+    assert edit('font_size 17') == (before + 1, published, 'ok')
+    assert laptop_state()['configs']['alacritty'] == 'failed'
+    del policy['configs']['alacritty']
+    # The answer to a publication got lost, and an administrator restored the older version.
+    saved = json.loads((own / 'configs.json').read_text())
+    digest = lambda text: hashlib.sha256(text.encode()).hexdigest()
+    saved |= {'kitty/kitty.conf': digest('font_size 15'), '?kitty/kitty.conf': f"{digest('font_size 17')}:{before}"}
+    (own / 'configs.json').write_text(json.dumps(saved))
+    before = publish_policy()
+    assert edit('font_size 17') == (before, policy['configs']['kitty']['files'], 'conflict'), 'the restore stays'
     # Both sides changed: the administrator decides.
     policy['configs']['kitty']['files'] = kitty | {'kitty.conf': 'font_size 20'}
     before = publish_policy()

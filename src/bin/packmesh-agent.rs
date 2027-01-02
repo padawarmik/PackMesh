@@ -480,18 +480,17 @@ async fn sync(
     };
     if write == configs::Write::Always
         && let Some(list) = &mut plan.configs
-        && let Err(e) = configs::publish(
+    {
+        configs::publish(
             client,
             endpoint,
             token,
             dir,
             &plan.config_sources,
             (&mut plan.revision, list),
+            &mut run.problems,
         )
-        .await
-    {
-        run.problems
-            .push(format!("Local config changes were not published: {e}"));
+        .await;
     }
     let synced = match &plan.configs {
         Some(list) if !list.is_empty() => Some(

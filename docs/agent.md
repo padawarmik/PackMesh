@@ -399,7 +399,7 @@ assigned device in Auto as the source. Its next sync, at most about 15 minutes l
 publishes changes saved in the published files, and other devices in Auto then write them.
 
 - New files still have to be fetched and reviewed, because they can hold secrets.
-- Empty files are not published.
+- Empty files are not published. During an uninstall on any device, publishing waits.
 - If the published version changed too, it stays a conflict for an administrator.
 - History lists these publications as `agent DEVICE`.
 - Whoever controls the source device can run code on the other devices in Auto that

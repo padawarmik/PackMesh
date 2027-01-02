@@ -183,13 +183,36 @@ pub(super) async fn publish_changes(
     Json(change): Json<Changes>,
 ) -> Api<Json<i64>> {
     let (revision, profiles, _) = authorized(&f, &h, &name).await?;
+    check_config(&app, &change.files).map_err(|_| INVALID)?;
     if change.revision != revision || !profiles.config_sources(&name).contains(&app.as_str()) {
         return Err(Status::CONFLICT);
     }
     let published = profiles.config(&app).ok_or(Status::CONFLICT)?;
-    if change.files.is_empty() || !change.files.keys().all(|path| published.contains_key(path)) {
+    if !change.files.keys().all(|path| published.contains_key(path)) {
         return Err(INVALID);
     }
+    // A new revision cancels waiting uninstalls, so a saved file must not cause one.
+    let removing: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM operations WHERE finished_at IS NULL AND removal IS NOT NULL)",
+    )
+    .fetch_one(&f.pool)
+    .await
+    .map_err(|e| db(e))?;
+    if removing {
+        return Err(Status::LOCKED);
+    }
+    // Files fetched from this device earlier must not bring back their older contents.
+    sqlx::query(
+        "UPDATE device_access SET config_drafts = jsonb_set(config_drafts, ARRAY[$2::text,'files'],
+            (config_drafts->$2->'files') || $3::jsonb)
+         WHERE name=$1 AND config_drafts ? $2",
+    )
+    .bind(&name)
+    .bind(&app)
+    .bind(json!(change.files).to_string())
+    .execute(&f.pool)
+    .await
+    .map_err(|e| db(e))?;
     let Json(mut value) = super::revision(State(f.clone()), Path(revision)).await?;
     for (path, text) in change.files {
         value["configs"][&app]["files"][path] = json!(text);
