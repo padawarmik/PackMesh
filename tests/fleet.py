@@ -1,6 +1,7 @@
 """Exercise the local server against the disposable DB created in postgres.sh."""
 import bz2
 import gzip
+import hashlib
 import fcntl
 import json
 import os
@@ -1152,6 +1153,7 @@ api(operations, key, status=401)
 url, flow = begin("viewer")
 session = auth(url, flow)["Set-Cookie"].split(";")[0]
 api(operations, admin)
+viewer_session = session
 api('/v1/admin/notifications/test', admin, {}, 403)
 api(problems, admin, status=403)  # Installer output is for administrators.
 session = admin_session
@@ -1212,6 +1214,133 @@ refused = {'source': 'arch_audit', 'status': 'disabled_locally', 'patches': []}
 send(installed('git'), system=summary | {'security': refused})
 assert laptop_state()['system']['security'] == refused
 print('Security checks: group setting, device override, validation and local opt-out passed')
+# Application configs: an administrator fetches files from a device and publishes them for others.
+propose, drafts = device + '/configs/kitty', '/v1/admin/devices/laptop/configs'
+requests = '/v1/admin/devices/laptop/config-requests'
+kitty = {'kitty.conf': 'font_size 11', 'themes/dark.conf': 'background #000'}
+
+
+def proposal(files, **extra):
+    return {'files': files} | extra
+
+
+def ask(action='fetch', app='kitty', status=204):
+    api(f'{requests}/{app}', admin, {'action': action}, status)
+
+
+send(installed('git'))
+api(propose, 'invalid', proposal(kitty), 401)
+api(propose, key, proposal(kitty), 409)  # Only files that were asked for.
+ask('typo', status=422)
+ask(app='packmesh', status=400)
+ask('replace', status=409)  # Not assigned.
+session = viewer_session
+ask(status=403)
+session = admin_session
+ask()
+assert laptop_state()['operation']['result'] == 'queued', 'the device must act at its next poll'
+assert api(device + '/plan', key)['config_requests'] == {'kitty': 'fetch'}
+assert api(device + '/plan', key, platform='windows')['config_requests'] == {}
+running = api(device + '/claim', key, {'scheduled': True})
+ask(app='nvim', status=409)  # This sync may already have its plan.
+assert list(laptop_state()['config_requests']) == ['kitty']
+for bad in ({}, {'../x': 'a'}, {'local.conf': 'a'}, {'a': 'x' * 65537}, {'a': 'x\0'}):
+    api(propose, key, proposal(bad), 400)
+api(propose, key, proposal(kitty, skipped=['icon.png: binary\n']), 204)
+send(installed('git'), operation_id=running, config_requests={'kitty': '', 'other': 'x'})
+assert laptop_state()['config_requests'] == {} and laptop_state()['drafts'] == ['kitty']
+draft = api(drafts, admin)['kitty']
+assert draft['files'] == kitty and draft['skipped'] == ['icon.png: binary']
+assert api(device + '/plan', key)['configs'] == {}, 'fetched files must not reach any device'
+session = viewer_session
+api(drafts, admin, status=403)
+api(drafts + '/kitty', admin, status=403, method='DELETE')
+api(requests + '/kitty', admin, status=403, method='DELETE')
+session = admin_session
+# A failed request stays visible, but is not repeated on every sync.
+ask(app='nvim')
+send(installed('git'), config_requests={'nvim': 'cannot read'})
+assert laptop_state()['config_requests'] == {'nvim': {'action': 'fetch', 'error': 'cannot read'}}
+assert api(device + '/plan', key)['config_requests'] == {}
+session = viewer_session
+assert laptop_state()['config_requests'] == {}, 'error texts are for administrators'
+session = admin_session
+# Closing a failed request keeps the files fetched earlier, and the other way round.
+ask()
+send(installed('git'), config_requests={'kitty': 'cannot read'})
+api(requests + '/kitty', admin, status=204, method='DELETE')
+assert laptop_state()['drafts'] == ['kitty'] and list(laptop_state()['config_requests']) == ['nvim']
+api(drafts + '/kitty', admin, status=204, method='DELETE')
+assert list(laptop_state()['config_requests']) == ['nvim']
+api(requests + '/nvim', admin, status=204, method='DELETE')
+assert {op['action'] for op in api(state, admin)['operations']} >= {'fetch config #kitty', 'fetch config #nvim'}
+assert laptop_state()['drafts'] == [] and laptop_state()['config_requests'] == {}
+ask()
+api(propose, key, proposal(kitty), 204)
+policy['configs'] = {'kitty': {'files': kitty | {'kitty.conf': 'other'}, 'groups': ['prod']}}
+publish_policy()
+assert laptop_state()['drafts'] == ['kitty'], 'different files are still waiting'
+# Serde also reads arrays as structs, which would bypass the hiding in MCP.
+bad = policy | {'configs': {'kitty': [kitty, [], []]}}
+api(profiles, admin, {'revision': api(state, admin)['revision'], 'profiles': bad}, 400, 'PUT')
+policy['configs']['kitty']['files'] = kitty
+publish_policy()
+assert laptop_state()['drafts'] == []
+assert api(device + '/plan', key)['configs'] == {'kitty': kitty}
+assert api(device + '/plan', key, platform='windows')['configs'] is None
+for app, action in (('kitty', 'replace'), ('nvim', 'fetch')):
+    ask(action, app)
+unassigned = policy['configs']['kitty'].pop('groups')
+publish_policy()
+assert list(laptop_state()['config_requests']) == ['nvim'], 'nothing to replace with any more'
+policy['configs']['kitty']['groups'] = unassigned
+policy['devices']['laptop']['mode'] = 'manual'
+publish_policy()
+assert laptop_state()['config_requests'] == {}, 'an old request must not run when Auto returns'
+api(propose, key, proposal(kitty), 409)
+ask(status=409)
+assert api(device + '/plan', key)['config_requests'] == {}
+policy['devices']['laptop']['mode'] = 'auto'
+publish_policy()
+api(drafts + '/kitty', admin, status=204, method='DELETE')
+# The real agent, driven only from the dashboard.
+with tempfile.TemporaryDirectory() as home:
+    own, app = Path(home, '.config/packmesh'), Path(home, '.config/kitty')
+    for directory in (own.parent, own, app):
+        directory.mkdir(mode=0o700)
+    token_file = own / (hashlib.sha256(f'{origin}/laptop'.encode()).hexdigest() + '.token')
+    token_file.write_text(key)
+    token_file.chmod(0o600)
+    Path(home, 'pacman').write_text('#!/bin/sh\n[ "$1" = -Qmq ] || [ "$1" = -Qdq ] || echo git 1\n')
+    Path(home, 'pacman').chmod(0o700)
+
+    def poll():
+        subprocess.run([Path('target/debug/packmesh-agent').resolve(), 'poll', origin, 'laptop'], capture_output=True, timeout=60, env={
+            'HOME': home, 'PATH': home, 'PACKMESH_TEST_PLATFORM': 'arch', 'PACKMESH_INSTALL_SOCKET': home + '/none'})
+
+    (app / 'kitty.conf').write_text('font_size 12')
+    (app / 'kitty.conf').chmod(0o600)
+    ask()
+    poll()
+    assert api(drafts, admin)['kitty']['files'] == {'kitty.conf': 'font_size 12'}
+    assert laptop_state()['configs'] == {'kitty': 'conflict'} and not (app / 'themes').exists()
+    ask('replace')
+    poll()
+    assert laptop_state()['configs'] == {'kitty': 'ok'} and laptop_state()['config_requests'] == {}
+    assert (app / 'kitty.conf').read_text() == 'font_size 11' and (app / 'themes/dark.conf').exists()
+send(installed('git'), configs={'kitty': 'conflict'})
+assert laptop_state()['configs'] == {'kitty': 'conflict'}
+at_revision = {'revision': api(state, admin)['revision'], 'missing': []}
+for bad in ({'kitty': 'typo'}, {'nvim': 'ok'}):
+    api(device + '/report', key, at_revision | {'configs': bad}, 400)
+for n in range(20):
+    ask(app=f'app{n}')
+ask(status=409)
+sql("UPDATE device_access SET config_drafts='{}', config_requests='{}'")
+sql("UPDATE operations SET result='ok',finished_at=now() WHERE device='laptop' AND finished_at IS NULL")
+del policy['configs']
+publish_policy()
+print('Application configs: requests, drafts, roles, limits, real agent and reported state passed')
 # Group names are free text, so the metric must escape them.
 policy['groups']['a"b\\c\nd'] = []
 policy['devices']['laptop']['groups'].append('a"b\\c\nd')

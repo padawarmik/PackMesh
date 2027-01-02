@@ -86,7 +86,56 @@ pub struct Profiles {
     /// Groups that turn on update and vulnerability checks for their devices.
     #[serde(default)]
     security_checks: BTreeSet<String>,
+    #[serde(default)]
+    configs: BTreeMap<String, AppConfig>,
     devices: BTreeMap<String, Device>,
+}
+
+/// Text by path relative to `~/.config/APP`.
+pub type ConfigFiles = BTreeMap<String, String>;
+
+/// Configuration of one application for its groups and devices.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppConfig {
+    files: ConfigFiles,
+    #[serde(default)]
+    groups: BTreeSet<String>,
+    #[serde(default)]
+    devices: BTreeSet<String>,
+}
+
+pub const MAX_CONFIG_FILE: usize = 64 * 1024;
+/// Never synced, so a shared file can include settings of one device.
+pub const LOCAL_CONFIG: &str = "local.conf";
+
+/// Both sides check this: the paths come from another device or the dashboard.
+pub fn check_config(app: &str, files: &ConfigFiles) -> Result<(), String> {
+    if !valid_device(app) || app == "packmesh" {
+        return Err(format!("invalid config name: {app:?}"));
+    }
+    if files.is_empty() || files.len() > 64 {
+        return Err(format!("config {app}: expected 1 to 64 files"));
+    }
+    if files.values().map(String::len).sum::<usize>() > 512 * 1024 {
+        return Err(format!("config {app}: larger than 512 KiB"));
+    }
+    for (path, text) in files {
+        if path.len() > 200
+            || path.contains('\\')
+            || path.contains(char::is_control)
+            || path.split('/').any(|p| matches!(p, "" | "." | ".."))
+            || path.rsplit('/').next() == Some(LOCAL_CONFIG)
+            // A file cannot also be a directory.
+            || path.match_indices('/').any(|(i, _)| files.contains_key(&path[..i]))
+        {
+            return Err(format!("config {app}: invalid path {path:?}"));
+        }
+        if text.len() > MAX_CONFIG_FILE || text.contains('\0') {
+            return Err(format!("config {app}: {path:?} is not text up to 64 KiB"));
+        }
+    }
+    Ok(())
 }
 
 /// Weekly window for full system upgrades, in local time of its time zone.
@@ -194,6 +243,15 @@ impl Profiles {
                 return Err(format!("unknown group {group:?} in security_checks"));
             }
         }
+        for (app, config) in &profiles.configs {
+            check_config(app, &config.files)?;
+            if let Some(name) = (config.groups.iter())
+                .find(|group| !profiles.groups.contains_key(*group))
+                .or_else(|| (config.devices.iter()).find(|name| !profiles.contains(name)))
+            {
+                return Err(format!("config {app}: unknown group or device {name:?}"));
+            }
+        }
         for (alias, targets) in &profiles.mappings {
             if alias.contains(':')
                 || targets.is_empty()
@@ -234,6 +292,23 @@ impl Profiles {
 
     pub fn contains(&self, name: &str) -> bool {
         self.devices.contains_key(name)
+    }
+
+    pub fn config(&self, app: &str) -> Option<&ConfigFiles> {
+        self.configs.get(app).map(|config| &config.files)
+    }
+
+    /// Configs assigned to the device, directly or through a group.
+    pub fn configs(&self, name: &str) -> BTreeMap<&str, &ConfigFiles> {
+        let groups = self.devices.get(name).map(|d| &d.groups);
+        self.configs
+            .iter()
+            .filter(|(_, config)| {
+                config.devices.contains(name)
+                    || groups.is_some_and(|groups| !groups.is_disjoint(&config.groups))
+            })
+            .map(|(app, config)| (app.as_str(), &config.files))
+            .collect()
     }
 
     pub fn security_checks(&self, name: &str) -> bool {

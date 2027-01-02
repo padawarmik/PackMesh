@@ -49,17 +49,17 @@ only. A token without the right scope gets an error and nothing is published.
 ## Security
 
 - Read access covers the whole fleet, like the viewer role, but the contents of
-  managed files are hidden.
+  managed files and application configs are hidden.
 - `diagnose` changes nothing. It is separate because installer output can contain
   local paths and account names.
 - `sync` cannot change a profile. A device in Auto mode still installs what is
   already published for it, only sooner.
 - **`profiles` can install software** on devices that are already in Auto mode:
-  they install added packages without asking. It cannot turn Auto mode on.
+  they install added packages and write the configs of added groups without asking. It cannot turn Auto mode on.
 - **`mode` can turn Auto mode on**, and the device then installs what its profile
   already contains. Together with `profiles` it can install packages on any
   device. Give both only to agents you trust with that.
-- MCP cannot pair, remove or revoke devices, change managed files, uninstall
+- MCP cannot pair, remove or revoke devices, change managed files or configs, uninstall
   packages, schedule system upgrades or manage tokens.
 - History shows changes as `mcp:<token name>`. Earlier revisions can be restored
   in the dashboard.

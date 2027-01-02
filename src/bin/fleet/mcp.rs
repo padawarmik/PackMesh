@@ -259,6 +259,13 @@ fn hide_files(profiles: &mut Value) {
             *text = json!("[hidden]");
         }
     }
+    let configs = profiles.get_mut("configs").and_then(Value::as_object_mut);
+    for config in configs.into_iter().flat_map(|c| c.values_mut()) {
+        let files = config.get_mut("files").and_then(Value::as_object_mut);
+        for text in files.into_iter().flat_map(|f| f.values_mut()) {
+            *text = json!("[hidden]");
+        }
+    }
 }
 
 /// JSON merge patch, RFC 7396.
@@ -319,6 +326,9 @@ fn patched(before: &Value, patch: &Value, scopes: &[String]) -> Result<Value, St
         return Err(format!(
             "Managed files of {name:?} can only be changed in the dashboard. Leave \"files\" and \"local_files\" out of the patch."
         ));
+    }
+    if patch.get("configs").is_some() {
+        return Err("Application configs can only be changed in the dashboard. Leave \"configs\" out of the patch.".into());
     }
     let was = Profiles::parse(&before.to_string())?;
     let now = Profiles::parse(&after.to_string())?;
@@ -445,6 +455,10 @@ async fn call(
                     "rollout_key",
                 ] {
                     fleet.remove(key);
+                }
+                let devices = fleet.get_mut("devices").and_then(Value::as_array_mut);
+                for device in devices.into_iter().flatten() {
+                    device["config_requests"] = json!({});
                 }
             }
             hide_files(&mut fleet["profiles"]);
@@ -603,6 +617,7 @@ pub(super) async fn serve(State(f): State<Fleet>, h: HeaderMap, body: Bytes) -> 
 fn patches_merge_but_never_drop_devices_or_touch_files() {
     let scopes = SCOPES.map(String::from);
     let before = json!({"groups":{"base":["git"],"old":["vim"]},
+        "configs":{"kitty":{"files":{"kitty.conf":"private"},"groups":["base"]}},
         "devices":{"laptop":{"groups":["base"],"files":{"rc":"private"}},"lab":{"groups":[]}}});
     let after = patched(
         &before,
@@ -613,6 +628,7 @@ fn patches_merge_but_never_drop_devices_or_touch_files() {
     assert_eq!(
         after,
         json!({"groups":{"base":["git","jq"]},
+            "configs":{"kitty":{"files":{"kitty.conf":"private"},"groups":["base"]}},
             "devices":{"laptop":{"groups":["base"],"files":{"rc":"private"}},"lab":{"groups":[],"mode":"auto"},"new":{"groups":["base"]}}})
     );
     for bad in [
@@ -627,6 +643,8 @@ fn patches_merge_but_never_drop_devices_or_touch_files() {
         json!({"devices":{"laptop":{"local_files":["other"]}}}),
         json!({"devices":{"lab":{"files":{"rc":"x"}}}}),
         json!({"devices":{"new":{"groups":[],"files":{"rc":"x"}}}}),
+        json!({"configs":{"kitty":{"devices":["lab"]}}}),
+        json!({"configs":null}),
         json!({"groups":{"base":null}}),
         json!({"typo":{}}),
     ] {

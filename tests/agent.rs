@@ -1186,3 +1186,151 @@ async fn security_checks_follow_the_plan_unless_the_device_decides() {
         .unwrap();
     }
 }
+
+#[tokio::test]
+async fn auto_syncs_configs_but_never_overwrites_local_changes() {
+    use axum::{http::StatusCode, routing::get};
+    use std::sync::{Arc, Mutex};
+    let plan = Arc::new(Mutex::new(Value::Null));
+    let served = plan.clone();
+    let refuse = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let refused = refuse.clone();
+    let (send, recv) = std::sync::mpsc::channel();
+    let (push, pushed) = std::sync::mpsc::channel();
+    let app = router()
+        .route(
+            "/v1/devices/pc/plan",
+            get(move || async move { Json(served.lock().unwrap().clone()) }),
+        )
+        .route(
+            "/v1/devices/pc/report",
+            post(move |Json(body): Json<Value>| async move {
+                if refused.load(std::sync::atomic::Ordering::SeqCst) {
+                    return StatusCode::CONFLICT;
+                }
+                send.send(body).unwrap();
+                StatusCode::NO_CONTENT
+            }),
+        )
+        .route(
+            "/v1/devices/pc/configs/kitty",
+            post(move |Json(body): Json<Value>| async move {
+                push.send(body).unwrap();
+                StatusCode::NO_CONTENT
+            }),
+        );
+    let url = server(app).await;
+    tokio::task::spawn_blocking(move || {
+        let home = Home::new();
+        assert!(home.agent(&["pair", &url, "pc"]).status.success());
+        let stub = home.0.join("pacman");
+        fs::write(&stub, "#!/bin/sh\n[ \"$1\" = -Q ] || exit 1\necho 'git 1'\n").unwrap();
+        fs::set_permissions(stub, fs::Permissions::from_mode(0o700)).unwrap();
+        let config = home.0.join(".config");
+        let kitty = config.join("kitty/kitty.conf");
+        let theme = config.join("kitty/themes/dark.conf");
+        let request = |mode: &str, configs: Value, requests: Value| {
+            *plan.lock().unwrap() = json!({"protocol":1,"revision":1,"packages":[],"files":{},"mode":mode,"configs":configs,"config_requests":requests});
+            let out = home.agent(&["sync", &url, "pc"]);
+            assert!(out.status.success(), "{out:?}");
+            recv.try_recv().unwrap()
+        };
+        let sync = |mode: &str, configs: Value| request(mode, configs, json!({}));
+        let configs =
+            |main: &str, theme: &str| json!({"kitty":{"kitty.conf":main,"themes/dark.conf":theme}});
+        let text = |path: &std::path::Path| fs::read_to_string(path).unwrap();
+
+        for mode in ["read_only", "manual"] {
+            assert_eq!(sync(mode, configs("one", "t1"))["configs"]["kitty"], "pending");
+            assert!(!config.join("kitty").exists());
+        }
+        assert_eq!(sync("auto", configs("one", "t1"))["configs"]["kitty"], "ok");
+        assert_eq!((text(&kitty), text(&theme)), ("one".into(), "t1".into()));
+        assert_eq!(sync("auto", configs("two", "t1"))["configs"]["kitty"], "ok");
+        assert_eq!(text(&kitty), "two");
+
+        let replace = json!({"kitty":"replace"});
+        fs::set_permissions(&theme, fs::Permissions::from_mode(0o755)).unwrap();
+
+        // One changed file keeps the whole application as it is.
+        fs::write(&kitty, "mine").unwrap();
+        let report = sync("auto", configs("three", "t3"));
+        assert_eq!(report["configs"]["kitty"], "conflict");
+        assert!(report["problems"][0].as_str().unwrap().contains("kitty.conf"));
+        assert_eq!((text(&kitty), text(&theme)), ("mine".into(), "t1".into()));
+
+        // Agreeing covers only the contents of the reported conflict, even if the report
+        // about newer ones is lost and the request repeated.
+        fs::write(&kitty, "newer").unwrap();
+        refuse.store(true, std::sync::atomic::Ordering::SeqCst);
+        plan.lock().unwrap()["config_requests"] = replace.clone();
+        assert!(!home.agent(&["sync", &url, "pc"]).status.success());
+        refuse.store(false, std::sync::atomic::Ordering::SeqCst);
+        let report = request("auto", configs("three", "t3"), replace.clone());
+        assert_eq!(report["configs"]["kitty"], "conflict");
+        assert_eq!(text(&kitty), "newer");
+        // Only Auto gives an administrator access to files.
+        let report = request("manual", configs("three", "t3"), json!({"kitty":"fetch"}));
+        assert!(report["config_requests"].is_null() && pushed.try_recv().is_err());
+        let report = request("auto", configs("three", "t3"), replace);
+        assert_eq!(report["configs"]["kitty"], "ok");
+        assert_eq!(report["config_requests"], json!({"kitty":""}));
+        assert_eq!((text(&kitty), text(&theme)), ("three".into(), "t3".into()));
+        let backups: Vec<_> = fs::read_dir(config.join("packmesh/backups"))
+            .unwrap()
+            .map(|e| text(&e.unwrap().path()))
+            .collect();
+        assert!(backups.contains(&"newer".to_string()), "{backups:?}");
+        let mode = |path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&kitty), mode(&theme)), (0o600, 0o755));
+        fs::write(&kitty, "mine again").unwrap();
+        assert_eq!(sync("auto", configs("four", "t3"))["configs"]["kitty"], "conflict");
+
+        // A damaged state file must not stop the report.
+        let state = config.join("packmesh/configs.json");
+        let saved = fs::read(&state).unwrap();
+        fs::write(&state, "{").unwrap();
+        assert_eq!(
+            sync("auto", configs("four", "t3"))["configs"]["kitty"],
+            "failed"
+        );
+        fs::write(&state, saved).unwrap();
+
+        // Nothing outside the directory of the application can be written.
+        let outside = home.0.join("outside");
+        fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, config.join("linked")).unwrap();
+        let report = sync(
+            "auto",
+            json!({"nvim":{"../escape":"x"},"packmesh":{"agent.env":"x"},"linked":{"a":"x"},"good":{"a":"x"}}),
+        );
+        assert_eq!(
+            report["configs"],
+            json!({"nvim":"failed","packmesh":"failed","linked":"failed","good":"ok"})
+        );
+        assert!(!config.join("escape").exists() && !config.join("packmesh/agent.env").exists());
+        assert!(fs::read_dir(&outside).unwrap().next().is_none());
+
+        fs::write(config.join("kitty/local.conf"), "font_size 9").unwrap();
+        fs::write(config.join("kitty/kitty.conf.bak"), "old").unwrap();
+        fs::write(config.join("kitty/icon.png"), [0xff, 0xfe]).unwrap();
+        let report = request(
+            "auto",
+            json!({}),
+            json!({"kitty":"fetch","absent":"fetch","packmesh":"fetch"}),
+        );
+        let sent = pushed.try_recv().unwrap();
+        assert_eq!(
+            sent["files"],
+            json!({"kitty.conf":"mine again","themes/dark.conf":"t3"})
+        );
+        let skipped = sent["skipped"].to_string();
+        assert!(["icon.png", "local.conf", "kitty.conf.bak"].iter().all(|f| skipped.contains(f)));
+        assert_eq!(report["config_requests"]["kitty"], "");
+        for app in ["absent", "packmesh"] {
+            assert_ne!(report["config_requests"][app], "", "{app}");
+        }
+    })
+    .await
+    .unwrap();
+}

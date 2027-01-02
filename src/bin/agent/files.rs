@@ -6,7 +6,7 @@ use std::{
     io::Write,
     os::{
         fd::AsRawFd,
-        unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+        unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     },
     path::{Path, PathBuf},
 };
@@ -14,7 +14,7 @@ use std::{
 // Pin each directory while traversing. Never reopen an unchecked ancestor.
 pub struct Dir(File);
 impl Dir {
-    fn child(&self, name: &str, create: bool) -> Result<Self> {
+    pub(super) fn child(&self, name: &str, create: bool) -> Result<Self> {
         let path = self.path().join(name);
         if create && !path.try_exists()? {
             DirBuilder::new().mode(0o700).create(&path)?;
@@ -22,7 +22,7 @@ impl Dir {
         Ok(Self(checked_open(&path, true)?))
     }
 
-    fn path(&self) -> PathBuf {
+    pub(super) fn path(&self) -> PathBuf {
         PathBuf::from(format!("/proc/self/fd/{}", self.0.as_raw_fd()))
     }
 
@@ -82,6 +82,10 @@ impl Dir {
     }
 
     pub fn replace(&self, key: &str, data: &[u8]) -> Result<()> {
+        self.replace_with_mode(key, data, 0o600)
+    }
+
+    pub fn replace_with_mode(&self, key: &str, data: &[u8], mode: u32) -> Result<()> {
         let temp = self.path().join(format!(
             ".tmp-{:016x}",
             getrandom::u64().map_err(|_| "randomness unavailable")?
@@ -89,6 +93,7 @@ impl Dir {
         let mut f = private_file(&temp)?;
         let result = f
             .write_all(data)
+            .and_then(|_| f.set_permissions(fs::Permissions::from_mode(mode)))
             .and_then(|_| f.sync_all())
             .and_then(|_| fs::rename(&temp, self.path().join(key)));
         if result.is_err() {
@@ -107,7 +112,7 @@ impl Dir {
     }
 }
 
-fn private_file(path: &Path) -> Result<File> {
+pub(super) fn private_file(path: &Path) -> Result<File> {
     Ok(OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -115,7 +120,7 @@ fn private_file(path: &Path) -> Result<File> {
         .open(path)?)
 }
 
-fn checked_open(path: &Path, dir: bool) -> Result<File> {
+pub(super) fn checked_open(path: &Path, dir: bool) -> Result<File> {
     let expected = fs::symlink_metadata(path)?;
     let valid = if dir {
         expected.is_dir()
@@ -137,7 +142,7 @@ fn checked_open(path: &Path, dir: bool) -> Result<File> {
 }
 
 impl Dir {
-    fn mapping(&self, filename: &str) -> Result<BTreeMap<String, String>> {
+    pub(super) fn mapping(&self, filename: &str) -> Result<BTreeMap<String, String>> {
         let path = self.path().join(filename);
         match fs::symlink_metadata(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),

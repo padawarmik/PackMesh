@@ -1,5 +1,7 @@
 #[path = "agent/cli.rs"]
 mod cli;
+#[path = "agent/configs.rs"]
+mod configs;
 #[path = "agent/files.rs"]
 mod files;
 #[path = "agent/flatpak.rs"]
@@ -465,6 +467,28 @@ async fn sync(
         run.apply_failed |= apply;
         return Err(e);
     }
+    let write = match run.removal {
+        None if apply => configs::Write::Ask,
+        None if automatic => configs::Write::Always,
+        _ => configs::Write::Never,
+    };
+    // An administrator can already run code in this mode, but must not read files in the others.
+    let handled = if write == configs::Write::Always {
+        configs::requests(client, endpoint, token, dir, &plan.config_requests).await
+    } else {
+        Default::default()
+    };
+    let synced = match &plan.configs {
+        Some(list) if !list.is_empty() => Some(
+            // Packages and the report do not depend on configs.
+            configs::sync(dir, list, write, &mut run.problems).unwrap_or_else(|e| {
+                run.problems.push(format!("Configs were not synced: {e}"));
+                let failed = list.keys().map(|app| (app.clone(), "failed")).collect();
+                (failed, Default::default())
+            }),
+        ),
+        _ => None,
+    };
     if apply || automatic {
         scan = scan_packages(&plan.packages, None)?;
         // The service skips names that no repository offers and still succeeds.
@@ -499,6 +523,12 @@ async fn sync(
         && (plan.central_rollouts || matches!(window, packmesh::MaintenancePolicy::Local(_)))
     {
         report["maintenance"] = json!(window);
+    }
+    if let Some((configs, _)) = &synced {
+        report["configs"] = json!(configs);
+    }
+    if !handled.is_empty() {
+        report["config_requests"] = json!(handled);
     }
     if let Some(status) = flatpak_status {
         report["flatpak_status"] = json!(status);
@@ -591,6 +621,11 @@ async fn sync(
         return Err(format!("report failed: {status}").into());
     }
     run.reported = true;
+    if let Some((_, seen)) = synced
+        && let Err(e) = configs::remember(dir, seen)
+    {
+        eprintln!("cannot save reported conflicts: {e}");
+    }
     result
 }
 
@@ -735,6 +770,10 @@ struct Plan {
     #[serde(default)]
     local_files: std::collections::BTreeSet<String>,
     files: std::collections::BTreeMap<String, String>,
+    /// Absent before server 0.26.0.
+    configs: Option<std::collections::BTreeMap<String, packmesh::ConfigFiles>>,
+    #[serde(default)]
+    config_requests: std::collections::BTreeMap<String, String>,
 }
 
 impl Plan {

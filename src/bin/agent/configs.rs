@@ -1,0 +1,285 @@
+//! Application configs: the files of `~/.config/APP` published in the dashboard.
+use super::{
+    Client, Result, StatusCode, approve,
+    files::{Dir, checked_open, private_file},
+    valid_device,
+};
+use packmesh::{ConfigFiles, LOCAL_CONFIG, MAX_CONFIG_FILE, check_config};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, fs, io::Write as _, os::unix::fs::MetadataExt};
+
+/// Hash of each file as last synced, by `APP/PATH`. A file with another hash was changed
+/// here. `!APP/PATH` is the changed content of the last reported conflict, which an
+/// administrator can give up.
+const STATE: &str = "configs.json";
+type State = BTreeMap<String, String>;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Write {
+    Never,
+    Ask,
+    Always,
+}
+
+fn hash(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text))
+}
+
+/// None if the file does not exist.
+fn read(dir: &Dir, name: &str) -> Result<Option<String>> {
+    let path = dir.path().join(name);
+    if fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(None);
+    }
+    let file = checked_open(&path, false)?;
+    if file.metadata()?.len() > MAX_CONFIG_FILE as u64 {
+        return Err("larger than 64 KiB".into());
+    }
+    Ok(Some(std::io::read_to_string(file)?))
+}
+
+/// The directory of a file and its name there. None if the directory does not exist.
+fn locate<'a>(root: &Dir, key: &'a str, create: bool) -> Result<Option<(Dir, &'a str)>> {
+    let mut dir = root.child(".", false)?;
+    let mut parts = key.split('/').peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            return Ok(Some((dir, part)));
+        }
+        let missing = fs::symlink_metadata(dir.path().join(part))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        if missing && !create {
+            return Ok(None);
+        }
+        dir = dir.child(part, create)?;
+    }
+    Ok(None)
+}
+
+fn back_up(own: &Dir, key: &str, text: &str) -> Result<()> {
+    let random = getrandom::u64().map_err(|_| "randomness unavailable")?;
+    let dir = own.child("backups", true)?;
+    let name = format!("{}.{random:016x}", key.replace('/', "%"));
+    let mut file = private_file(&dir.path().join(&name))?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    eprintln!("Backup: ~/.config/packmesh/backups/{name}");
+    Ok(())
+}
+
+fn sync_app(
+    own: &Dir,
+    (state, seen): (&mut State, &mut State),
+    app: &str,
+    files: &ConfigFiles,
+    write: Write,
+    problems: &mut Vec<String>,
+) -> Result<&'static str> {
+    check_config(app, files)?;
+    let root = own.child("..", false)?;
+    let mut changes = Vec::new();
+    let mut conflicts = Vec::new();
+    for (path, text) in files {
+        let key = format!("{app}/{path}");
+        let old = match locate(&root, &key, false)? {
+            Some((dir, name)) => read(&dir, name).map_err(|e| format!("{path}: {e}"))?,
+            None => None,
+        };
+        if old.as_ref() == Some(text) {
+            state.insert(key, hash(text));
+            continue;
+        }
+        if let Some(local) = old.as_deref().map(hash)
+            && state.get(&key) != Some(&local)
+        {
+            seen.insert(format!("!{key}"), local);
+            conflicts.push(path.as_str());
+        }
+        changes.push((key, text, old));
+    }
+    if changes.is_empty() {
+        return Ok("ok");
+    }
+    let blocked = !conflicts.is_empty();
+    let unfinished = if blocked { "conflict" } else { "pending" };
+    if write == Write::Never {
+        return Ok(unfinished);
+    }
+    // All or nothing: the files of one application can depend on each other.
+    if blocked && write == Write::Always {
+        problems.push(format!(
+            "Config {app} was not synced: this device has other contents. Choose the version to keep in the dashboard, under Configs\n{}",
+            conflicts.join("\n")
+        ));
+        return Ok("conflict");
+    }
+    let mut skipped = false;
+    for (key, text, old) in changes {
+        if write == Write::Ask && !approve(&format!("Write ~/.config/{key:?} with {text:?}?"))? {
+            skipped = true;
+            continue;
+        }
+        let (dir, name) = locate(&root, &key, true)?.ok_or("invalid path")?;
+        if read(&dir, name)? != old {
+            return Err(format!("{key} changed during the sync").into());
+        }
+        let mut mode = 0o600;
+        if let Some(old) = old {
+            back_up(own, &key, &old)?;
+            // Scripts must stay executable.
+            mode = fs::symlink_metadata(dir.path().join(name))?.mode() & 0o755;
+        }
+        dir.replace_with_mode(name, text.as_bytes(), mode)?;
+        seen.remove(&format!("!{key}"));
+        state.insert(key, hash(text));
+    }
+    if skipped {
+        return Ok(unfinished);
+    }
+    Ok("ok")
+}
+
+/// Returns the state of each config for the report, and the conflicts to `remember` once the
+/// server has it. One failure does not stop the others.
+pub fn sync(
+    own: &Dir,
+    configs: &BTreeMap<String, ConfigFiles>,
+    write: Write,
+    problems: &mut Vec<String>,
+) -> Result<(BTreeMap<String, &'static str>, State)> {
+    let saved = own.mapping(STATE)?;
+    let mut state = saved.clone();
+    let mut seen = State::new();
+    let mut report = BTreeMap::new();
+    for (app, files) in configs {
+        let result = sync_app(own, (&mut state, &mut seen), app, files, write, problems);
+        let status = result.unwrap_or_else(|e| {
+            problems.push(format!("Config {app} was not synced: {e}"));
+            "failed"
+        });
+        eprintln!("Config {app}: {status}");
+        report.insert(app.clone(), status);
+    }
+    if state != saved {
+        own.replace(STATE, &serde_json::to_vec(&state)?)?;
+    }
+    Ok((report, seen))
+}
+
+/// An administrator can give up only what a report has shown.
+pub fn remember(own: &Dir, seen: State) -> Result<()> {
+    let saved = own.mapping(STATE)?;
+    let mut state = saved.clone();
+    state.retain(|key, _| !key.starts_with('!'));
+    state.extend(seen);
+    if state != saved {
+        own.replace(STATE, &serde_json::to_vec(&state)?)?;
+    }
+    Ok(())
+}
+
+/// Stop reading a directory that is too large to be a config.
+const MAX_SKIPPED: usize = 1000;
+fn too_many(files: &ConfigFiles, skipped: &[String]) -> bool {
+    files.len() > 64 || skipped.len() > MAX_SKIPPED
+}
+
+/// Files that cannot be shared are listed in `skipped` with the reason.
+fn collect(
+    dir: &Dir,
+    prefix: &str,
+    files: &mut ConfigFiles,
+    skipped: &mut Vec<String>,
+) -> Result<()> {
+    let mut entries = fs::read_dir(dir.path())?.collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        if too_many(files, skipped) {
+            break;
+        }
+        let name = entry.file_name();
+        let path = format!("{prefix}{}", name.to_string_lossy());
+        let result = match name.to_str() {
+            None => Err("unsupported name".into()),
+            Some(LOCAL_CONFIG) => Err("stays on this device".into()),
+            Some(s) if s.starts_with('.') || s.ends_with('~') || s.contains(".bak") => {
+                Err("hidden or backup file".into())
+            }
+            Some(s) if entry.file_type()?.is_dir() => dir
+                .child(s, false)
+                .and_then(|child| collect(&child, &format!("{path}/"), files, skipped)),
+            Some(s) => read(dir, s).map(|text| {
+                files.extend(text.map(|text| (path.clone(), text)));
+            }),
+        };
+        if let Err(reason) = result {
+            skipped.push(format!("{path}: {reason}"));
+        }
+    }
+    Ok(())
+}
+
+/// Send the files of this device for review in the dashboard.
+async fn propose(client: &Client, endpoint: &str, token: &str, own: &Dir, app: &str) -> Result<()> {
+    let (mut files, mut skipped) = (ConfigFiles::new(), Vec::new());
+    let dir = (own.child("..", false)?.child(app, false))
+        .map_err(|e| format!("cannot read ~/.config/{app}: {e}"))?;
+    collect(&dir, "", &mut files, &mut skipped)?;
+    if too_many(&files, &skipped) {
+        return Err(format!("~/.config/{app} has too many files").into());
+    }
+    if files.is_empty() {
+        skipped.truncate(3);
+        return Err(format!(
+            "no files to share in ~/.config/{app}. {}",
+            skipped.join("; ")
+        )
+        .into());
+    }
+    check_config(app, &files)?;
+    let status = client
+        .post(format!("{endpoint}/configs/{app}"))
+        .bearer_auth(token)
+        .json(&json!({"files":files,"skipped":skipped}))
+        .send()
+        .await?
+        .status();
+    if status != StatusCode::NO_CONTENT {
+        return Err(format!("sending {app} failed: {status}").into());
+    }
+    Ok(())
+}
+
+/// Give up the local changes, but only those in the last accepted report: later ones are a conflict again.
+fn accept(own: &Dir, app: &str) -> Result<()> {
+    let seen = format!("!{app}/");
+    let (given_up, mut state): (State, State) =
+        (own.mapping(STATE)?.into_iter()).partition(|(key, _)| key.starts_with(&seen));
+    state.extend((given_up.into_iter()).map(|(key, hash)| (key[1..].into(), hash)));
+    own.replace(STATE, &serde_json::to_vec(&state)?)
+}
+
+/// Requests from the dashboard. Returns an error text for each, empty if it is done.
+pub async fn requests(
+    client: &Client,
+    endpoint: &str,
+    token: &str,
+    own: &Dir,
+    requests: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let mut report = BTreeMap::new();
+    for (app, action) in requests {
+        let result = match action.as_str() {
+            _ if !valid_device(app) || app == "packmesh" => Err("invalid config name".into()),
+            "fetch" => propose(client, endpoint, token, own, app).await,
+            "replace" => accept(own, app),
+            _ => Err("not supported by this agent version".into()),
+        };
+        report.insert(
+            app.clone(),
+            result.err().map(|e| e.to_string()).unwrap_or_default(),
+        );
+    }
+    report
+}

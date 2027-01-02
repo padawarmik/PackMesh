@@ -18,6 +18,8 @@ function action(raw: string) {
     "issue code": t("operations.pairingCode"),
     "issue token": t("operations.aiAgentToken"),
     "revoke token": t("operations.aiAgentTokenRevoked"),
+    "fetch config": t("operations.configFetch"),
+    "replace config": t("operations.configReplace"),
     "agent canary": t("operations.agentCanaryUpdate"),
   };
   return `${names[verb] ?? verb}${id ? ` #${id}` : ""}`;

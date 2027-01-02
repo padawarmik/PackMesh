@@ -1,5 +1,5 @@
 import { t } from "./i18n.ts";
-import { managed, modeLabels, packageKey, type Device, type Platform, type Profile, type Profiles } from "./profiles.ts";
+import { assignedConfigs, managed, modeLabels, packageKey, type Device, type Platform, type Profile, type Profiles } from "./profiles.ts";
 
 export type DeviceChange = {
   name: string;
@@ -60,6 +60,9 @@ export function draftChanges(before: Profiles, after: Profiles, reports: Device[
       const files = [...new Set([...Object.keys(old.files ?? {}), ...Object.keys(next.files ?? {})])]
         .filter(id => old.files?.[id] !== next.files?.[id]);
       if (files.length) notes.push(`${t("draft.files")}: ${files.join(", ")}`);
+      const [had, has] = [before, after].map(p => Object.fromEntries(assignedConfigs(p, name).map(([app, c]) => [app, c.files])));
+      const configs = [...new Set([...Object.keys(had), ...Object.keys(has)])].filter(app => !same(had[app], has[app]));
+      if (configs.length) notes.push(`${t("draft.configs")}: ${configs.join(", ")}`);
       if (!same(old.local_files, next.local_files)) notes.push(t("draft.localFileList"));
     }
     const missing = new Set((report?.missing ?? []).map(packageKey));
