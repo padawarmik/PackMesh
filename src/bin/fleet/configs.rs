@@ -201,29 +201,51 @@ pub(super) async fn publish_changes(
     if removing {
         return Err(Status::LOCKED);
     }
-    // Files waiting for review must not bring back older contents. Keep real changes of others.
-    sqlx::query(
-        "UPDATE device_access SET config_drafts = jsonb_set(config_drafts, ARRAY[$2::text,'files'],
-            (config_drafts->$2->'files') || (SELECT coalesce(jsonb_object_agg(path, text), '{}')
-                FROM jsonb_each($3::jsonb) c(path, text)
-                WHERE name=$1 OR config_drafts->$2->'files'->path = $4::jsonb->path))
-         WHERE config_drafts ? $2",
-    )
-    .bind(&name)
-    .bind(&app)
-    .bind(json!(change.files).to_string())
-    .bind(json!(published).to_string())
-    .execute(&f.pool)
-    .await
-    .map_err(|e| db(e))?;
     let Json(mut value) = super::revision(State(f.clone()), Path(revision)).await?;
-    for (path, text) in change.files {
+    for (path, text) in &change.files {
         value["configs"][&app]["files"][path] = json!(text);
     }
+    let actor = format!("agent {name}");
+    let merge = Merge {
+        name: &name,
+        app: &app,
+        old: json!(published).to_string(),
+        new: json!(change.files).to_string(),
+    };
     // Refused if anything was published since, including another mode.
-    let revision = publish(&f.pool, Some(revision), &format!("agent {name}"), value).await?;
+    let revision = publish_from(&f.pool, Some(revision), &actor, value, Some(merge)).await?;
     f.changed();
     Ok(Json(revision))
+}
+
+/// Files that a device publishes, and the published ones before.
+pub(super) struct Merge<'a> {
+    name: &'a str,
+    app: &'a str,
+    old: String,
+    new: String,
+}
+
+impl Merge<'_> {
+    /// Files waiting for review must not bring back older contents. Keep real changes of other
+    /// devices. Call in the transaction that publishes.
+    pub(super) async fn drafts(&self, conn: &mut PgConnection) -> Api<()> {
+        sqlx::query(
+            "UPDATE device_access SET config_drafts = jsonb_set(config_drafts, ARRAY[$2::text,'files'],
+                (config_drafts->$2->'files') || (SELECT coalesce(jsonb_object_agg(path, text), '{}')
+                    FROM jsonb_each($3::jsonb) c(path, text)
+                    WHERE name=$1 OR config_drafts->$2->'files'->path = $4::jsonb->path))
+             WHERE config_drafts ? $2",
+        )
+        .bind(self.name)
+        .bind(self.app)
+        .bind(&self.new)
+        .bind(&self.old)
+        .execute(conn)
+        .await
+        .map_err(|e| db(e))?;
+        Ok(())
+    }
 }
 
 /// Unpublished files can hold anything a device sent, so viewers do not get them.

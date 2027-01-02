@@ -9,7 +9,7 @@
   "checkThePackmeshpollTaskHistory": "Sprawdź historię zadania PackMeshPoll i historię w panelu.",
   "checkTheServiceLog": "Sprawdź dziennik usługi:",
   "checking": "Sprawdzam…",
-  "chooseTheVersionToKeep": "Te ustawienia zmieniono tutaj i na innym urządzeniu. Otwórz panel i wybierz, którą wersję zostawić.",
+  "chooseTheVersionToKeep": "To urządzenie ma inne ustawienia niż opublikowane w panelu. Otwórz panel i wybierz, którą wersję zostawić.",
   "configConflict": "Konflikt konfiguracji",
   "copyCommand": "Kopiuj polecenie",
   "dashboard": "Panel WWW",

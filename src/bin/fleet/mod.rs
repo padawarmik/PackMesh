@@ -120,6 +120,16 @@ async fn current(conn: &mut PgConnection) -> Api<(i64, Value)> {
 }
 
 pub async fn publish(pool: &PgPool, expected: Option<i64>, actor: &str, value: Value) -> Api<i64> {
+    publish_from(pool, expected, actor, value, None).await
+}
+
+async fn publish_from(
+    pool: &PgPool,
+    expected: Option<i64>,
+    actor: &str,
+    value: Value,
+    merge: Option<configs::Merge<'_>>,
+) -> Api<i64> {
     let text = value.to_string();
     if text.len() > 1024 * 1024 {
         return Err(Status::PAYLOAD_TOO_LARGE);
@@ -152,6 +162,9 @@ pub async fn publish(pool: &PgPool, expected: Option<i64>, actor: &str, value: V
         && current(&mut tx).await?.0 != revision
     {
         return Err(Status::CONFLICT);
+    }
+    if let Some(merge) = merge {
+        merge.drafts(&mut tx).await?;
     }
     configs::published(&mut tx, &text, &profiles).await?;
     let revision = sqlx::query_scalar(

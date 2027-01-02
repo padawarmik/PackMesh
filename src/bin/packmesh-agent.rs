@@ -474,7 +474,15 @@ async fn sync(
     };
     // An administrator can already run code in this mode, but must not read files in the others.
     let handled = if write == configs::Write::Always {
-        configs::requests(client, endpoint, token, dir, &plan.config_requests).await
+        configs::requests(
+            client,
+            endpoint,
+            token,
+            dir,
+            &plan.config_requests,
+            plan.configs.as_ref(),
+        )
+        .await
     } else {
         Default::default()
     };
@@ -495,7 +503,14 @@ async fn sync(
     let synced = match &plan.configs {
         Some(list) if !list.is_empty() => Some(
             // Packages and the report do not depend on configs.
-            configs::sync(dir, list, write, &mut run.problems).unwrap_or_else(|e| {
+            configs::sync(
+                dir,
+                list,
+                write,
+                (plan.revision, &plan.config_sources),
+                &mut run.problems,
+            )
+            .unwrap_or_else(|e| {
                 run.problems.push(format!("Configs were not synced: {e}"));
                 let failed = list.keys().map(|app| (app.clone(), "failed")).collect();
                 (failed, Default::default())

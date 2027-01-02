@@ -1367,6 +1367,7 @@ with tempfile.TemporaryDirectory() as home:
     assert any(op['actor'] == 'agent laptop' and op['action'] == f'publish #{before + 1}' for op in api(state, admin)['operations'])
     assert edit('font_size 13')[0] == before + 1, 'nothing new to publish'
     assert edit('') == (before + 1, published, 'conflict'), 'an empty file is not published'
+    assert len(shown()) == 1
     (app / 'kitty.conf').write_text('font_size 13')
     for bad in ({}, {'new.conf': 'token'}, {'kitty.conf': 'x\0'}):
         publish_changes(bad, 400)
@@ -1387,6 +1388,7 @@ with tempfile.TemporaryDirectory() as home:
     api('/v1/admin/devices/laptop/sync', admin, method='POST')
     poll()
     assert api(state, admin)['revision'] == before + 2 and laptop_state()['configs'] in (None, {})
+    assert not shown(), 'waiting for publishing is not a conflict'
     sql("DELETE FROM operations WHERE device='other' AND action='remove'")
     # A config that cannot be read does not stop the next one.
     broken = app.parent / 'alacritty'
@@ -1420,6 +1422,27 @@ with tempfile.TemporaryDirectory() as home:
     before = publish_policy()
     assert edit('font_size 14') == (before, policy['configs']['kitty']['files'], 'conflict')
     assert len(shown()) == 1
+    # Meanwhile another file was published. Keeping the local version must not roll it back.
+    policy['configs']['kitty']['files'] = policy['configs']['kitty']['files'] | {'themes/dark.conf': 'background #222'}
+    before = publish_policy()
+    assert edit('font_size 14')[2] == 'conflict' and not shown()
+    assert (app / 'themes/dark.conf').read_text() == 'background #111'
+    ask()
+    poll()
+    assert api(drafts, admin)['kitty']['files'] == {'kitty.conf': 'font_size 14', 'themes/dark.conf': 'background #222', 'new.conf': 'token'}
+    api(drafts + '/kitty', admin, status=204, method='DELETE')
+    # An unreadable file does not hide the known conflict.
+    (app / 'themes/dark.conf').chmod(0o666)
+    assert edit('font_size 14')[2] == 'failed'
+    (app / 'themes/dark.conf').chmod(0o600)
+    assert edit('font_size 14')[2] == 'conflict' and not shown(), 'the same conflict'
+    # The answer got lost, but the server has the change. A later edit is not a conflict.
+    saved = json.loads((own / 'configs.json').read_text())
+    saved['?kitty/kitty.conf'] = f"{digest('font_size 20')}:{before - 1}"
+    (own / 'configs.json').write_text(json.dumps(saved))
+    revision, files, status = edit('font_size 21')
+    assert (revision, files['kitty.conf'], status) == (before + 1, 'font_size 21', 'ok')
+    assert (app / 'themes/dark.conf').read_text() == 'background #222'
     policy['devices']['laptop']['mode'] = 'manual'
     publish_policy()
     assert api(device + '/plan', key)['config_sources'] == []

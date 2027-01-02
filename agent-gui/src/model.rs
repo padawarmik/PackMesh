@@ -21,7 +21,7 @@ pub struct Status {
     pub missing_tools: Vec<String>,
     pub last_run_ok: Option<bool>,
     pub last_run: Option<u64>,
-    /// Applications whose config was changed here and in the dashboard.
+    /// Applications whose config differs from the published one.
     pub config_conflicts: Vec<String>,
 }
 
