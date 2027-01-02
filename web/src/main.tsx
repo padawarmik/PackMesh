@@ -778,7 +778,7 @@ function Dashboard({
             </div>
           )}
           {admin && page === "configs" && (
-            <button className="primary" disabled={busy} onClick={() => open({ kind: "config" })}>
+            <button className="outline" disabled={busy} onClick={() => open({ kind: "config" })}>
               <Plus /> {t("configs.add")}
             </button>
           )}
@@ -800,6 +800,10 @@ function Dashboard({
               const draft = (await client.configDrafts(device))[app];
               if (draft) open({ kind: "config", app, proposal: { ...draft, device } });
               else await refresh();
+            })}
+            request={(device, app, action) => run(async () => {
+              await client.requestConfig(device, app, action);
+              await refresh();
             })}
             reject={(device, app) => run(async () => {
               await client.rejectConfig(device, app);

@@ -31,6 +31,7 @@ export const dayLabels = {
 export type GroupWindow = { timezone: string; days: string[]; start: string; end: string };
 /** Files of ~/.config/APP by relative path, for its groups and devices. */
 export type AppConfig = { files: Record<string, string>; groups?: string[]; devices?: string[] };
+export type ConfigAction = "fetch" | "replace";
 export type Profiles = {
   configs?: Record<string, AppConfig>;
   maintenance?: Record<string, GroupWindow>;
@@ -99,8 +100,9 @@ export type Device = {
   installs?: { panel_winget: boolean; blocked: string[] } | null;
   /** State of each assigned config. Absent before agent 0.26.0. */
   configs?: Record<string, "ok" | "pending" | "conflict" | "failed"> | null;
-  /** Configs this device proposed for publishing. */
+  /** Configs fetched from this device, waiting for review. */
   drafts?: string[];
+  config_requests?: Record<string, { action: ConfigAction; error?: string }>;
   flatpak_status?: "blocked" | "not_verified" | "failed" | null;
   agent_version?: string | null;
   update_status?: keyof typeof updateLabels | null;

@@ -1211,7 +1211,7 @@ async fn auto_syncs_configs_but_never_overwrites_local_changes() {
             "/v1/devices/pc/configs/kitty",
             post(move |Json(body): Json<Value>| async move {
                 push.send(body).unwrap();
-                Json(true)
+                StatusCode::NO_CONTENT
             }),
         );
     let url = server(app).await;
@@ -1224,12 +1224,13 @@ async fn auto_syncs_configs_but_never_overwrites_local_changes() {
         let config = home.0.join(".config");
         let kitty = config.join("kitty/kitty.conf");
         let theme = config.join("kitty/themes/dark.conf");
-        let sync = |mode: &str, configs: Value| {
-            *plan.lock().unwrap() = json!({"protocol":1,"revision":1,"packages":[],"files":{},"mode":mode,"configs":configs});
+        let request = |mode: &str, configs: Value, requests: Value| {
+            *plan.lock().unwrap() = json!({"protocol":1,"revision":1,"packages":[],"files":{},"mode":mode,"configs":configs,"config_requests":requests});
             let out = home.agent(&["sync", &url, "pc"]);
             assert!(out.status.success(), "{out:?}");
             recv.try_recv().unwrap()
         };
+        let sync = |mode: &str, configs: Value| request(mode, configs, json!({}));
         let configs =
             |main: &str, theme: &str| json!({"kitty":{"kitty.conf":main,"themes/dark.conf":theme}});
         let text = |path: &std::path::Path| fs::read_to_string(path).unwrap();
@@ -1243,8 +1244,7 @@ async fn auto_syncs_configs_but_never_overwrites_local_changes() {
         assert_eq!(sync("auto", configs("two", "t1"))["configs"]["kitty"], "ok");
         assert_eq!(text(&kitty), "two");
 
-        let accept = || home.agent(&["config", "accept", "kitty"]).status.success();
-        assert!(!accept(), "nothing to give up yet");
+        let replace = json!({"kitty":"replace"});
         fs::set_permissions(&theme, fs::Permissions::from_mode(0o755)).unwrap();
 
         // One changed file keeps the whole application as it is.
@@ -1254,22 +1254,23 @@ async fn auto_syncs_configs_but_never_overwrites_local_changes() {
         assert!(report["problems"][0].as_str().unwrap().contains("kitty.conf"));
         assert_eq!((text(&kitty), text(&theme)), ("mine".into(), "t1".into()));
 
-        // Agreeing covers only the contents of that conflict.
-        assert!(accept());
+        // Agreeing covers only the contents of the reported conflict.
         fs::write(&kitty, "newer").unwrap();
-        assert_eq!(
-            sync("auto", configs("three", "t3"))["configs"]["kitty"],
-            "conflict"
-        );
-        // Back to the contents that were given up.
-        fs::write(&kitty, "mine").unwrap();
-        assert_eq!(sync("auto", configs("three", "t3"))["configs"]["kitty"], "ok");
+        let report = request("auto", configs("three", "t3"), replace.clone());
+        assert_eq!(report["configs"]["kitty"], "conflict");
+        assert_eq!(text(&kitty), "newer");
+        // Only Auto gives an administrator access to files.
+        let report = request("manual", configs("three", "t3"), json!({"kitty":"fetch"}));
+        assert!(report["config_requests"].is_null() && pushed.try_recv().is_err());
+        let report = request("auto", configs("three", "t3"), replace);
+        assert_eq!(report["configs"]["kitty"], "ok");
+        assert_eq!(report["config_requests"], json!({"kitty":""}));
         assert_eq!((text(&kitty), text(&theme)), ("three".into(), "t3".into()));
         let backups: Vec<_> = fs::read_dir(config.join("packmesh/backups"))
             .unwrap()
             .map(|e| text(&e.unwrap().path()))
             .collect();
-        assert!(backups.contains(&"mine".to_string()), "{backups:?}");
+        assert!(backups.contains(&"newer".to_string()), "{backups:?}");
         let mode = |path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!((mode(&kitty), mode(&theme)), (0o600, 0o755));
         fs::write(&kitty, "mine again").unwrap();
@@ -1303,16 +1304,22 @@ async fn auto_syncs_configs_but_never_overwrites_local_changes() {
         fs::write(config.join("kitty/local.conf"), "font_size 9").unwrap();
         fs::write(config.join("kitty/kitty.conf.bak"), "old").unwrap();
         fs::write(config.join("kitty/icon.png"), [0xff, 0xfe]).unwrap();
-        assert!(!home.agent(&["config", "push", "kitty"]).status.success());
-        let env = config.join("packmesh/agent.env");
-        fs::write(&env, format!("PACKMESH_URL={url}\nPACKMESH_DEVICE=pc\n")).unwrap();
-        fs::set_permissions(env, fs::Permissions::from_mode(0o600)).unwrap();
-        let out = home.agent(&["config", "push", "kitty"]);
-        assert!(out.status.success(), "{out:?}");
+        let report = request(
+            "auto",
+            json!({}),
+            json!({"kitty":"fetch","absent":"fetch","packmesh":"fetch"}),
+        );
+        let sent = pushed.try_recv().unwrap();
         assert_eq!(
-            pushed.try_recv().unwrap(),
+            sent["files"],
             json!({"kitty.conf":"mine again","themes/dark.conf":"t3"})
         );
+        let skipped = sent["skipped"].to_string();
+        assert!(["icon.png", "local.conf", "kitty.conf.bak"].iter().all(|f| skipped.contains(f)));
+        assert_eq!(report["config_requests"]["kitty"], "");
+        for app in ["absent", "packmesh"] {
+            assert_ne!(report["config_requests"][app], "", "{app}");
+        }
     })
     .await
     .unwrap();

@@ -340,7 +340,11 @@ dialog .actions { margin: 24px -24px -24px; bottom: -24px; padding-inline: 24px;
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
 
 /* Configs ────────────────────────────────────────────── */
-.config-proposals { margin-bottom: 18px; }
+.config-fetch, .config-proposals { margin-bottom: 18px; }
+.config-fetch .row { margin-block: 12px; }
+.config-fetch form.row :is(select, input:not([type])) { width: auto; margin: 0; }
+.config-fetch input { min-width: 160px; }
+.config-conflict { justify-content: flex-start; gap: 8px; border-top: 0; padding-top: 0; }
 .config-file { padding-block: 10px; border-top: 1px solid var(--line); }
 .config-text { min-height: 180px; font-family: var(--mono); font-size: 12px; }
 .diff { max-height: 40svh; overflow: auto; margin-block: 8px; }

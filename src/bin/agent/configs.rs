@@ -1,15 +1,16 @@
 //! Application configs: the files of `~/.config/APP` published in the dashboard.
 use super::{
-    Client, Result, approve, cli,
+    Client, Result, StatusCode, approve,
     files::{Dir, checked_open, private_file},
-    response, token_name,
+    valid_device,
 };
 use packmesh::{ConfigFiles, LOCAL_CONFIG, MAX_CONFIG_FILE, check_config};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, io::Write as _, os::unix::fs::MetadataExt};
 
 /// Hash of each file as last synced, by `APP/PATH`. A file with another hash was changed
-/// here. `!APP/PATH` is the changed content of the last conflict, which `accept` can give up.
+/// here. `!APP/PATH` is the changed content of the last conflict, which an administrator can give up.
 const STATE: &str = "configs.json";
 type State = BTreeMap<String, String>;
 
@@ -109,7 +110,7 @@ fn sync_app(
     // All or nothing: the files of one application can depend on each other.
     if blocked && write == Write::Always {
         problems.push(format!(
-            "Config {app} was not synced: this device has other contents\n{}\nTo publish them, run: packmesh-agent config push {app}\nTo replace them, run: packmesh-agent config accept {app}",
+            "Config {app} was not synced: this device has other contents. Choose the version to keep in the dashboard, under Configs\n{}",
             conflicts.join("\n")
         ));
         return Ok("conflict");
@@ -165,7 +166,13 @@ pub fn sync(
     Ok(report)
 }
 
-fn collect(dir: &Dir, prefix: &str, files: &mut ConfigFiles) -> Result<()> {
+/// Files that cannot be shared are listed in `skipped` with the reason.
+fn collect(
+    dir: &Dir,
+    prefix: &str,
+    files: &mut ConfigFiles,
+    skipped: &mut Vec<String>,
+) -> Result<()> {
     let mut entries = fs::read_dir(dir.path())?.collect::<std::io::Result<Vec<_>>>()?;
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
@@ -179,65 +186,67 @@ fn collect(dir: &Dir, prefix: &str, files: &mut ConfigFiles) -> Result<()> {
             }
             Some(s) if entry.file_type()?.is_dir() => dir
                 .child(s, false)
-                .and_then(|child| collect(&child, &format!("{path}/"), files)),
+                .and_then(|child| collect(&child, &format!("{path}/"), files, skipped)),
             Some(s) => read(dir, s).map(|text| {
                 files.extend(text.map(|text| (path.clone(), text)));
             }),
         };
         if let Err(reason) = result {
-            eprintln!("Skipped {path}: {reason}");
+            skipped.push(format!("{path}: {reason}"));
         }
     }
     Ok(())
 }
 
-pub async fn command(client: &Client, action: &str, app: &str) -> Result<()> {
-    let own = Dir::config(false).map_err(|_| "not paired or unsafe config directory")?;
-    if action == "accept" {
-        own.lock()?;
-        let state: State = own.mapping(STATE)?;
-        // Only what the last sync saw: later changes are a conflict again.
-        let seen = format!("!{app}/");
-        let (given_up, mut state): (State, State) = state
-            .into_iter()
-            .partition(|(key, _)| key.starts_with(&seen));
-        if given_up.is_empty() {
-            return Err(format!("the last sync found no local changes in {app}").into());
-        }
-        state.extend(
-            given_up
-                .into_iter()
-                .map(|(key, hash)| (key[1..].into(), hash)),
-        );
-        own.replace(STATE, &serde_json::to_vec(&state)?)?;
-        eprintln!("The next sync replaces the local files of {app} and keeps a backup.");
-        return Ok(());
-    }
-    let (base, device) = cli::saved_target(&own)?;
-    let mut files = ConfigFiles::new();
+/// Send the files of this device for review in the dashboard.
+async fn propose(client: &Client, endpoint: &str, token: &str, own: &Dir, app: &str) -> Result<()> {
+    let (mut files, mut skipped) = (ConfigFiles::new(), Vec::new());
     let dir = (own.child("..", false)?.child(app, false))
         .map_err(|e| format!("cannot read ~/.config/{app}: {e}"))?;
-    collect(&dir, "", &mut files)?;
+    collect(&dir, "", &mut files, &mut skipped)?;
     check_config(app, &files)?;
-    let waiting: bool = response(
-        client
-            .post(format!("{base}/v1/devices/{device}/configs/{app}"))
-            .bearer_auth(own.token(&token_name(&base, &device))?)
-            .json(&files)
-            .send()
-            .await?,
-    )
-    .await?;
-    for path in files.keys() {
-        eprintln!("Sent {path}");
+    let status = client
+        .post(format!("{endpoint}/configs/{app}"))
+        .bearer_auth(token)
+        .json(&json!({"files":files,"skipped":skipped}))
+        .send()
+        .await?
+        .status();
+    if status != StatusCode::NO_CONTENT {
+        return Err(format!("sending {app} failed: {status}").into());
     }
-    eprintln!(
-        "{}",
-        if waiting {
-            "Review and publish it in the dashboard, under Configs."
-        } else {
-            "The same files are already published."
-        }
-    );
     Ok(())
+}
+
+/// Give up the local changes, but only those the last sync saw: later ones are a conflict again.
+fn accept(own: &Dir, app: &str) -> Result<()> {
+    let seen = format!("!{app}/");
+    let (given_up, mut state): (State, State) =
+        (own.mapping(STATE)?.into_iter()).partition(|(key, _)| key.starts_with(&seen));
+    state.extend((given_up.into_iter()).map(|(key, hash)| (key[1..].into(), hash)));
+    own.replace(STATE, &serde_json::to_vec(&state)?)
+}
+
+/// Requests from the dashboard. Returns an error text for each, empty if it is done.
+pub async fn requests(
+    client: &Client,
+    endpoint: &str,
+    token: &str,
+    own: &Dir,
+    requests: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let mut report = BTreeMap::new();
+    for (app, action) in requests {
+        let result = match action.as_str() {
+            _ if !valid_device(app) || app == "packmesh" => Err("invalid config name".into()),
+            "fetch" => propose(client, endpoint, token, own, app).await,
+            "replace" => accept(own, app),
+            _ => Err("not supported by this agent version".into()),
+        };
+        report.insert(
+            app.clone(),
+            result.err().map(|e| e.to_string()).unwrap_or_default(),
+        );
+    }
+    report
 }

@@ -19,7 +19,7 @@ const path = require("node:path");
         device("old", { agent_version: "0.25.1" }), device("win", { platform: "windows" })],
       profiles: { groups: { desk: [] }, devices: Object.fromEntries(["BEAST", "hermes", "old", "win"].map(d => [d, { groups: ["desk"], mode: "auto" }])),
         configs: { kitty: { files: old, groups: ["desk"] } } } };
-    let published, rejected;
+    let published, rejected, requested;
     await page.route("**/*", async route => {
       const request = route.request(), url = new URL(request.url());
       if (url.pathname === "/v1/admin/state") return route.fulfill({ json: fleet });
@@ -30,10 +30,17 @@ const path = require("node:path");
         fleet.devices[0].drafts = ["nvim"];
         return route.fulfill({ json: { revision: 4 } });
       }
-      if (url.pathname === "/v1/admin/devices/BEAST/configs") return route.fulfill({ json: { kitty: { files, at: Date.now() / 1000 - 120 } } });
+      if (url.pathname === "/v1/admin/devices/BEAST/configs") return route.fulfill({ json: { kitty: { files, skipped: ["local.conf: stays on this device"], at: Date.now() / 1000 - 120 } } });
+      if (request.method() === "POST" && url.pathname.includes("/configs/")) {
+        const [name, , app] = url.pathname.split("/").slice(-3);
+        requested = [name, app, request.postDataJSON().action];
+        fleet.devices.find(d => d.name === name).config_requests = { [app]: { action: requested[2] } };
+        return route.fulfill({ status: 204 });
+      }
       if (request.method() === "DELETE") {
         rejected = url.pathname;
         fleet.devices[0].drafts = [];
+        for (const d of fleet.devices) d.config_requests = {};
         return route.fulfill({ status: 204 });
       }
       if (url.pathname === "/" || url.pathname.startsWith("/assets/"))
@@ -46,13 +53,40 @@ const path = require("node:path");
     const card = page.locator(".group-card");
     await card.waitFor();
     assert.deepEqual(await card.locator("dd").allInnerTexts(), ["Zgodna", "Zmieniona lokalnie", "Wymaga agenta 0.26.0", "Niedostępne w Windows"]);
+    // Everything is done in the dashboard: fetch from a device and resolve a conflict.
+    const fetch = page.locator(".config-fetch"), waiting = page.locator(".config-proposals");
+    assert.deepEqual(await fetch.locator("option").allInnerTexts(), ["BEAST", "hermes"]);
+    await fetch.getByLabel("Katalog w ~/.config").fill("foot");
+    await fetch.getByRole("button", { name: "Pobierz" }).click();
+    await waiting.getByText("Pobieranie, czeka na urządzenie…").waitFor();
+    assert.deepEqual(requested, ["BEAST", "foot", "fetch"]);
+    fleet.devices[0].config_requests.foot.error = "cannot read ~/.config/foot";
+    await page.getByRole("button", { name: "Odśwież" }).click();
+    await waiting.getByText("Nie udało się: cannot read ~/.config/foot").waitFor();
+    fleet.devices[0].config_requests = {};
+    await card.getByRole("button", { name: "Zastąp opublikowaną" }).click();
+    await page.locator("dialog.confirm").getByRole("button", { name: "Zastąp opublikowaną" }).click();
+    await waiting.getByText("Zastępowanie, czeka na urządzenie…").waitFor();
+    assert.deepEqual(requested, ["hermes", "kitty", "replace"]);
+    assert.ok(await card.getByRole("button", { name: "Pobierz wersję lokalną" }).isDisabled(), "one request at a time");
     await shot("list");
+    fleet.devices[1].config_requests = {};
+    await page.getByRole("button", { name: "Odśwież" }).click();
+    await card.getByRole("button", { name: "Pobierz wersję lokalną" }).click();
+    await waiting.getByText("Pobieranie, czeka na urządzenie…").waitFor();
+    assert.deepEqual(requested, ["hermes", "kitty", "fetch"]);
+    fleet.devices[1].config_requests = {};
+    await page.setViewportSize({ width: 360, height: 800 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 360), "the page fits a phone");
+    await shot("list-phone");
+    await page.setViewportSize({ width: 1280, height: 900 });
     const proposal = page.locator(".config-proposals .row", { hasText: "kitty" });
     await proposal.getByRole("button", { name: "Sprawdź" }).click();
     const dialog = page.getByRole("dialog");
-    await dialog.getByText("Propozycja z urządzenia BEAST").waitFor();
+    await dialog.getByText("Pobrano z urządzenia BEAST").waitFor();
     assert.deepEqual((await dialog.locator(".diff").first().locator("span").allInnerTexts()).map(s => s.trim()),
       ["- font_size 11", "+ font_size 12", "shell fish", ""]);
+    await dialog.getByText("Pominięte pliki: 1").waitFor();
     assert.match(await dialog.locator(".change-summary").innerText(), /hermes · konfiguracje: kitty/);
     await shot("review");
     await page.setViewportSize({ width: 360, height: 800 });
@@ -70,7 +104,7 @@ const path = require("node:path");
     await page.locator(".config-proposals").waitFor({ state: "detached" });
     assert.equal(rejected, "/v1/admin/devices/BEAST/configs/nvim");
 
-    await page.getByRole("button", { name: "Dodaj konfigurację" }).click();
+    await page.getByRole("button", { name: "Dodaj ręcznie" }).click();
     await dialog.getByLabel("Katalog w ~/.config").fill("nvim");
     await dialog.getByLabel(/Ścieżka nowego pliku/).fill("init.vim");
     await dialog.getByRole("button", { name: "Dodaj plik" }).click();
@@ -84,7 +118,7 @@ const path = require("node:path");
     fleet.devices[0].drafts = ["kitty"];
     await page.reload();
     await card.first().waitFor();
-    assert.equal(await page.getByRole("button", { name: /Sprawdź|Edytuj|Dodaj/ }).count(), 0, "viewers only read");
+    assert.equal(await page.getByRole("button", { name: /Sprawdź|Edytuj|Dodaj|Pobierz|Zastąp/ }).count(), 0, "viewers only read");
     assert.deepEqual(errors, []);
     console.log("Config states, proposal diff, publishing, rejection, new config, phone layout and viewer access passed");
   } finally {

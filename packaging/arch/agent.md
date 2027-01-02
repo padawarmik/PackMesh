@@ -117,7 +117,8 @@ the plan revision and missing names. By default, both preview and apply also sen
 (`desktop`, `laptop` or `unknown` from DMI), and the installed Pacman package count
 (including AUR packages, excluding Flatpaks). Unavailable facts are `unknown` or
 `null` for the count. `PACKMESH_REPORT_SYSTEM=0` disables only this summary.
-File contents are uploaded only by `config push`.
+File contents are uploaded only when an administrator
+fetches an [application config](#application-configs-0260) from a device in Auto.
 
 Every sync (preview, scheduled or apply) sends server admins and viewers the complete installed
 package list, including packages outside the plan. Already paired devices need no
@@ -169,11 +170,17 @@ replacement (0600). To undo, move that backup back over the target.
 Share the configuration of an application, for example kitty, between Linux devices.
 A config is a directory in `~/.config` and the text files in it.
 
-1. On a device that has the configuration, run `packmesh-agent config push kitty`.
-   It sends the text files of `~/.config/kitty` to the server and lists those it skipped:
-   hidden and backup files, symlinks, files that are not UTF-8 or exceed 64 KiB.
-2. In the dashboard, open **Configs**, review the differences, choose groups or
-   devices and publish. Until then no device receives the files.
+Everything is done by an administrator in the dashboard, under **Configs**:
+
+1. Choose a device that has the configuration, enter the directory name (`kitty`) and
+   select **Fetch**. The agent sends the text files at its next poll, usually within a
+   minute. Skipped are `local.conf`, hidden and backup files, symlinks and files that
+   are not UTF-8 or exceed 64 KiB; the review lists them.
+2. Review the differences, choose groups or devices and publish. Until then no other
+   device receives the files. You can also enter files by hand.
+
+Fetching and replacing work only on devices in Auto, where an administrator can already
+run code. On other devices the dashboard cannot read or replace local files.
 
 What an assigned device does depends on its mode:
 
@@ -185,9 +192,9 @@ Auto never overwrites other contents. If a file already differs when the config 
 first assigned, or was changed later, no file of that application is written and the
 dashboard shows **Changed locally**. Then choose one:
 
-- `packmesh-agent config push kitty` proposes the local version,
-- `packmesh-agent config accept kitty` lets the next sync replace the contents found in
-  the last one. Later local changes are a conflict again.
+- **Fetch the local version** to review and publish it,
+- **Replace with published** to give up the contents found by the last sync. If they
+  changed since, it stays a conflict.
 
 Replaced files are kept in `~/.config/packmesh/backups`. Removing a file or a config in
 the dashboard leaves it on the devices. New files have mode 0600, replaced ones
@@ -199,7 +206,8 @@ In `kitty.conf` add `include local.conf`. Running applications may need a reload
 `ctrl+shift+f5` in kitty.
 
 **Trust:** a configuration can start programs. An administrator of the dashboard can
-therefore run code as the paired user on every device in Auto mode. Contents are stored
+therefore run code as the paired user, and read text files in `~/.config`, on every
+device in Auto mode. Contents are stored
 as plain text, stay in the revision history and are visible to viewers. Do not publish
 passwords or tokens. Limits: 64 files and 512 KiB per config, and 1 MiB for all profiles.
 

@@ -6,7 +6,7 @@ import { ChangeSummary } from "./ChangeSummary";
 import { ago } from "./Devices";
 import { t } from "./i18n.ts";
 import { lineDiff } from "./line-diff.ts";
-import { assignedConfigs, setConfig, syncsConfigs, type Device, type Fleet, type Profiles } from "./profiles";
+import { assignedConfigs, setConfig, syncsConfigs, type ConfigAction, type Device, type Fleet, type Profiles } from "./profiles";
 
 export type ConfigPanel = { kind: "config"; app?: string; proposal?: ConfigDraft & { device: string } };
 
@@ -17,32 +17,90 @@ const states = {
   get failed() { return t("configs.failed"); },
 };
 
-function DeviceState({ device: d, app, revision }: { device: Device; app: string; revision: number }) {
-  const state = d.revision === revision ? d.configs?.[app] : undefined;
+type Request = (device: string, app: string, action: ConfigAction) => void;
+
+/** The same rule as on the server and in the agent: an administrator controls files only in Auto. */
+function controllable(d: Device, profiles: Profiles) {
+  return d.paired && syncsConfigs(d) && profiles.devices[d.name]?.mode === "auto";
+}
+const syncing = (d: Device) => !!d.operation && !d.operation.finished_at && d.operation.result !== "queued";
+
+function DeviceState({ device: d, app, fleet, busy, request }: {
+  device: Device; app: string; fleet: Fleet; busy: boolean; request: Request;
+}) {
+  const state = d.revision === fleet.revision ? d.configs?.[app] : undefined;
   const label = d.platform === "windows" ? t("configs.notOnWindows")
     : d.agent_version && !syncsConfigs(d) ? t("configs.requiresAgent")
     : state ? states[state] : t("configs.waiting");
+  const disabled = busy || syncing(d) || !!d.config_requests?.[app];
   return (
-    <div>
-      <dt><a href={`#device/${encodeURIComponent(d.name)}`}>{d.name}</a></dt>
-      <dd className={state === "conflict" || state === "failed" ? "amber" : ""}>{label}</dd>
-    </div>
+    <>
+      <div>
+        <dt><a href={`#device/${encodeURIComponent(d.name)}`}>{d.name}</a></dt>
+        <dd className={state === "conflict" || state === "failed" ? "amber" : ""}>{label}</dd>
+      </div>
+      {state === "conflict" && fleet.admin && (controllable(d, fleet.profiles)
+        ? <div className="row config-conflict">
+          <button className="outline" disabled={disabled} onClick={() => request(d.name, app, "fetch")}>{t("configs.fetchLocal")}</button>
+          <button className="outline" disabled={disabled} onClick={async () => {
+            if (await ask(t("configs.replaceQuestion", { app, device: d.name }), t("configs.replace"))) request(d.name, app, "replace");
+          }}>{t("configs.replace")}</button>
+        </div>
+        : <small>{t("configs.autoOnly")}</small>)}
+    </>
   );
 }
 
-export function Configs({ fleet, busy, edit, review, reject }: {
-  fleet: Fleet; busy: boolean; edit: (app: string) => void;
+function Fetch({ fleet, busy, request }: { fleet: Fleet; busy: boolean; request: Request }) {
+  const sources = fleet.devices.filter(d => controllable(d, fleet.profiles));
+  const [chosen, setChosen] = useState("");
+  const [app, setApp] = useState("");
+  const device = sources.find(d => d.name === chosen) ?? sources[0];
+  return (
+    <section className="box pad config-fetch">
+      <h2>{t("configs.fetchTitle")}</h2>
+      <p>{t("configs.fetchHelp")}</p>
+      {device ? (
+        <form className="row" autoComplete="off" onSubmit={e => { e.preventDefault(); request(device.name, app, "fetch"); setApp(""); }}>
+          <select aria-label={t("common.device")} value={device.name} onChange={e => setChosen(e.target.value)}>
+            {sources.map(d => <option key={d.name}>{d.name}</option>)}
+          </select>
+          <input className="grow" value={app} required pattern="[A-Za-z0-9_\-]+" placeholder="kitty"
+            aria-label={t("configs.directory")} title={t("configs.directory")} onChange={e => setApp(e.target.value)} />
+          <button className="primary" disabled={busy || syncing(device)}>{t("configs.fetch")}</button>
+        </form>
+      ) : <p className="amber">{t("configs.noSource")}</p>}
+      <small>{t("configs.autoOnly")}</small>
+    </section>
+  );
+}
+
+export function Configs({ fleet, busy, edit, review, reject, request }: {
+  fleet: Fleet; busy: boolean; edit: (app: string) => void; request: Request;
   review: (device: string, app: string) => void; reject: (device: string, app: string) => void;
 }) {
-  const { profiles, devices, admin, revision } = fleet;
+  const { profiles, devices, admin } = fleet;
   const configs = Object.entries(profiles.configs ?? {});
-  const proposals = admin ? devices.flatMap(d => (d.drafts ?? []).map(app => ({ device: d.name, app }))) : [];
+  const drafts = devices.flatMap(d => (d.drafts ?? []).map(app => ({ device: d.name, app })));
+  const requests = devices.flatMap(d => Object.entries(d.config_requests ?? {}).map(([app, r]) => ({ device: d.name, app, ...r })));
   return (
     <>
-      {!!proposals.length && (
+      {admin && <Fetch fleet={fleet} busy={busy} request={request} />}
+      {admin && !!(drafts.length + requests.length) && (
         <section className="box pad config-proposals">
           <h2>{t("configs.proposals")}</h2>
-          {proposals.map(({ device, app }) => (
+          {requests.map(({ device, app, action, error }) => (
+            <div className="row token" key={`request/${device}/${app}`}>
+              <div className="grow">
+                <strong>{app}</strong><small>{device}</small>
+                <small className={error ? "amber" : ""}>
+                  {error ? `${t("configs.requestFailed")}: ${error}` : action === "fetch" ? t("configs.fetching") : t("configs.replacing")}
+                </small>
+              </div>
+              <button className="outline" disabled={busy} onClick={() => reject(device, app)}>{error ? t("main.close") : t("common.cancel")}</button>
+            </div>
+          ))}
+          {drafts.map(({ device, app }) => (
             <div className="row token" key={`${device}/${app}`}>
               <div className="grow"><strong>{app}</strong><small>{device}</small></div>
               <button className="danger" disabled={busy} onClick={async () => {
@@ -53,13 +111,7 @@ export function Configs({ fleet, busy, edit, review, reject }: {
           ))}
         </section>
       )}
-      {!configs.length && (
-        <section className="box pad">
-          <h2>{t("configs.none")}</h2>
-          <p>{t("configs.howToAdd")}</p>
-          <code className="apply-command">packmesh-agent config push kitty</code>
-        </section>
-      )}
+      {!configs.length && <section className="box empty">{t("configs.none")}</section>}
       <div className="group-grid">
         {configs.map(([app, config]) => {
           const assigned = devices.filter(d => assignedConfigs(profiles, d.name).some(([id]) => id === app));
@@ -75,7 +127,8 @@ export function Configs({ fleet, busy, edit, review, reject }: {
                 {!!config.devices?.length && <span><MonitorSmartphone /> {config.devices.join(", ")}</span>}
                 {!assigned.length && <span>{t("groups.notAssignedToAnyDevice")}</span>}
               </footer>
-              {!!assigned.length && <dl>{assigned.map(d => <DeviceState key={d.name} device={d} app={app} revision={revision} />)}</dl>}
+              {!!assigned.length && <dl>{assigned.map(d =>
+                <DeviceState key={d.name} device={d} app={app} fleet={fleet} busy={busy} request={request} />)}</dl>}
             </section>
           );
         })}
@@ -146,6 +199,12 @@ export function ConfigForm({ panel, profiles, reports, publish }: {
     <form autoComplete="off" onSubmit={e => { e.preventDefault(); publish(draft); }}>
       <h2 id="title">{panel.app ? `${t("configs.config")} ${panel.app}` : t("configs.add")}</h2>
       {proposal && <p>{t("configs.proposedBy", { device: proposal.device })} {ago(proposal.at)}.</p>}
+      {!!proposal?.skipped?.length && (
+        <details>
+          <summary>{t("configs.skipped", { count: proposal.skipped.length })}</summary>
+          <pre>{proposal.skipped.join("\n")}</pre>
+        </details>
+      )}
       {!panel.app && (
         <label>
           {t("configs.directory")}
