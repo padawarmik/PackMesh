@@ -6,6 +6,7 @@ import { ChangeSummary } from "./ChangeSummary";
 import type { api } from "./api";
 import { useEffect, useRef, useState } from "react";
 import { checkPackages } from "./agent-status";
+import { useUnsaved } from "./unsaved";
 import {
   initialGroups, managed, type Device,
   deviceFromForm,
@@ -134,6 +135,7 @@ export function ProfileForm({ panel, profiles, report,
   const [packages, setPackages] = useState(panel.kind === "group" && name ? profiles.groups[name] : []);
   const [preview, setPreview] = useState<Profiles>();
   const form = useRef<HTMLFormElement>(null);
+  useUnsaved(form);
   function update() {
     // While publishing, the disabled controls are missing from the form data.
     if (!form.current || form.current.closest("fieldset:disabled")) return;
@@ -172,13 +174,14 @@ export function ProfileForm({ panel, profiles, report,
         !await ask(
           t("profileForm.deleteAndItsProfileFiles", { name }),
           t("profileForm.delete"),
+          true,
         )
       )
         return;
       publish(() => removeDevice(profiles, name));
     } else {
       if (
-        !await ask(t("profileForm.removeTheGroupFromAll", { name }), t("profileForm.delete"))
+        !await ask(t("profileForm.removeTheGroupFromAll", { name }), t("profileForm.delete"), true)
       )
         return;
       publish(() => removeGroup(profiles, name));
@@ -198,6 +201,7 @@ export function ProfileForm({ panel, profiles, report,
           await ask(
             t("profileForm.publishProfilesAndReplaceAll"),
             t("profileForm.replaceAndPublish"),
+            true,
           )
         )
           publish(() => save(data));
@@ -430,6 +434,8 @@ export function BulkForm({
   reports = [],
 }: Pick<Props, "profiles" | "publish" | "reports">) {
   const [preview, setPreview] = useState<Profiles>();
+  const form = useRef<HTMLFormElement>(null);
+  useUnsaved(form);
   const edit = (form: HTMLFormElement) => {
     const data = new FormData(form);
     return bulkEdit(
@@ -442,6 +448,7 @@ export function BulkForm({
   };
   return (
     <form
+      ref={form}
       onChange={event => {
         try {
           setPreview(edit(event.currentTarget));

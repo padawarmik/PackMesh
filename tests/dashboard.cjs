@@ -119,6 +119,7 @@ const [, , origin, home] = process.argv;
         assert.equal(await draft.inputValue(), "nano");
       }
       await page.getByRole("button", { name: "Wróć do przeglądu" }).click();
+      if (!viewer) await page.getByRole("alertdialog").getByRole("button", { name: "Odrzuć zmiany" }).click();
       await laptop.waitFor();
       await page.locator('nav [aria-label="Aktualizacje"]').click();
       await page.locator("#updated-device").waitFor();

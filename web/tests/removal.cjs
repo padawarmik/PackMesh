@@ -52,6 +52,7 @@ const path = require("node:path");
     assert.equal(await page.locator(".installed-row button:enabled").count(), 1);
     assert.match(await page.getByRole("button", { name: "Odinstaluj lib", exact: true }).getAttribute("title"), /zależnością/);
     await page.getByRole("button", { name: "Odinstaluj bat" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Odinstaluj" }).click();
     await page.getByText(/Nie udało się zlecić odinstalowania/).waitFor();
     await page.getByRole("button", { name: "Wróć do przeglądu" }).click();
     await page.locator("select.language").selectOption("en");
@@ -65,6 +66,7 @@ const path = require("node:path");
     await page.goto("http://packmesh.test/#device/%6Cab");
     await page.getByRole("button", { name: "Packages", exact: true }).click();
     await page.getByRole("button", { name: "Uninstall bat" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Uninstall" }).click();
     await page.getByText(/Uninstall queued.*bat.*#42/).waitFor();
     assert.deepEqual(requests, [item, item]);
     assert.equal(await page.locator(".installed-row button:enabled").count(), 0);
@@ -73,7 +75,7 @@ const path = require("node:path");
     await page.getByRole("heading", { name: "lab", exact: true }).waitFor();
     await page.getByRole("button", { name: "Packages", exact: true }).click();
     await page.getByRole("alert").filter({ hasText: /Uninstall #42.*Failed to apply changes/ }).waitFor();
-    // APT marks ordinary programs as dependencies, so removing one asks first.
+    // APT marks ordinary programs as dependencies, so the question says so.
     Object.assign(device, { platform: "debian", agent_version: "0.21.0", operation: null, system: { pending_updates: 1 } });
     apt = true;
     await page.goto("http://packmesh.test/#device/lab");
@@ -95,7 +97,7 @@ const path = require("node:path");
     await page.goto("http://packmesh.test/#packages");
     assert.ok(await page.getByLabel("Updates only").isChecked());
     await page.getByRole("heading", { name: /writer/ }).waitFor();
-    console.log("One-click removal: PL failure, EN queued, no duplicate action, agent failure after reload");
+    console.log("Removal: PL failure, EN queued, no duplicate action, agent failure after reload");
   } finally {
     await browser.close();
   }

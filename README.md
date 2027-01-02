@@ -20,7 +20,7 @@ The command checks the pinned installer SHA-256 before execution. See the manual
 pairing an existing installation.
 
 ```powershell
-& { $ErrorActionPreference='Stop'; $id=[Security.Principal.WindowsIdentity]::GetCurrent(); if ([Security.Principal.WindowsPrincipal]::new($id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use a non-elevated terminal' }; $p=Start-Process 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList ('-NoProfile -Command "$ErrorActionPreference=''Stop''; $file=Join-Path ''C:\Program Files'' ([guid]::NewGuid().ToString() + ''.ps1''); try { Invoke-WebRequest -UseBasicParsing ''https://github.com/padawarmik/PackMesh/releases/download/v0.26.0/install.ps1'' -OutFile $file; if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne ''caf78906149ce40892f80de38816421a3888815a114069f37e7a8a92280a77cc'') { throw ''Invalid installer hash'' }; & $file -Server ''https://fleet.example.org'' -Device ''laptop'' -UserSid ' + $id.User.Value + ' } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }"'); if ($p.ExitCode -ne 0) { throw 'Machine setup failed' }; & 'C:\Program Files\PackMesh\packmesh-agent.exe' provision 'https://fleet.example.org' 'laptop'; if ($LASTEXITCODE) { throw 'Provisioning failed' } }
+& { $ErrorActionPreference='Stop'; $id=[Security.Principal.WindowsIdentity]::GetCurrent(); if ([Security.Principal.WindowsPrincipal]::new($id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use a non-elevated terminal' }; $p=Start-Process 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList ('-NoProfile -Command "$ErrorActionPreference=''Stop''; $file=Join-Path ''C:\Program Files'' ([guid]::NewGuid().ToString() + ''.ps1''); try { Invoke-WebRequest -UseBasicParsing ''https://github.com/padawarmik/PackMesh/releases/download/v0.26.1/install.ps1'' -OutFile $file; if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne ''f21a7f0bbbd035d71015a55bef1aab12802235fc86dfed390c28bd0a4a2802ca'') { throw ''Invalid installer hash'' }; & $file -Server ''https://fleet.example.org'' -Device ''laptop'' -UserSid ' + $id.User.Value + ' } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }"'); if ($p.ExitCode -ne 0) { throw 'Machine setup failed' }; & 'C:\Program Files\PackMesh\packmesh-agent.exe' provision 'https://fleet.example.org' 'laptop'; if ($LASTEXITCODE) { throw 'Provisioning failed' } }
 ```
 
 Windows targets use exact package manager IDs. For example, add this property
@@ -248,15 +248,15 @@ already in it, because it also changes Flatpak and alerts. **Shared group** on t
 packages installed explicitly on a chosen number of devices. Both show the
 effect on each device before you publish. Devices in Auto install new packages.
 
-For an online device in **Auto**, the **×** beside an eligible installed
-package queues a real uninstall immediately, without a confirmation dialog.
+For an online device in **Auto**, the bin beside an eligible installed
+package queues a real uninstall after one confirmation.
 Only administrators can request it. The agent runs it on the next scheduled
 poll; an unclaimed request expires after five minutes. Check the operation result
 and refreshed inventory. This does not edit the profile. Desired packages and
 protected targets are excluded, and so are dependencies on Arch. From agent 0.21.0,
 Debian and Ubuntu can also remove packages that APT marks as automatically
-installed, after a confirmation. A disabled × shows the reason. See
-[Linux safeguards](docs/agent.md#one-click-removal) and
+installed. A disabled bin shows the reason. See
+[Linux safeguards](docs/agent.md#removal-from-the-dashboard) and
 [uninstalling on Windows](packaging/windows/README.md#uninstalling-0210).
 Registry-only entries are never removal targets.
 

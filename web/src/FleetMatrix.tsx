@@ -104,7 +104,7 @@ export default function FleetMatrix({ fleet, filters, setFilters, comparing, swi
                 <svg viewBox={`0 0 ${devices.length} 1`} preserveAspectRatio="none" aria-hidden="true">
                   <rect width={devices.length} height="1" fill="var(--border)" />
                   <rect width={row.counts.present} height="1" fill="var(--mint)" />
-                  <rect x={row.counts.present} width={row.counts.missing} height="1" fill="var(--red)" />
+                  <rect x={row.counts.present} width={row.counts.missing} height="1" fill="var(--amber)" />
                   <rect x={row.counts.present + row.counts.missing} width={row.counts.unknown} height="1" fill="var(--muted)" />
                 </svg>
               </td>

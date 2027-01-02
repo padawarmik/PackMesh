@@ -35,6 +35,7 @@ import {
   FileCog,
   Plus,
   ListChecks,
+  X,
 } from "lucide-react";
 import { Inspector } from "./Inspector";
 import { ago, Attention, Comparison, Reports, DeviceMeta, DeviceSummary, needsAttention, status } from "./Devices";
@@ -44,6 +45,7 @@ import { CopyCommand } from "./CopyCommand";
 import { Lazy } from "./Lazy";
 import { ask, ConfirmHost } from "./Confirm";
 import { ChangeSummary } from "./ChangeSummary";
+import { unsaved } from "./unsaved";
 
 const BulkForm = lazy(async () => ({ default: (await import("./ProfileForm")).BulkForm }));
 const ProfileForm = lazy(async () => ({ default: (await import("./ProfileForm")).ProfileForm }));
@@ -82,6 +84,9 @@ function message(e: unknown) {
     : t("main.requestFailed");
 }
 
+const discard = () => ask(t("main.discardQuestion"), t("main.discardChanges"), true);
+/** In em, so that a larger default text size gets the layout of a narrower window. */
+const PHONE = "(max-width: 53.75em)", NARROW = "(max-width: 68.75em)";
 function useMedia(query: string) {
   const [list] = useState(() => window.matchMedia(query));
   return useSyncExternalStore(changed => {
@@ -91,7 +96,7 @@ function useMedia(query: string) {
 }
 
 function App() {
-  const phone = useMedia("(max-width: 860px)");
+  const phone = useMedia(PHONE);
   const [lang, change] = useState(language);
   useEffect(() => {
     document.documentElement.lang = locale().slice(0, 2);
@@ -219,20 +224,31 @@ function Modal({
     dialog.showModal();
     return () => dialog.close();
   }, []);
+  const asking = useRef(false);
+  async function leave() {
+    // Repeated Escape closes a dialog even when the page prevents it, and sends both events.
+    if (asking.current) return;
+    asking.current = true;
+    const left = !busy && (!unsaved(ref.current) || await discard());
+    asking.current = false;
+    if (left) close();
+    else if (ref.current && !ref.current.open) ref.current.showModal();
+  }
   return (
     <dialog
       ref={ref}
       aria-labelledby="title"
       onCancel={(e) => {
         e.preventDefault();
-        if (!busy) close();
+        void leave();
       }}
+      onClose={e => { if (!e.currentTarget.open) void leave(); }}
     >
       <button
         className="close"
         disabled={busy}
         aria-label={t("main.close")}
-        onClick={close}
+        onClick={() => void leave()}
       >
         ×
       </button>
@@ -267,6 +283,21 @@ function Menu({ label, active, children }: { label: string; active?: boolean; ch
     </details>
   );
 }
+type Message = { text: string; role?: "status" | "alert"; className?: string; close?: () => void };
+/** Results of actions. Fixed to the screen: the page can be scrolled, and its content must not move. */
+function Messages({ list }: { list: Message[] }) {
+  return (
+    <div className="toasts">
+      {list.map(({ text, role = "status", className = "", close }) => (
+        <div className={`toast ${className}`} key={text}>
+          <p role={role}>{text}</p>
+          {close && <button aria-label={t("main.close")} onClick={close}><X /></button>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** Second hash segment: "#device/NAME/TAB" or "#security/NAME". */
 function deviceName(hash: string) {
   try {
@@ -324,6 +355,7 @@ function Dashboard({
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
   const [removal, setRemoval] = useState<{ id: number; pkg: string }>();
+  const [dismissed, setDismissed] = useState("");
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState("All");
   const lang = language();
@@ -332,6 +364,11 @@ function Dashboard({
     setNotice("");
     setError("");
   }, [lang]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 8000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const { revision, devices, history, admin } = fleet;
   const user = fleet.user_name || fleet.user;
   const tabs = [
@@ -495,10 +532,19 @@ function Dashboard({
       }
     });
   }
+  const removed = removal && `${operation && operation.result !== "queued"
+    ? `${t("main.uninstall")} · ${results[operation.result]}`
+    : t("main.uninstallQueued")}: ${removal.pkg} · #${removal.id}`;
+  const messages: Message[] = [];
+  if (busy) messages.push({ text: t("main.processing"), className: "waiting" });
+  if (error) messages.push({ text: error, role: "alert", close: () => setError("") });
+  // A new result of the same uninstall is shown even if the previous one was closed.
+  if (removed && removed !== dismissed) messages.push({ text: removed, close: () => setDismissed(removed),
+    role: operation?.finished_at && operation.result !== "ok" ? "alert" : "status" });
+  if (notice) messages.push({ text: notice, close: () => setNotice("") });
   const feedback = (
     <>
-      {busy && <p role="status">{t("main.processing")}</p>}
-      {error && <p role="alert">{error}</p>}
+      <Messages list={messages} />
       {stale && (
         <p role="status">
           {t("main.refreshFailedRetryingShortly")}
@@ -509,32 +555,38 @@ function Dashboard({
           {t("main.aNewerProfileWillAppear")}
         </p>
       )}
-      {removal && (
-        <p role={operation?.finished_at && operation.result !== "ok" ? "alert" : "status"}>
-          {operation && operation.result !== "queued"
-            ? `${t("main.uninstall")} · ${results[operation.result]}`
-            : t("main.uninstallQueued")}
-          {": "}{removal.pkg} · #{removal.id}
-        </p>
-      )}
-      {notice && <p role="status">{notice}</p>}
     </>
   );
 
+  // The view on the screen. The address is already the next one when "hashchange" arrives.
+  const shownHash = useRef(hash);
+  shownHash.current = hash;
   useEffect(() => {
-    function navigate(event: HashChangeEvent) {
-      const next = new URL(event.newURL).hash;
-      if (next.startsWith("#device/") && !window.history.state) {
-        // Keep the originating view on this history entry, including on reload.
-        const from = new URL(event.oldURL).hash || "#overview";
-        window.history.replaceState({ from }, "");
+    // Every history entry knows its position, so a rejected step can be undone in the right direction.
+    const at = () => window.history.state?.at as number | undefined;
+    const stamp = (position: number, from?: string) =>
+      window.history.replaceState({ from, ...window.history.state, at: position }, "");
+    if (at() === undefined) stamp(0);
+    let position = at()!;
+    async function navigate() {
+      if (window.location.hash === shownHash.current) return;
+      if (unsaved() && !await discard()) {
+        // The reader may have returned with the browser buttons while the question was open.
+        if (window.location.hash !== shownHash.current) window.history.go(position - (at() ?? position + 1));
+        return;
       }
+      const next = window.location.hash;
+      if (next === shownHash.current) return;
+      // Keep the originating view on this history entry, including on reload.
+      if (at() === undefined) stamp(position + 1, shownHash.current || "#overview");
+      position = at()!;
       open();
       setHash(next);
       window.scrollTo(0, 0);
     }
-    window.addEventListener("hashchange", navigate);
-    return () => window.removeEventListener("hashchange", navigate);
+    const changed = () => void navigate();
+    window.addEventListener("hashchange", changed);
+    return () => window.removeEventListener("hashchange", changed);
   }, []);
   function edit(d: Device) {
     if (!busy) location.hash = `device/${encodeURIComponent(d.name)}`;
@@ -543,7 +595,13 @@ function Dashboard({
   const section = page === "device" ? "overview" : page;
   const outdated = devices.filter(d => d.paired && d.system?.pending_updates).length;
   const proposals = devices.reduce((sum, d) => sum + (d.drafts?.length ?? 0), 0);
-  const narrow = useMedia("(max-width: 1100px)");
+  const phone = useMedia(PHONE);
+  const narrow = useMedia(NARROW);
+  const tools = admin ? [
+    ["mcp", t("common.aiAgentsMcp"), Bot],
+    ["notifications", t("common.notificationsNtfy"), Bell],
+    ["json", t("common.jsonEditor"), FileJson],
+  ] as const : [];
   const extra = (id: string) => narrow && ["matrix", "groups", "configs", "history"].includes(id);
   const links = (shown: readonly (typeof pages)[number][]) => shown.map(([id, name, Icon]) => (
     <a
@@ -569,7 +627,12 @@ function Dashboard({
         {brand}
         <nav aria-label={t("main.views")}>
           {links(pages.filter(([id]) => !extra(id)))}
-          {narrow && <Menu label={t("main.more")} active={extra(section)}>{links(pages.filter(([id]) => extra(id)))}</Menu>}
+          {narrow && <Menu label={t("main.more")} active={extra(section)}>
+            {links(pages.filter(([id]) => extra(id)))}
+            {phone && tools.map(([kind, label, Icon]) => (
+              <button key={kind} disabled={busy} onClick={() => open({ kind })}><Icon /> {label}</button>
+            ))}
+          </Menu>}
         </nav>
         <div className="side-foot">
           <div className="account">
@@ -599,36 +662,9 @@ function Dashboard({
           <Updated at={updated} />
           <div className="actionsBar">
             {picker}
-            {admin && (
-              <button
-                title={t("common.aiAgentsMcp")}
-                aria-label={t("common.aiAgentsMcp")}
-                disabled={busy}
-                onClick={() => open({ kind: "mcp" })}
-              >
-                <Bot />
-              </button>
-            )}
-            {admin && (
-              <button
-                title={t("common.notificationsNtfy")}
-                aria-label={t("common.notificationsNtfy")}
-                disabled={busy}
-                onClick={() => open({ kind: "notifications" })}
-              >
-                <Bell />
-              </button>
-            )}
-            {admin && (
-              <button
-                title={t("common.jsonEditor")}
-                aria-label={t("common.jsonEditor")}
-                disabled={busy}
-                onClick={() => open({ kind: "json" })}
-              >
-                <FileJson />
-              </button>
-            )}
+            {!phone && tools.map(([kind, label, Icon]) => (
+              <button key={kind} title={label} aria-label={label} disabled={busy} onClick={() => open({ kind })}><Icon /></button>
+            ))}
             <button
               title={t("main.refresh")}
               aria-label={t("main.refresh")}
@@ -647,7 +683,7 @@ function Dashboard({
               <button
                 className="device-back"
                 disabled={busy}
-                onClick={() => from ? window.history.back() : location.replace("#overview")}
+                onClick={() => from ? window.history.back() : location.hash = "#overview"}
               >
                 <ArrowLeft />
                 {from?.startsWith("#security")
@@ -724,6 +760,7 @@ function Dashboard({
                         await ask(
                           t("main.revokeAccessForTheProfile", { name: selected.name }),
                           t("main.revokeAccess"),
+                          true,
                         )
                       )
                         run(async () => {
@@ -958,14 +995,14 @@ function Dashboard({
             </select>
           </div>
         )}
+        {page === "overview" && filter === "All" && !search && (
+          <Attention fleet={fleet} showAll={() => setFilter("attention")} />
+        )}
         {page === "overview" && (
           !devices.length ? <section className="box empty">{t("common.noDevices")}</section>
           : !visible.length ? <button onClick={reset}>{t("main.noResultsClearFilters")}</button>
           : <Inspector fleet={fleet} devices={visible} busy={busy} search={search}
               edit={admin ? name => open({ kind: "device", name }) : undefined} />
-        )}
-        {page === "overview" && filter === "All" && !search && (
-          <Attention fleet={fleet} showAll={() => setFilter("attention")} />
         )}
         {page === "groups" && (
           <Groups profiles={profiles} admin={admin} busy={busy} edit={(name) => open({ kind: "group", name })} />
@@ -1076,6 +1113,7 @@ function Dashboard({
                         await ask(
                           t("main.replaceAllProfilesAndFiles", { revision: panel.id }),
                           t("main.restore"),
+                          true,
                         )
                       )
                         publish(() => panel.profiles);

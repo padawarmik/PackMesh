@@ -20,36 +20,37 @@
 .inspector-row button:focus-visible { outline-offset: -3px; }
 .inspector-row small, .inspector-summary small { display: block; font-weight: 520; margin-top: 2px; }
 .inspector-row .glyph { width: 39px; height: 39px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); }
-.inspector-row [aria-pressed=true] :is(strong, .glyph) { color: var(--accent); }
+.inspector-row [aria-pressed=true] .glyph { color: var(--fg); }
 .inspector-link-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 /* A long device list scrolls with the page, so keep the selected device in view. */
 .inspector-detail { position: sticky; top: 16px; padding: clamp(16px, 2vw, 26px); }
 .inspector-detail .device { text-decoration: none; color: var(--fg); max-width: 100%; }
-.inspector-detail .device:hover h2 { color: var(--accent); }
-.inspector-detail h2 { font-size: 22px; font-weight: 800; letter-spacing: -.65px; }
+.inspector-detail .device:hover h2 { text-decoration: underline; text-decoration-color: var(--muted); }
+.inspector-detail h2 { font-size: 1.375rem; font-weight: 800; letter-spacing: -.65px; }
 .inspector-detail h2 svg { color: var(--muted); }
-.inspector-detail .glyph { width: 50px; height: 50px; background: var(--soft); color: var(--accent); }
+.inspector-detail .glyph { width: 50px; height: 50px; }
 .inspector-summary { display: flex; gap: 18px; align-items: center; padding: 17px; background: var(--bg); border-radius: 12px; margin: 24px 0 12px; }
 .inspector-summary > div { min-width: 0; }
 .inspector-ring { position: relative; display: grid; place-items: center; width: 78px; height: 78px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 5px var(--line); }
 .inspector-ring svg { position: absolute; width: 100%; height: 100%; transform: rotate(-90deg); fill: none; stroke: var(--mint); stroke-width: 5px; }
-.inspector-ring strong { text-align: center; font-size: 13px; max-width: 62px; }
-.inspector-detail h3 { margin-top: 20px; font-size: 11px; text-transform: uppercase; letter-spacing: 1.4px; color: var(--muted); font-weight: 800; }
+.inspector-ring strong { text-align: center; font-size: 0.8125rem; max-width: 62px; }
+.inspector-facts { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 10px; }
+.inspector-detail h3 { margin-top: 20px; font-size: 0.6875rem; text-transform: uppercase; letter-spacing: 1.4px; color: var(--muted); font-weight: 800; }
 .inspector-packages { list-style: none; padding: 0; }
 .inspector-packages li { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 46px; padding-block: 9px; border-bottom: 1px solid var(--line); }
 .inspector-packages .match { background: var(--soft); }
 .inspector-packages code, .inspector-packages span { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.inspector-packages code { font-size: 14px; }
-.inspector-packages span { font-size: 13px; font-weight: 700; max-width: 45%; }
-@media (max-width: 850px) {
+.inspector-packages code { font-size: 0.875rem; }
+.inspector-packages span { font-size: 0.8125rem; font-weight: 700; max-width: 45%; }
+@media (max-width: 53.125em) {
   .inspector { gap: 12px; grid-template-columns: 280px minmax(0, 1fr); }
   .inspector-row button { padding: 10px; gap: 8px; }
   .inspector-summary { gap: 10px; padding: 12px; margin-top: 16px; }
 }
-@media (max-width: 680px) {
+@media (max-width: 42.5em) {
   .inspector { grid-template-columns: minmax(0, 1fr); }
   .inspector-detail { position: static; scroll-margin-top: 12px; }
   .inspector-detail .glyph { display: none; }
-  .inspector-detail h2 { font-size: 19px; }
-  .inspector-packages span, .inspector-packages code { gap: 4px; font-size: 12px; }
+  .inspector-detail h2 { font-size: 1.1875rem; }
+  .inspector-packages span, .inspector-packages code { gap: 4px; font-size: 0.75rem; }
 }
