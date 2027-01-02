@@ -6,10 +6,10 @@ use super::{
 };
 use packmesh::{ConfigFiles, LOCAL_CONFIG, MAX_CONFIG_FILE, check_config};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fs, io::Write as _};
+use std::{collections::BTreeMap, fs, io::Write as _, os::unix::fs::MetadataExt};
 
 /// Hash of each file as last synced, by `APP/PATH`. A file with another hash was changed
-/// here. A bare `APP` key means that the user agreed to lose the local changes.
+/// here. `!APP/PATH` is the changed content of the last conflict, which `accept` can give up.
 const STATE: &str = "configs.json";
 type State = BTreeMap<String, String>;
 
@@ -76,6 +76,8 @@ fn sync_app(
 ) -> Result<&'static str> {
     check_config(app, files)?;
     let root = own.child("..", false)?;
+    let seen = format!("!{app}/");
+    state.retain(|key, _| !key.starts_with(&seen));
     let mut changes = Vec::new();
     let mut conflicts = Vec::new();
     for (path, text) in files {
@@ -88,19 +90,18 @@ fn sync_app(
             state.insert(key, hash(text));
             continue;
         }
-        if old
-            .as_ref()
-            .is_some_and(|old| state.get(&key) != Some(&hash(old)))
+        if let Some(local) = old.as_deref().map(hash)
+            && state.get(&key) != Some(&local)
         {
+            state.insert(format!("!{key}"), local);
             conflicts.push(path.as_str());
         }
         changes.push((key, text, old));
     }
     if changes.is_empty() {
-        state.remove(app);
         return Ok("ok");
     }
-    let blocked = !conflicts.is_empty() && !state.contains_key(app);
+    let blocked = !conflicts.is_empty();
     let unfinished = if blocked { "conflict" } else { "pending" };
     if write == Write::Never {
         return Ok(unfinished);
@@ -123,16 +124,19 @@ fn sync_app(
         if read(&dir, name)? != old {
             return Err(format!("{key} changed during the sync").into());
         }
+        let mut mode = 0o600;
         if let Some(old) = old {
             back_up(own, &key, &old)?;
+            // Scripts must stay executable.
+            mode = fs::symlink_metadata(dir.path().join(name))?.mode() & 0o755;
         }
-        dir.replace(name, text.as_bytes())?;
+        dir.replace_with_mode(name, text.as_bytes(), mode)?;
+        state.remove(&format!("!{key}"));
         state.insert(key, hash(text));
     }
     if skipped {
         return Ok(unfinished);
     }
-    state.remove(app);
     Ok("ok")
 }
 
@@ -191,8 +195,20 @@ pub async fn command(client: &Client, action: &str, app: &str) -> Result<()> {
     let own = Dir::config(false).map_err(|_| "not paired or unsafe config directory")?;
     if action == "accept" {
         own.lock()?;
-        let mut state: State = own.mapping(STATE)?;
-        state.insert(app.into(), "accept".into());
+        let state: State = own.mapping(STATE)?;
+        // Only what the last sync saw: later changes are a conflict again.
+        let seen = format!("!{app}/");
+        let (given_up, mut state): (State, State) = state
+            .into_iter()
+            .partition(|(key, _)| key.starts_with(&seen));
+        if given_up.is_empty() {
+            return Err(format!("the last sync found no local changes in {app}").into());
+        }
+        state.extend(
+            given_up
+                .into_iter()
+                .map(|(key, hash)| (key[1..].into(), hash)),
+        );
         own.replace(STATE, &serde_json::to_vec(&state)?)?;
         eprintln!("The next sync replaces the local files of {app} and keeps a backup.");
         return Ok(());

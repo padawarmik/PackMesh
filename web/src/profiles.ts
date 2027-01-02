@@ -294,7 +294,9 @@ function validConfig(app: string, config: unknown, groups: object, devices: obje
     files.length > 0 && files.length <= 64 &&
     files.every(([path, text]) => typeof text === "string" && !text.includes("\0") && size(text) <= 65536 &&
       size(path) <= 200 && !/[\\\p{Cc}]/u.test(path) && !path.split("/").some(p => ["", ".", ".."].includes(p)) &&
-      path.split("/").at(-1) !== "local.conf") &&
+      path.split("/").at(-1) !== "local.conf" &&
+      // A file cannot also be a directory.
+      !files.some(([other]) => path.startsWith(`${other}/`))) &&
     files.reduce((sum, [, text]) => sum + size(text as string), 0) <= 512 * 1024;
 }
 export function setConfig(profiles: Profiles, app: string, config?: AppConfig): Profiles {

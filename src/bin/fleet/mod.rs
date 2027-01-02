@@ -130,9 +130,11 @@ pub async fn publish(pool: &PgPool, expected: Option<i64>, actor: &str, value: V
         .and_then(Value::as_object)
         .ok_or(INVALID)?;
     let windows = value.get("maintenance").and_then(Value::as_object);
+    let configs = value.get("configs").and_then(Value::as_object);
     if !devices
         .values()
         .chain(windows.into_iter().flat_map(|w| w.values()))
+        .chain(configs.into_iter().flat_map(|c| c.values()))
         .all(Value::is_object)
     {
         return Err(INVALID);

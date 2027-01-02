@@ -1233,6 +1233,9 @@ api(propose, key, kitty)
 policy['configs'] = {'kitty': {'files': kitty | {'kitty.conf': 'other'}, 'groups': ['prod']}}
 publish_policy()
 assert laptop_state()['drafts'] == ['kitty'], 'different files are still waiting'
+# Serde also reads arrays as structs, which would bypass the hiding in MCP.
+bad = policy | {'configs': {'kitty': [kitty, [], []]}}
+api(profiles, admin, {'revision': api(state, admin)['revision'], 'profiles': bad}, 400, 'PUT')
 policy['configs']['kitty']['files'] = kitty
 publish_policy()
 assert laptop_state()['drafts'] == [] and api(propose, key, kitty) is False

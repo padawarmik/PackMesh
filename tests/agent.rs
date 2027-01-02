@@ -1243,6 +1243,10 @@ async fn auto_syncs_configs_but_never_overwrites_local_changes() {
         assert_eq!(sync("auto", configs("two", "t1"))["configs"]["kitty"], "ok");
         assert_eq!(text(&kitty), "two");
 
+        let accept = || home.agent(&["config", "accept", "kitty"]).status.success();
+        assert!(!accept(), "nothing to give up yet");
+        fs::set_permissions(&theme, fs::Permissions::from_mode(0o755)).unwrap();
+
         // One changed file keeps the whole application as it is.
         fs::write(&kitty, "mine").unwrap();
         let report = sync("auto", configs("three", "t3"));
@@ -1250,7 +1254,15 @@ async fn auto_syncs_configs_but_never_overwrites_local_changes() {
         assert!(report["problems"][0].as_str().unwrap().contains("kitty.conf"));
         assert_eq!((text(&kitty), text(&theme)), ("mine".into(), "t1".into()));
 
-        assert!(home.agent(&["config", "accept", "kitty"]).status.success());
+        // Agreeing covers only the contents of that conflict.
+        assert!(accept());
+        fs::write(&kitty, "newer").unwrap();
+        assert_eq!(
+            sync("auto", configs("three", "t3"))["configs"]["kitty"],
+            "conflict"
+        );
+        // Back to the contents that were given up.
+        fs::write(&kitty, "mine").unwrap();
         assert_eq!(sync("auto", configs("three", "t3"))["configs"]["kitty"], "ok");
         assert_eq!((text(&kitty), text(&theme)), ("three".into(), "t3".into()));
         let backups: Vec<_> = fs::read_dir(config.join("packmesh/backups"))
@@ -1258,9 +1270,20 @@ async fn auto_syncs_configs_but_never_overwrites_local_changes() {
             .map(|e| text(&e.unwrap().path()))
             .collect();
         assert!(backups.contains(&"mine".to_string()), "{backups:?}");
-        // Agreeing once does not cover later changes.
+        let mode = |path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&kitty), mode(&theme)), (0o600, 0o755));
         fs::write(&kitty, "mine again").unwrap();
         assert_eq!(sync("auto", configs("four", "t3"))["configs"]["kitty"], "conflict");
+
+        // A damaged state file must not stop the report.
+        let state = config.join("packmesh/configs.json");
+        let saved = fs::read(&state).unwrap();
+        fs::write(&state, "{").unwrap();
+        assert_eq!(
+            sync("auto", configs("four", "t3"))["configs"]["kitty"],
+            "failed"
+        );
+        fs::write(&state, saved).unwrap();
 
         // Nothing outside the directory of the application can be written.
         let outside = home.0.join("outside");

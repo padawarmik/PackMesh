@@ -186,10 +186,12 @@ first assigned, or was changed later, no file of that application is written and
 dashboard shows **Changed locally**. Then choose one:
 
 - `packmesh-agent config push kitty` proposes the local version,
-- `packmesh-agent config accept kitty` lets the next sync replace it.
+- `packmesh-agent config accept kitty` lets the next sync replace the contents found in
+  the last one. Later local changes are a conflict again.
 
 Replaced files are kept in `~/.config/packmesh/backups`. Removing a file or a config in
-the dashboard leaves it on the devices. Written files have mode 0600. Files and
+the dashboard leaves it on the devices. New files have mode 0600, replaced ones
+keep their permissions. Files and
 directories that other users can write to are refused (`chmod go-w` them first).
 
 `local.conf` is never synced. Use it for settings of one device, such as the font size.

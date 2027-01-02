@@ -6,7 +6,7 @@ use std::{
     io::Write,
     os::{
         fd::AsRawFd,
-        unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+        unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     },
     path::{Path, PathBuf},
 };
@@ -82,6 +82,10 @@ impl Dir {
     }
 
     pub fn replace(&self, key: &str, data: &[u8]) -> Result<()> {
+        self.replace_with_mode(key, data, 0o600)
+    }
+
+    pub fn replace_with_mode(&self, key: &str, data: &[u8], mode: u32) -> Result<()> {
         let temp = self.path().join(format!(
             ".tmp-{:016x}",
             getrandom::u64().map_err(|_| "randomness unavailable")?
@@ -89,6 +93,7 @@ impl Dir {
         let mut f = private_file(&temp)?;
         let result = f
             .write_all(data)
+            .and_then(|_| f.set_permissions(fs::Permissions::from_mode(mode)))
             .and_then(|_| f.sync_all())
             .and_then(|_| fs::rename(&temp, self.path().join(key)));
         if result.is_err() {

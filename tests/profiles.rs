@@ -188,6 +188,7 @@ fn configs_reach_assigned_devices_and_stay_in_their_directory() {
         ("kitty", "/a", "b"),
         ("kitty", "a//b", "b"),
         ("kitty", "themes/local.conf", "b"),
+        ("kitty", r#"a":"x","a/b"#, "b"),
     ] {
         assert!(parse(app, path, target).is_err(), "{app} {path} {target}");
     }

@@ -31,7 +31,7 @@ test("unsafe or unknown config fields are refused", () => {
   validate(config("kitty", {}));
   for (const [app, change] of [["packmesh", {}], ["../x", {}], ["kitty", { typo: 1 }], ["kitty", { groups: ["no"] }], ["kitty", { devices: ["no"] }],
     ...["../a", "/a", "a//b", "a\\b", "a\nb", "themes/local.conf"].map(path => ["kitty", { files: { [path]: "x" } }]),
-    ["kitty", { files: {} }], ["kitty", { files: { a: "ż".repeat(40000) } }]])
+    ["kitty", { files: { a: "x", "a/b": "x" } }], ["kitty", { files: {} }], ["kitty", { files: { a: "ż".repeat(40000) } }]])
     assert.throws(() => validate(config(app, change)), `${app} ${JSON.stringify(change).slice(0, 60)}`);
 });
 

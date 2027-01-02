@@ -473,13 +473,15 @@ async fn sync(
         _ => configs::Write::Never,
     };
     let configs = match &plan.configs {
-        Some(list) if !list.is_empty() => {
-            run.failure = "files_failed";
-            Some(configs::sync(dir, list, write, &mut run.problems)?)
-        }
+        Some(list) if !list.is_empty() => Some(
+            // Packages and the report do not depend on configs.
+            configs::sync(dir, list, write, &mut run.problems).unwrap_or_else(|e| {
+                run.problems.push(format!("Configs were not synced: {e}"));
+                list.keys().map(|app| (app.clone(), "failed")).collect()
+            }),
+        ),
         _ => None,
     };
-    run.failure = "inventory_failed";
     if apply || automatic {
         scan = scan_packages(&plan.packages, None)?;
         // The service skips names that no repository offers and still succeeds.

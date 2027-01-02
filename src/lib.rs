@@ -126,6 +126,8 @@ pub fn check_config(app: &str, files: &ConfigFiles) -> Result<(), String> {
             || path.contains(char::is_control)
             || path.split('/').any(|p| matches!(p, "" | "." | ".."))
             || path.rsplit('/').next() == Some(LOCAL_CONFIG)
+            // A file cannot also be a directory.
+            || path.match_indices('/').any(|(i, _)| files.contains_key(&path[..i]))
         {
             return Err(format!("config {app}: invalid path {path:?}"));
         }
